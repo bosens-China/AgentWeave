@@ -1,415 +1,266 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import {
-  App,
-  Badge,
-  Button,
-  ConfigProvider,
-  Layout,
-  Menu,
-  Skeleton,
-  Tooltip,
-} from 'antd'
+import { App, Button, ConfigProvider, Spin, Tooltip, theme } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
-import {
-  ApartmentOutlined,
-  DatabaseOutlined,
-  ScanOutlined,
-  SyncOutlined,
-} from '@ant-design/icons'
+import { SyncOutlined } from '@ant-design/icons'
+import type { Resource, ResourceKind } from '@agentweave/protocol'
 import 'antd/dist/reset.css'
 import 'virtual:uno.css'
-import type {
-  Overview,
-  GithubStatus,
-  Resource,
-  ResourceKind,
-  Scope,
-} from '@agentweave/protocol'
-import { errorMessage, request, resourceKey } from './api'
-import { useConfirmDiscard } from './shared-helpers'
-import { AddGithubDialog, PageFailure, PageTitle } from './shared'
+import { AppSidebar } from './components/app-sidebar'
+import { AddGithubDialog, PageFailure } from './components/shared'
+import { useAppRoute } from './hooks/use-app-route'
+import { useTheme, type ThemeMode } from './hooks/use-theme'
+import { useWorkspaceData } from './hooks/use-workspace-data'
+import { resourceKey } from './lib/api'
+import { resourceKinds, useConfirmDiscard } from './lib/resource-kinds'
+import type { SyncRequest } from './features/sync/sync-shared'
 
-const CentralWorkspace = lazy(() =>
-  import('./central-workspace').then(({ CentralWorkspace }) => ({
-    default: CentralWorkspace,
+const CentralResourceList = lazy(() =>
+  import('./features/central/central-resource-list').then(
+    ({ CentralResourceList }) => ({ default: CentralResourceList }),
+  ),
+)
+const AgentDetailPage = lazy(() =>
+  import('./features/sync/agent-detail-page').then(({ AgentDetailPage }) => ({
+    default: AgentDetailPage,
   })),
 )
-const AgentsView = lazy(() =>
-  import('./sync').then(({ AgentsView }) => ({ default: AgentsView })),
+const GithubSourcesPage = lazy(() =>
+  import('./features/github/github-sources-page').then(
+    ({ GithubSourcesPage }) => ({ default: GithubSourcesPage }),
+  ),
+)
+const SettingsPage = lazy(() =>
+  import('./features/settings/settings-page').then(({ SettingsPage }) => ({
+    default: SettingsPage,
+  })),
 )
 const ResourceDrawer = lazy(() =>
-  import('./resources').then(({ ResourceDrawer }) => ({
+  import('./features/resources/resource-drawer').then(({ ResourceDrawer }) => ({
     default: ResourceDrawer,
   })),
 )
 const SyncDialog = lazy(() =>
-  import('./sync').then(({ SyncDialog }) => ({ default: SyncDialog })),
+  import('./features/sync/sync-dialog').then(({ SyncDialog }) => ({
+    default: SyncDialog,
+  })),
 )
 const LocalCheckPage = lazy(() =>
-  import('./import').then(({ LocalCheckPage }) => ({
+  import('./features/import/local-check-page').then(({ LocalCheckPage }) => ({
     default: LocalCheckPage,
   })),
 )
 
-const views = [
-  { id: 'local', title: '本机检查', icon: ScanOutlined },
-  { id: 'resources', title: '中央仓库', icon: DatabaseOutlined },
-  { id: 'agents', title: '同步状态', icon: SyncOutlined },
-]
-
-function parseRoute(pathname: string, search: string) {
-  const segment = pathname.replace(/^\/+|\/+$/g, '')
-  const page =
-    segment === 'agents'
-      ? 'agents'
-      : segment === 'resources' || segment === 'github'
-        ? 'resources'
-        : 'local'
-  const params = new URLSearchParams(search)
-  return {
-    page,
-    sourceId: segment === 'resources' ? params.get('source') : null,
-    kind: segment === 'resources' ? params.get('kind') : null,
-  }
-}
-
-function readView() {
-  return parseRoute(window.location.pathname, window.location.search)
-}
-
-function currentPath() {
-  return `${window.location.pathname}${window.location.search}`
-}
-
-function AppShell() {
+function AppShell({
+  themeMode,
+  onThemeChange,
+}: {
+  themeMode: ThemeMode
+  onThemeChange: (mode: ThemeMode) => void
+}) {
   const confirmDiscard = useConfirmDiscard()
-  const [{ page, sourceId, kind }, setView] = useState(readView)
-  const [data, setData] = useState<Overview | null>(null)
-  const [error, setError] = useState('')
-  const [checking, setChecking] = useState(true)
+  const { route, setLocalDirty, handleInitialLoaded, navigate } =
+    useAppRoute(confirmDiscard)
+
   const [addGithub, setAddGithub] = useState(false)
+  const [localLoading, setLocalLoading] = useState(false)
+  const localRefreshRef = useRef<(() => void) | null>(null)
+  const registerLocalRefresh = useCallback((fn: (() => void) | null) => {
+    localRefreshRef.current = fn
+  }, [])
   const [openedResource, setOpenedResource] = useState<{
     resource: Resource | null
     kind: ResourceKind
     revision?: string
   } | null>(null)
   const [sync, setSync] = useState<{
-    scope: Scope
+    scope: SyncRequest
     refresh?: () => void
   } | null>(null)
-  const localDirty = useRef(false)
-  const activeRoute = useRef(currentPath())
-  const historyIndex = useRef(0)
-  const overviewRevision = useRef(0)
 
-  const hasSources = Boolean(data?.sources.length)
-  const [githubRefresh, setGithubRefresh] = useState(0)
-  const [githubState, setGithubState] = useState<{
-    data: Overview | null
-    refresh: number
-    rows: GithubStatus[]
-    error: string
-  }>({ data: null, refresh: -1, rows: [], error: '' })
-  useEffect(() => {
-    if (!data?.sources.length) return undefined
-    const controller = new AbortController()
-    request('check-github', {}, controller.signal)
-      .then((rows) => {
-        if (!controller.signal.aborted)
-          setGithubState({ data, refresh: githubRefresh, rows, error: '' })
-      })
-      .catch((issue) => {
-        if (!controller.signal.aborted)
-          setGithubState((previous) => ({
-            data,
-            refresh: githubRefresh,
-            rows: previous.rows,
-            error: errorMessage(issue),
-          }))
-      })
-    return () => controller.abort()
-  }, [data, githubRefresh])
-  const githubChecking =
-    hasSources &&
-    (githubState.data !== data || githubState.refresh !== githubRefresh)
-  const githubStatus = hasSources ? githubState.rows : []
-  const githubError = hasSources && !githubChecking ? githubState.error : ''
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const revision = ++overviewRevision.current
-    setChecking(true)
-    setError('')
-    try {
-      const snapshot = await request(
-        'overview',
-        { checkDrift: readView().page === 'agents' },
-        signal,
-      )
-      if (!signal?.aborted && revision === overviewRevision.current)
-        setData(snapshot)
-    } catch (issue) {
-      if (
-        !(issue instanceof Error && issue.name === 'AbortError') &&
-        revision === overviewRevision.current
-      )
-        setError(errorMessage(issue))
-    } finally {
-      if (!signal?.aborted && revision === overviewRevision.current)
-        setChecking(false)
-    }
-  }, [])
+  const {
+    data,
+    error,
+    checking,
+    load,
+    githubStatus,
+    githubChecking,
+    githubError,
+    checkGithub,
+    syncStatuses,
+    syncChecking,
+    syncError,
+    checkSync,
+  } = useWorkspaceData(handleInitialLoaded)
 
-  const navigate = useCallback(
-    async (to: string) => {
-      const url = new URL(to, window.location.origin)
-      const destination = `${url.pathname}${url.search}`
-      if (destination === activeRoute.current) return
-      const next = parseRoute(url.pathname, url.search)
-      if (localDirty.current && next.page !== 'local') {
-        if (!(await confirmDiscard())) return
-        localDirty.current = false
-      }
-      historyIndex.current += 1
-      window.history.pushState(
-        { ...window.history.state, awIndex: historyIndex.current },
-        '',
-        destination,
-      )
-      activeRoute.current = destination
-      setView(next)
-      if (next.page === 'agents') void load()
-    },
-    [confirmDiscard, load],
-  )
-
-  const updateCentralRoute = useCallback(
-    (next: { kind: string; sourceId: string | null }) => {
-      const url = new URL(window.location.href)
-      if (next.kind === 'all') url.searchParams.delete('kind')
-      else url.searchParams.set('kind', next.kind)
-      if (next.sourceId) url.searchParams.set('source', next.sourceId)
-      else url.searchParams.delete('source')
-      const destination = `${url.pathname}${url.search}`
-      window.history.replaceState(
-        { ...window.history.state, awIndex: historyIndex.current },
-        '',
-        destination,
-      )
-      activeRoute.current = destination
-      setView(parseRoute(url.pathname, url.search))
-    },
-    [],
-  )
-
-  useEffect(() => {
-    window.history.replaceState(
-      { ...window.history.state, awIndex: historyIndex.current },
-      '',
-    )
-    const controller = new AbortController()
-    const revision = ++overviewRevision.current
-    request(
-      'overview',
-      { checkDrift: readView().page === 'agents' },
-      controller.signal,
-    )
-      .then((snapshot) => {
-        if (!controller.signal.aborted && revision === overviewRevision.current)
-          setData(snapshot)
-      })
-      .catch((issue) => {
-        if (
-          !(issue instanceof Error && issue.name === 'AbortError') &&
-          revision === overviewRevision.current
-        )
-          setError(errorMessage(issue))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && revision === overviewRevision.current)
-          setChecking(false)
-      })
-    async function updateView(event: PopStateEvent) {
-      const destination = currentPath()
-      if (destination === activeRoute.current) return
-      const targetIndex =
-        typeof event.state?.awIndex === 'number'
-          ? event.state.awIndex
-          : historyIndex.current
-      const delta = targetIndex - historyIndex.current
-      const next = readView()
-      if (localDirty.current && next.page !== 'local') {
-        if (!(await confirmDiscard())) {
-          // 用 history.go 回到原条目，避免 pushState 截断前进/后退记录。
-          if (delta !== 0) window.history.go(-delta)
-          return
-        }
-        localDirty.current = false
-      }
-      historyIndex.current = targetIndex
-      activeRoute.current = destination
-      setView(next)
-      if (next.page === 'agents') void load()
-    }
-
-    function preventUnload(event: BeforeUnloadEvent) {
-      if (localDirty.current) event.preventDefault()
-    }
-
-    window.addEventListener('popstate', updateView)
-    window.addEventListener('beforeunload', preventUnload)
-    return () => {
-      controller.abort()
-      window.removeEventListener('popstate', updateView)
-      window.removeEventListener('beforeunload', preventUnload)
-    }
-  }, [confirmDiscard, load])
-
-  function previewSync(scope: Scope, refresh?: () => void) {
+  function previewSync(scope: SyncRequest, refresh?: () => void) {
     setSync({ scope, refresh })
   }
 
-  function previewResource(resource: Resource, plugin?: Resource) {
+  function previewResource(
+    resource: Resource,
+    plugin?: Resource,
+    preselectTargetIds?: string[],
+  ) {
     const key = resourceKey(resource)
     const qualified = plugin ? `${resourceKey(plugin)}/${key}` : key
-    previewSync({ kinds: [resource.kind], keys: [qualified] })
+    previewSync({
+      kinds: [resource.kind],
+      keys: [qualified],
+      preselectTargetIds,
+    })
   }
 
-  return (
-    <Layout className="h-screen overflow-hidden">
-      <Layout.Sider
-        theme="light"
-        width={220}
-        className="h-screen shrink-0 border-r border-r-solid border-[var(--ant-color-border-secondary)]"
-      >
-        <a
-          className="flex items-center gap-2 h-14 px-6 text-lg font-semibold text-[var(--ant-color-text)]!"
-          href="/local"
-          aria-label="AgentWeave 本机检查"
-          onClick={(event) => {
-            event.preventDefault()
-            void navigate('/local')
-          }}
-        >
-          <ApartmentOutlined className="text-[var(--ant-color-primary)] text-xl" />
-          AgentWeave
-        </a>
-        <Menu
-          mode="inline"
-          selectedKeys={[page]}
-          className="border-none!"
-          onClick={({ key }) => {
-            void navigate(`/${key}`)
-          }}
-          items={views.map(({ id, title, icon: Icon }) => ({
-            key: id,
-            icon: <Icon />,
-            label: title,
-          }))}
-        />
-      </Layout.Sider>
+  const detectedTargets = (data?.targets ?? []).filter((t) => t.detected)
+  const activeAgent =
+    route.section === 'agent'
+      ? (detectedTargets.find((t) => t.id === route.targetId) ??
+        detectedTargets[0] ??
+        null)
+      : null
+  const activeAgentStatus = activeAgent
+    ? syncStatuses.find((item) => item.targetId === activeAgent.id)
+    : undefined
 
-      <Layout className="min-w-0 h-screen flex flex-col overflow-hidden bg-[var(--ant-color-bg-layout)]">
-        <Layout.Header className="shrink-0 z-10 flex items-center justify-between h-14 px-6! leading-none! bg-[var(--ant-color-bg-container)]! border-b border-b-solid border-[var(--ant-color-border-secondary)]">
-          <Tooltip title={data?.workspacePath}>
-            <span>
-              <Badge
-                status={error ? 'error' : checking ? 'processing' : 'success'}
-                text={error ? '工作区读取失败' : '本机工作区'}
-              />
+  const breadcrumb: [string, string] =
+    route.section === 'resources'
+      ? ['中央仓库', resourceKinds[route.kind].label]
+      : route.section === 'agent'
+        ? ['平台', activeAgent?.name ?? 'Agent']
+        : route.section === 'github'
+          ? ['来源与采集', 'GitHub 来源']
+          : route.section === 'settings'
+            ? ['系统', '设置']
+            : ['来源与采集', '本机发现']
+
+  return (
+    <div className="flex min-h-screen bg-[var(--aw-bg)] text-[var(--aw-text)]">
+      <AppSidebar
+        route={route}
+        data={data}
+        syncStatuses={syncStatuses}
+        githubStatus={githubStatus}
+        onNavigate={(to) => void navigate(to)}
+      />
+
+      <div className="flex-1 min-w-0 flex flex-col">
+        <header className="sticky top-0 z-10 h-13 px-6 lg:px-8 flex items-center justify-between gap-4 border-b border-b-solid border-[var(--aw-divider)] bg-[var(--aw-bg)]/90 backdrop-blur">
+          <div className="flex items-center gap-2 text-sm min-w-0">
+            <span className="text-[var(--aw-text-muted)]">{breadcrumb[0]}</span>
+            <span className="opacity-35">/</span>
+            <span className="font-medium text-[var(--aw-text)] truncate">
+              {breadcrumb[1]}
             </span>
-          </Tooltip>
-        </Layout.Header>
-        <Layout.Content className="flex-1 min-w-0 min-h-0 flex flex-col overflow-y-auto lg:overflow-hidden p-5 lg:p-6 bg-[var(--ant-color-bg-layout)]">
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {route.section !== 'settings' && (
+              <Tooltip
+                title={route.section === 'local' ? '重新扫描' : '刷新状态'}
+              >
+                <Button
+                  type="text"
+                  aria-label={
+                    route.section === 'local' ? '重新扫描' : '刷新状态'
+                  }
+                  className="cursor-pointer! hover:bg-[var(--aw-hover)]!"
+                  icon={
+                    <SyncOutlined
+                      spin={
+                        route.section === 'local'
+                          ? localLoading
+                          : checking || syncChecking
+                      }
+                    />
+                  }
+                  onClick={() => {
+                    if (route.section === 'local') localRefreshRef.current?.()
+                    else void load()
+                  }}
+                  disabled={route.section === 'local' ? localLoading : checking}
+                />
+              </Tooltip>
+            )}
+          </div>
+        </header>
+
+        <main className="flex-1 px-6 lg:px-8 py-6">
           {error && (
             <div className="mb-4">
               <PageFailure error={error} onRetry={() => load()} />
             </div>
           )}
           <Suspense fallback={null}>
-            {page === 'local' ? (
+            {route.section === 'settings' ? (
+              <SettingsPage
+                themeMode={themeMode}
+                onThemeChange={onThemeChange}
+              />
+            ) : route.section === 'local' ? (
               <LocalCheckPage
                 initialized={data?.initialized ?? true}
                 onChanged={load}
                 onRestore={previewSync}
-                onDirtyChange={(dirty) => {
-                  localDirty.current = dirty
-                }}
+                onDirtyChange={setLocalDirty}
+                onRegisterRefresh={registerLocalRefresh}
+                onLoadingChange={setLocalLoading}
               />
             ) : !data && !error ? (
-              <Skeleton active />
+              <div className="flex items-center justify-center gap-2 py-24 text-sm text-[var(--aw-text-muted)]">
+                <Spin />
+                <span>加载中…</span>
+              </div>
             ) : (
               data &&
-              (page === 'agents' ? (
-                <div className="flex flex-col h-full min-h-0">
-                  <PageTitle
-                    title="同步状态"
-                    description="查看各本机 Agent 与中央仓库的差异，配置同步范围或执行整类同步"
-                    actions={
-                      <Button
-                        icon={<SyncOutlined spin={checking} />}
-                        onClick={() => load()}
-                        disabled={checking}
-                      >
-                        重新检查
-                      </Button>
-                    }
-                  />
-                  <AgentsView
-                    data={data}
-                    checking={checking}
-                    onChanged={load}
-                    onPreview={previewSync}
-                  />
-                </div>
+              (route.section === 'resources' ? (
+                <CentralResourceList
+                  key={route.kind}
+                  kind={route.kind}
+                  data={data}
+                  syncStatuses={syncStatuses}
+                  syncChecking={syncChecking}
+                  syncError={syncError}
+                  onCheckSync={checkSync}
+                  onOpen={(resource, resourceKind) => {
+                    if (resource)
+                      setOpenedResource({
+                        resource,
+                        kind: resource.kind,
+                        revision: data.resourceRevisions[resourceKey(resource)],
+                      })
+                    else if (resourceKind)
+                      setOpenedResource({ resource: null, kind: resourceKind })
+                  }}
+                  onPreviewSync={previewSync}
+                  onPreviewResource={previewResource}
+                  onGoLocal={() => void navigate('/local')}
+                />
+              ) : route.section === 'agent' ? (
+                <AgentDetailPage
+                  key={activeAgent?.id ?? 'none'}
+                  target={activeAgent}
+                  data={data}
+                  targetStatus={activeAgentStatus}
+                  checking={checking || syncChecking}
+                  syncError={syncError}
+                  onRetrySync={() => void checkSync()}
+                  onPreview={previewSync}
+                />
               ) : (
-                <div className="flex flex-col h-full min-h-0">
-                  <PageTitle
-                    title="中央仓库"
-                    description="统一管理本机资源与 GitHub 来源，支持批量分发到多个 Agent"
-                    actions={
-                      <Button
-                        icon={<SyncOutlined spin={checking} />}
-                        onClick={() => load()}
-                        disabled={checking}
-                      >
-                        刷新仓库
-                      </Button>
-                    }
-                  />
-                  <CentralWorkspace
-                    data={data}
-                    checking={checking}
-                    initialSourceId={sourceId}
-                    initialKind={kind}
-                    githubStatus={githubStatus}
-                    githubChecking={githubChecking}
-                    githubError={githubError}
-                    onCheckGithub={() => setGithubRefresh((n) => n + 1)}
-                    onAddGithub={() => setAddGithub(true)}
-                    onChanged={load}
-                    onOpen={(resource, kind) => {
-                      if (resource)
-                        setOpenedResource({
-                          resource,
-                          kind: resource.kind,
-                          revision:
-                            data.resourceRevisions[resourceKey(resource)],
-                        })
-                      else if (kind) setOpenedResource({ resource: null, kind })
-                    }}
-                    onPreviewSync={previewSync}
-                    onPreviewResource={previewResource}
-                    onGoLocal={() => {
-                      void navigate('/local')
-                    }}
-                    onFilterChange={updateCentralRoute}
-                  />
-                </div>
+                <GithubSourcesPage
+                  data={data}
+                  githubStatus={githubStatus}
+                  githubChecking={githubChecking}
+                  githubError={githubError}
+                  onCheckGithub={checkGithub}
+                  onAddGithub={() => setAddGithub(true)}
+                  onChanged={load}
+                />
               ))
             )}
           </Suspense>
-        </Layout.Content>
-      </Layout>
+        </main>
+      </div>
 
       {addGithub && (
         <AddGithubDialog onClose={() => setAddGithub(false)} onDone={load} />
@@ -427,6 +278,7 @@ function AppShell() {
           <SyncDialog
             scope={sync.scope}
             targets={data.targets}
+            syncStatuses={syncStatuses}
             onClose={() => setSync(null)}
             onDone={() => {
               sync.refresh?.()
@@ -435,37 +287,89 @@ function AppShell() {
           />
         )}
       </Suspense>
-    </Layout>
+    </div>
+  )
+}
+
+function RootApp() {
+  const { mode, setMode, isDark } = useTheme()
+  return (
+    <ConfigProvider
+      locale={zhCN}
+      button={{ autoInsertSpace: false }}
+      modal={{ styles: { header: { marginBottom: 16 } } }}
+      theme={{
+        algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+        token: isDark
+          ? {
+              colorPrimary: '#f4f4f6',
+              colorPrimaryHover: '#e4e4e7',
+              colorPrimaryActive: '#d4d4d8',
+              colorTextLightSolid: '#111214',
+              colorPrimaryBg: '#262830',
+              colorPrimaryBgHover: '#2e303a',
+              colorPrimaryBorder: '#3a3d48',
+              colorPrimaryBorderHover: '#4c505e',
+              colorLink: '#f4f4f6',
+              colorLinkHover: '#a1a5b0',
+              colorBgLayout: '#111214',
+              colorBgContainer: '#1b1c20',
+              colorBgElevated: '#22242a',
+              colorBorder: '#2c2e36',
+              colorBorderSecondary: '#25272e',
+              borderRadius: 10,
+            }
+          : {
+              colorPrimary: '#18181b',
+              colorPrimaryHover: '#27272a',
+              colorPrimaryActive: '#09090b',
+              colorPrimaryBg: '#f4f4f5',
+              colorPrimaryBgHover: '#e4e4e7',
+              colorPrimaryBorder: '#d4d4d8',
+              colorPrimaryBorderHover: '#a1a1aa',
+              colorLink: '#18181b',
+              colorLinkHover: '#52525b',
+              colorBgLayout: '#fafafa',
+              colorBorderSecondary: '#ececef',
+              borderRadius: 10,
+            },
+        components: {
+          Layout: {
+            bodyBg: isDark ? '#111214' : '#fafafa',
+            headerBg: isDark ? '#111214' : '#fafafa',
+            siderBg: isDark ? '#16171a' : '#f5f5f7',
+          },
+          Segmented: isDark
+            ? {
+                trackBg: '#1b1c20',
+                itemSelectedBg: '#2e313b',
+                itemSelectedColor: '#ffffff',
+                itemColor: '#a1a5b0',
+                itemHoverColor: '#f4f4f6',
+                itemHoverBg: 'rgba(255, 255, 255, 0.05)',
+              }
+            : {
+                trackBg: '#f0f0f3',
+                itemSelectedBg: '#ffffff',
+                itemSelectedColor: '#18181b',
+                itemColor: '#52525b',
+              },
+          Table: {
+            headerBg: isDark ? '#1b1c20' : '#fafafa',
+            rowHoverBg: isDark ? '#22242a' : '#fafafa',
+            rowSelectedBg: isDark ? '#262830' : '#f4f4f5',
+            rowSelectedHoverBg: isDark ? '#2d303a' : '#ededf0',
+          },
+        },
+      }}
+    >
+      <App>
+        <AppShell themeMode={mode} onThemeChange={setMode} />
+      </App>
+    </ConfigProvider>
   )
 }
 
 const root = document.getElementById('root')
 if (!root) throw new Error('找不到网页根节点。')
-createRoot(root).render(
-  <ConfigProvider
-    locale={zhCN}
-    button={{ autoInsertSpace: false }}
-    modal={{ styles: { header: { marginBottom: 16 } } }}
-    theme={{
-      token: {
-        colorBgLayout: '#f7f8fa',
-        colorBorderSecondary: '#eef0f4',
-        borderRadius: 8,
-      },
-      components: {
-        Layout: {
-          bodyBg: '#f7f8fa',
-          headerBg: '#ffffff',
-          siderBg: '#ffffff',
-        },
-        Table: {
-          headerBg: '#fafbfc',
-        },
-      },
-    }}
-  >
-    <App>
-      <AppShell />
-    </App>
-  </ConfigProvider>,
-)
+createRoot(root).render(<RootApp />)

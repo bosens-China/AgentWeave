@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Alert, App, Button, Tooltip } from 'antd'
-import { SyncOutlined } from '@ant-design/icons'
 import type { ResourceKind, Scan, Scope, Selection } from '@agentweave/protocol'
-import { errorMessage, request } from './api'
+import { errorMessage, request } from '../../lib/api'
+import {
+  kindOptions,
+  resourceKinds,
+  useConfirmDiscard,
+} from '../../lib/resource-kinds'
 import { isInRepository, suggestedLocalSelections } from './import-selection'
 import { ImportBrowser } from './import-browser'
-import { PageTitle } from './shared'
-import { kindOptions, resourceKinds, useConfirmDiscard } from './shared-helpers'
 import { useLocalScan } from './use-local-scan'
 
 const emptyScan: Scan = {
@@ -22,11 +24,15 @@ export function LocalCheckPage({
   onChanged,
   onRestore,
   onDirtyChange,
+  onRegisterRefresh,
+  onLoadingChange,
 }: {
   initialized: boolean
   onChanged: () => void | Promise<void>
   onRestore: (scope: Scope, refresh: () => void) => void
   onDirtyChange: (dirty: boolean) => void
+  onRegisterRefresh?: (fn: (() => void) | null) => void
+  onLoadingChange?: (loading: boolean) => void
 }) {
   const { message } = App.useApp()
   const confirmDiscard = useConfirmDiscard()
@@ -53,17 +59,32 @@ export function LocalCheckPage({
     manualSelection ?? suggestedLocalSelections(candidates)
   ).filter(({ id }) => selectableIds.has(id))
 
-  function editState(value: boolean) {
-    setDirty(value)
-    onDirtyChange(value)
-  }
+  const editState = useCallback(
+    (value: boolean) => {
+      setDirty(value)
+      onDirtyChange(value)
+    },
+    [onDirtyChange],
+  )
 
-  async function recheck() {
+  const recheck = useCallback(async () => {
     if (dirty && !(await confirmDiscard())) return
     editState(false)
     setManualSelection(null)
     refresh()
-  }
+  }, [dirty, confirmDiscard, editState, refresh])
+
+  useEffect(() => {
+    onRegisterRefresh?.(() => {
+      void recheck()
+    })
+    return () => onRegisterRefresh?.(null)
+  }, [onRegisterRefresh, recheck])
+
+  useEffect(() => {
+    onLoadingChange?.(loading || saving)
+    return () => onLoadingChange?.(false)
+  }, [onLoadingChange, loading, saving])
 
   async function importItems(selections: Selection[], kind?: ResourceKind) {
     setSaving(true)
@@ -93,33 +114,21 @@ export function LocalCheckPage({
   const busy = loading || saving
   return (
     <div className="flex flex-col h-full min-h-0">
-      <PageTitle
-        title="本机检查"
-        description="扫描本机已安装的 Agent，按分类与平台审阅并导入到中央仓库"
-        actions={
-          <>
-            {!initialized && (
-              <Tooltip title="跳过首次导入，先进入空仓库，稍后可随时回来导入">
-                <Button
-                  type="text"
-                  disabled={busy || dirty || !!error}
-                  onClick={() => importItems([])}
-                >
-                  暂不导入
-                </Button>
-              </Tooltip>
-            )}
+      {!initialized && (
+        <div className="flex items-center justify-between gap-3 mb-3 px-4 py-2.5 rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)]">
+          <span className="text-xs text-[var(--aw-text-muted)]">
+            首次使用可先勾选导入本机已有资源，或跳过直接进入空仓库
+          </span>
+          <Tooltip title="跳过首次导入，先进入空仓库，稍后可随时回来导入">
             <Button
-              icon={<SyncOutlined />}
-              loading={loading}
-              disabled={saving}
-              onClick={recheck}
+              disabled={busy || dirty || !!error}
+              onClick={() => importItems([])}
             >
-              重新检查
+              暂不导入
             </Button>
-          </>
-        }
-      />
+          </Tooltip>
+        </div>
+      )}
       {error ? (
         <Alert type="error" showIcon title="本机检查失败" description={error} />
       ) : (

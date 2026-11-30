@@ -6,6 +6,8 @@ export default defineConfig({
   lang: 'zh',
   title: 'AgentWeave',
   description: '管理本机 Agent 的 Skills、MCP、全局指令和插件。',
+  icon: '/favicon.svg',
+  logo: '/favicon.svg',
   markdown: { link: { checkDeadLinks: true, checkAnchors: true } },
   themeConfig: {
     nav: [

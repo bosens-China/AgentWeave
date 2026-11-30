@@ -1,7 +1,7 @@
 import {
   suggestedLocalSelections,
   toggleLocalSelection,
-} from '../../../../apps/web/src/import-selection.js'
+} from '../../../../apps/web/src/features/import/import-selection.js'
 import { installFixtureAgents } from './installed-fixture.js'
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -13,7 +13,7 @@ import { pluginFromFiles } from '../central/plugin.js'
 import { readNpmBundle } from '../central/npm-bundle.js'
 import { previewSync } from '../adapters/index.js'
 import { startServer } from '../server.js'
-import { createService } from '../service.js'
+import { createService } from '../service/index.js'
 
 const fixtureDirectories: string[] = []
 
@@ -1282,3 +1282,78 @@ test.each(['skill', 'mcp', 'both', 'identical'])(
     ])
   },
 )
+
+test('sync-status 返回所有已检测平台的资源分布状态（不依赖 profile 配置）', async () => {
+  const { home, service } = await fixture()
+  await writeSkill(home, '.claude/skills', 'review', 'v2')
+  await writeSkill(home, '.agents/skills', 'review', 'v1')
+  const { candidates } = await service.run('scan', { targetIds: ['claude'] })
+  await service.run('import', {
+    selections: candidates.map(({ id }) => ({ id })),
+  })
+
+  const statuses = await service.run('sync-status')
+  const byTarget = new Map(statuses.map((item) => [item.targetId, item]))
+  expect(byTarget.get('claude')?.statuses['skill:review']).toBe('synced')
+  expect(byTarget.get('codex')?.statuses['skill:review']).toBe('outdated')
+  expect(byTarget.get('cursor')?.statuses['skill:review']).toBe('missing')
+  expect(byTarget.get('claude')?.drift).toBeUndefined()
+
+  await service.run('set-profile', { targetId: 'codex', kinds: ['skill'] })
+  const afterProfile = await service.run('sync-status')
+  const codex = afterProfile.find((item) => item.targetId === 'codex')
+  expect(codex?.drift?.revision).toBeTruthy()
+  expect(codex?.drift?.changes.map(({ action, key }) => [action, key])).toEqual(
+    [['overwrite', 'skill:review']],
+  )
+})
+
+test('sync-status 将跳过的资源标为 error 并附带原因，而非 synced', async () => {
+  const { home, service } = await fixture()
+  await service.run('create-resource', {
+    kind: 'instructions',
+    id: 'guide-a',
+    name: 'guide-a',
+    text: 'Rule A\n',
+  })
+  await service.run('create-resource', {
+    kind: 'instructions',
+    id: 'guide-b',
+    name: 'guide-b',
+    text: 'Rule B\n',
+  })
+  await service.run('create-resource', {
+    kind: 'mcp',
+    id: 'legacy-sse',
+    name: 'legacy-sse',
+    transport: 'sse',
+    url: 'https://example.com/sse',
+  })
+  await service.run('create-resource', {
+    kind: 'mcp',
+    id: 'echo',
+    name: 'echo',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', 'echo-mcp'],
+  })
+  await mkdir(join(home, '.cursor'), { recursive: true })
+  await writeFile(join(home, '.cursor/mcp.json'), '{broken json')
+
+  const statuses = await service.run('sync-status')
+  const byTarget = new Map(statuses.map((item) => [item.targetId, item]))
+
+  const codex = byTarget.get('codex')!
+  expect(codex.statuses['instructions:guide-a']).toBe('error')
+  expect(codex.statuses['instructions:guide-b']).toBe('error')
+  expect(codex.errors?.['instructions:guide-a']).toContain(
+    '只能使用一份指令文件',
+  )
+  expect(codex.statuses['mcp:legacy-sse']).toBe('error')
+  expect(codex.errors?.['mcp:legacy-sse']).toBeTruthy()
+  expect(codex.statuses['mcp:echo']).toBe('missing')
+
+  const cursor = byTarget.get('cursor')!
+  expect(cursor.statuses['mcp:echo']).toBe('error')
+  expect(cursor.errors?.['mcp:echo'] ?? cursor.error).toBeTruthy()
+})

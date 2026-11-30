@@ -1,15 +1,12 @@
 import type {
   Candidate,
-  GithubSource,
   GithubStatus,
   GithubSyncResult,
   GithubUpdatePreview,
-  Resource,
   Selection,
 } from '@agentweave/protocol'
 import { errorMessage } from '../errors.js'
 import { fingerprint } from '../adapters/files.js'
-import { createHash } from 'node:crypto'
 import { workspaceState } from './workspace.js'
 import { inspectGithub, readGithub } from './github.js'
 import { pluginFromFiles } from './plugin.js'
@@ -25,74 +22,14 @@ import {
   sameContent,
   upsert,
 } from './resource.js'
+import {
+  githubCandidates,
+  importGithubResources,
+  sourceSummary,
+  type RepositoryState,
+  type TrackedSource,
+} from './repository-github.js'
 
-type TrackedSource = Omit<GithubSource, 'keys'> & {
-  bindings: Record<string, string>
-  excluded: string[]
-  watchAll: boolean
-}
-type RepositoryState = { resources: Resource[]; sources: TrackedSource[] }
-
-function sourceSummary({
-  id,
-  url,
-  revision,
-  bindings,
-}: TrackedSource): GithubSource {
-  return {
-    id,
-    url,
-    revision,
-    keys: [...new Set(Object.values(bindings))].sort(),
-  }
-}
-
-function githubCandidates(
-  github: Pick<GithubSource, 'id' | 'url'>,
-  resources: Resource[],
-) {
-  return normalizeCandidates(
-    resources.map((resource) => ({
-      id: createHash('sha256')
-        .update(
-          JSON.stringify([
-            github.id,
-            resource.sourcePath ?? '',
-            resourceKey(resource),
-          ]),
-        )
-        .digest('hex')
-        .slice(0, 24),
-      targetId: github.url,
-      resource,
-    })),
-  )
-}
-
-function importGithubResources(
-  resources: Resource[],
-  candidates: Candidate[],
-  choices: Selection[],
-  sources: TrackedSource[],
-) {
-  const tracked = new Set(
-    sources.flatMap((source) => Object.values(source.bindings)),
-  )
-  const selected = new Set(choices.map((choice) => choice.id))
-  for (const candidate of candidates) {
-    if (!selected.has(candidate.id)) continue
-    const existing = matching(resources, candidate.resource)
-    if (
-      existing &&
-      !existing.tags?.length &&
-      !tracked.has(resourceKey(existing)) &&
-      sameContent(existing, candidate.resource)
-    ) {
-      existing.tags = ['本地']
-    }
-  }
-  return importSelected(resources, candidates, choices)
-}
 export function createRepository(
   root: string,
   {

@@ -6,7 +6,7 @@ import { expect, test } from 'vitest'
 import { readMcp } from '../adapters/mcp.js'
 import { patchMcpSource } from '../adapters/mcp-source.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
-import { createService } from '../service.js'
+import { createService } from '../service/index.js'
 
 async function fixture() {
   const home = await mkdtemp(join(tmpdir(), 'agentweave-mcp-source-'))

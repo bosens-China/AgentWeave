@@ -51,3 +51,10 @@ export function encodeFile(value: string) {
 export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
+
+export function sourceLabel(source: { url: string }) {
+  return source.url
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\.git$/i, '')
+}

@@ -65,6 +65,7 @@ export type SectionPlan = {
   changes: SyncChange[]
   operations: FileOperation[]
   pluginOperations?: PluginOperation[]
+  skipped?: Record<string, string>
 }
 export type SyncOptions = {
   home?: string

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { ResourceKind, Scan } from '@agentweave/protocol'
-import { errorMessage, request } from './api'
+import { errorMessage, request } from '../../lib/api'
 
 function localKey(targetId: string, kind: ResourceKind, resourceId: string) {
   return JSON.stringify([targetId, kind, resourceId])

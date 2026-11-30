@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { Hono } from 'hono'
-import { RequestError } from './service.js'
+import { RequestError } from './service/index.js'
 
 type ServerEnv = { Bindings: HttpBindings }
 type ServerContext = Context<ServerEnv>
@@ -18,7 +18,14 @@ const maxBodyBytes = 32 * 1024 * 1024
 const maxSaveBodyBytes = 128 * 1024 * 1024
 const defaultUiRoot = fileURLToPath(new URL('../dist/ui', import.meta.url))
 const uiExtensions = new Set(['.html', '.js', '.css', '.svg', '.png', '.woff2'])
-const spaRoutes = new Set(['/', '/local', '/resources', '/agents', '/github'])
+const spaRoutes = new Set([
+  '/',
+  '/local',
+  '/resources',
+  '/agents',
+  '/github',
+  '/settings',
+])
 const securityHeaders = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',

@@ -1,0 +1,116 @@
+import { Tag } from 'antd'
+import type { TableProps } from 'antd'
+import type {
+  ResourceKind,
+  Scope,
+  SyncChange,
+  Target,
+  TargetSyncStatus,
+} from '@agentweave/protocol'
+import { KindTag } from '../../components/shared'
+import { resourceKinds } from '../../lib/resource-kinds'
+
+export type SyncRequest = Scope & {
+  preselectTargetIds?: string[]
+  all?: boolean
+}
+
+export const transportNames = {
+  stdio: 'stdio',
+  'streamable-http': 'Streamable HTTP',
+  sse: '旧版 SSE',
+}
+
+export const actionNames = {
+  add: { name: '新增', color: 'green' },
+  overwrite: { name: '覆盖', color: 'orange' },
+  delete: { name: '删除', color: 'red' },
+}
+
+export const syncChangeColumns: TableProps<SyncChange>['columns'] = [
+  {
+    title: '操作',
+    dataIndex: 'action',
+    width: 76,
+    render: (action: SyncChange['action']) => (
+      <Tag variant="filled" color={actionNames[action]?.color} className="m-0!">
+        {actionNames[action]?.name ?? action}
+      </Tag>
+    ),
+  },
+  {
+    title: '资源',
+    render: (_, row) => (
+      <div className="wrap-anywhere">
+        <span className="font-medium">{row.name}</span>{' '}
+        <KindTag kind={row.kind} />
+        <div className="text-muted text-xs mt-0.5 font-mono">{row.path}</div>
+      </div>
+    ),
+  },
+]
+
+export function keyKind(key: string): ResourceKind | null {
+  const leaf = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key
+  const colon = leaf.indexOf(':')
+  if (colon <= 0) return null
+  const prefix = leaf.slice(0, colon)
+  return Object.hasOwn(resourceKinds, prefix) ? (prefix as ResourceKind) : null
+}
+
+export function scopeForTarget(scope: SyncRequest, target: Target) {
+  const kinds = scope.kinds.filter((kind) => target.kinds.includes(kind))
+  const skippedKinds = scope.kinds.filter(
+    (kind) => !target.kinds.includes(kind),
+  )
+  const keys = scope.keys?.filter((key) => {
+    const kind = keyKind(key)
+    return !kind || target.kinds.includes(kind)
+  })
+  return { kinds, skippedKinds, keys }
+}
+
+export type TargetStatusSummary = {
+  missing: number
+  outdated: number
+  synced: number
+  error: number
+  known: boolean
+}
+
+export function summarizeTargetStatus(
+  target: Target,
+  scope: SyncRequest,
+  statusEntry?: TargetSyncStatus,
+): TargetStatusSummary {
+  if (!statusEntry)
+    return { missing: 0, outdated: 0, synced: 0, error: 0, known: false }
+  const keysToCheck = scope.keys
+    ? scope.keys.filter((key) => {
+        const kind = keyKind(key)
+        return !kind || target.kinds.includes(kind)
+      })
+    : Object.keys(statusEntry.statuses).filter((key) => {
+        const kind = keyKind(key)
+        return !kind || scope.kinds.includes(kind)
+      })
+  let missing = 0
+  let outdated = 0
+  let synced = 0
+  let error = 0
+  for (const key of keysToCheck) {
+    const status = statusEntry.statuses[key]
+    if (status === 'missing') missing += 1
+    else if (status === 'outdated') outdated += 1
+    else if (status === 'synced') synced += 1
+    else if (status === 'error') error += 1
+  }
+  return {
+    missing,
+    outdated,
+    synced,
+    error,
+    known:
+      missing + outdated + synced + error > 0 || Boolean(statusEntry.error),
+  }
+}

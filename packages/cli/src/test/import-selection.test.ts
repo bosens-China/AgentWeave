@@ -9,7 +9,7 @@ import {
   suggestedLocalSelections,
   tabSelections,
   toggleLocalSelection,
-} from '../../../../apps/web/src/import-selection.js'
+} from '../../../../apps/web/src/features/import/import-selection.js'
 import { compared } from '../central/resource.js'
 
 function candidate(id: string, name: string, text: string) {

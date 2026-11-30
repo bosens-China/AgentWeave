@@ -1,0 +1,194 @@
+import { stdin } from 'node:process'
+import { decodeResourceFile, type CliContext } from '../cli-io.js'
+
+export async function handleOverviewCommand(
+  command: string | undefined,
+  args: string[],
+  ctx: CliContext,
+) {
+  const { values, run, print, chooseCandidates, printPlan } = ctx
+  const overview = await run('overview')
+  if (command === 'init' && values.skip) {
+    const imported = await run('import', { selections: [] })
+    return print(values.json ? imported : '已跳过首次导入。')
+  }
+  if (
+    command === 'init' ||
+    (!command &&
+      !overview.initialized &&
+      (values.yes || (stdin.isTTY && !values.json)))
+  ) {
+    const { candidates, warnings } = await run('scan')
+    if (!values.json) warnings.forEach((warning) => print(`提示  ${warning}`))
+    const selections = await chooseCandidates(candidates)
+    const imported = await run('import', { selections })
+    return print(
+      values.json
+        ? imported
+        : `首次设置完成，已确认 ${selections.length} 项资源。`,
+    )
+  }
+  if (command === 'list') {
+    const rows = overview.resources.map(({ kind, id, name, tags }) => ({
+      kind,
+      id,
+      name,
+      tags,
+    }))
+    return print(
+      values.json
+        ? rows
+        : rows.map(
+            ({ kind, id, name, tags }) =>
+              `${kind}:${id}  ${name}${tags?.length ? `  [${tags.join(', ')}]` : ''}`,
+          ),
+    )
+  }
+  if (command === 'show') {
+    const key = args[0]
+    if (!key) throw new Error('请提供资源标识（如 skill:review）。')
+    const resource = overview.resources.find(
+      (item) => `${item.kind}:${item.id}` === key,
+    )
+    if (!resource) throw new Error(`未找到中央资源 ${key}。`)
+    if (values.file) {
+      if (!resource.files || !Object.hasOwn(resource.files, values.file))
+        throw new Error(`资源 ${key} 不包含文件 ${values.file}。`)
+      const decoded = decodeResourceFile(resource.files[values.file])
+      if (values.json)
+        return print({
+          path: values.file,
+          binary: decoded === null,
+          content: decoded,
+        })
+      return print(decoded ?? '此文件为二进制内容，无法以文本查看。')
+    }
+    if (values.json) return print(resource)
+    const lines = [`${resource.kind}:${resource.id}  ${resource.name}`]
+    if (resource.tags?.length) lines.push(`标签  ${resource.tags.join('、')}`)
+    if (resource.format) lines.push(`格式  ${resource.format}`)
+    if (resource.components?.length) {
+      for (const component of resource.components)
+        lines.push(
+          `组件  ${resource.kind}:${resource.id}/${component.kind}:${component.id}  ${component.name}`,
+        )
+    }
+    if (resource.files) {
+      for (const filePath of Object.keys(resource.files).sort())
+        lines.push(`文件  ${filePath}`)
+    }
+    if (resource.text !== undefined) lines.push('', resource.text)
+    if (resource.config !== undefined)
+      lines.push('', JSON.stringify(resource.config, null, 2))
+    return print(lines)
+  }
+  if (command === 'targets') {
+    if (args[0]) {
+      const target = overview.targets.find(({ id }) => id === args[0])
+      if (!target) throw new Error(`未知 Agent ${args[0]}。`)
+      return print(
+        values.json
+          ? target
+          : [
+              `${target.name}  ${target.kinds.join('、')}`,
+              ...(target.mcpTransports
+                ? [
+                    `MCP（中央基准 ${overview.mcpProtocolBaseline}）  ${target.mcpTransports.join('、')}`,
+                  ]
+                : []),
+              ...(target.instructionsPaths ?? []),
+            ],
+      )
+    }
+    return print(
+      values.json
+        ? overview.targets
+        : overview.targets.map(
+            ({ id, name, detected, kinds }) =>
+              `${id}  ${name}  ${detected ? '已检测到' : '未检测到'}  ${kinds.join('、')}`,
+          ),
+    )
+  }
+
+  const [local, github, syncStatus] = await Promise.all([
+    run('scan'),
+    overview.sources.length ? run('check-github') : [],
+    overview.targets.some((t) => t.detected) ? run('sync-status') : [],
+  ])
+  const added = new Set(
+    local.candidates
+      .filter(
+        (c) =>
+          c.status === 'new' &&
+          !c.componentConflict?.length &&
+          !c.bundledBy?.length,
+      )
+      .map((c) => c.resource.kind + ':' + c.resource.id),
+  ).size
+  const conflicts = new Set(
+    local.candidates
+      .filter((c) => c.status === 'conflict' || c.componentConflict?.length)
+      .map((c) => c.resource.kind + ':' + c.resource.id),
+  ).size
+  if (values.json)
+    return print({
+      ...overview,
+      local: {
+        added,
+        conflicts,
+        missing: local.missing,
+        issues: local.issues,
+      },
+      github,
+      syncStatus,
+    })
+  print(
+    `本机新增 ${added} 项，冲突 ${conflicts} 项，需处理 ${local.issues.length} 项，已移除 ${local.missing?.length ?? 0} 项。`,
+  )
+  for (const item of local.missing ?? [])
+    print(
+      `已移除  ${item.targetId}  ${item.name}（恢复：agentweave sync ${item.targetId} ${item.kind} --resource ${item.key} --apply）`,
+    )
+  for (const source of github.filter((s) => s.status !== 'current'))
+    print(
+      `GitHub ${source.url}  ${source.status === 'update' ? '有更新' : source.error}`,
+    )
+  print(
+    `中央仓库 ${overview.resources.length} 项资源（${overview.workspacePath}），已检测到 ${overview.targets.filter(({ detected }) => detected).length} 个 Agent。`,
+  )
+  if (!overview.initialized)
+    print('运行 agentweave init 或 agentweave ui 开始首次设置。')
+  if (overview.resources.length && syncStatus.length) {
+    const statusByTarget = new Map(
+      syncStatus.map((entry) => [entry.targetId, entry]),
+    )
+    const detected = overview.targets.filter((target) => target.detected)
+    print('\n平台同步状态')
+    for (const resource of overview.resources) {
+      const key = `${resource.kind}:${resource.id}`
+      const synced: string[] = []
+      const outdated: string[] = []
+      const missing: string[] = []
+      const errors: string[] = []
+      for (const target of detected) {
+        if (!target.kinds.includes(resource.kind)) continue
+        const state = statusByTarget.get(target.id)?.statuses[key]
+        if (state === 'synced') synced.push(target.id)
+        else if (state === 'outdated') outdated.push(target.id)
+        else if (state === 'missing') missing.push(target.id)
+        else if (state === 'error') errors.push(target.id)
+      }
+      const parts = [
+        synced.length ? `已同步:${synced.join(',')}` : '',
+        outdated.length ? `有差异:${outdated.join(',')}` : '',
+        missing.length ? `未安装:${missing.join(',')}` : '',
+        errors.length ? `异常:${errors.join(',')}` : '',
+      ].filter(Boolean)
+      if (parts.length) print(`  ${key}  ${parts.join('  ')}`)
+    }
+  }
+  for (const { targetId, ...plan } of overview.drift) {
+    print(`\n${targetId}`)
+    printPlan(plan)
+  }
+}

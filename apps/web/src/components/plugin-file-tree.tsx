@@ -2,6 +2,18 @@ import { useMemo } from 'react'
 import { Tree } from 'antd'
 import type { TreeDataNode } from 'antd'
 
+function sortNodes(nodes: TreeDataNode[]) {
+  nodes.sort((a, b) => {
+    const aDir = Boolean(a.children)
+    const bDir = Boolean(b.children)
+    if (aDir !== bDir) return aDir ? -1 : 1
+    return String(a.title).localeCompare(String(b.title))
+  })
+  for (const node of nodes) {
+    if (node.children) sortNodes(node.children)
+  }
+}
+
 function buildPluginTree(files: string[]): TreeDataNode[] {
   const nodes: TreeDataNode[] = []
   for (const path of files) {
@@ -24,16 +36,19 @@ function buildPluginTree(files: string[]): TreeDataNode[] {
       if (node.children) children = node.children
     }
   }
+  sortNodes(nodes)
   return nodes
 }
 
 export function PluginFileTree({
   files,
   selected,
+  defaultExpandAll = false,
   onSelect,
 }: {
   files: string[]
   selected: string | null
+  defaultExpandAll?: boolean
   onSelect: (path: string) => void
 }) {
   const treeData = useMemo(() => buildPluginTree(files), [files])
@@ -42,6 +57,7 @@ export function PluginFileTree({
       aria-label="插件文件"
       blockNode
       showLine
+      defaultExpandAll={defaultExpandAll}
       selectedKeys={selected ? [selected] : []}
       treeData={treeData}
       onSelect={(_, info) => {

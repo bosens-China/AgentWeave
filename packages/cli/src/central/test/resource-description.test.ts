@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { createService } from '../../service.js'
+import { createService } from '../../service/index.js'
 import type { Resource } from '@agentweave/protocol'
 import {
   resourceDescription,

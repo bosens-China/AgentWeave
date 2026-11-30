@@ -9,90 +9,24 @@ import {
   Popconfirm,
   Select,
 } from 'antd'
-import { SyncOutlined } from '@ant-design/icons'
-import type {
-  McpTransport,
-  NewResource,
-  Resource,
-  ResourceKind,
-} from '@agentweave/protocol'
+import { SendOutlined } from '@ant-design/icons'
+import type { McpTransport, Resource, ResourceKind } from '@agentweave/protocol'
 import {
   decodeFile,
   encodeFile,
   errorMessage,
   request,
   resourceKey,
-} from './api'
-import { KindIcon } from './shared'
-import { resourceKinds } from './shared-helpers'
-
-function fileEntries(resource: Resource | null) {
-  return Object.entries(resource?.files ?? {}).sort(([first], [second]) => {
-    if (first === 'SKILL.md') return -1
-    if (second === 'SKILL.md') return 1
-    return first.localeCompare(second)
-  })
-}
-
-function parseConfig(text: string): Record<string, unknown> {
-  const config: unknown = JSON.parse(text)
-  if (!config || Array.isArray(config) || typeof config !== 'object')
-    throw new Error('MCP 配置应为 JSON 对象。')
-  return config as Record<string, unknown>
-}
-
-type ResourceFields = {
-  name: string
-  tags?: string[]
-  text: string
-  description: string
-  transport: McpTransport
-  command: string
-  url: string
-  args?: string
-  env?: string
-  headers?: string
-}
-
-function stringFields(text?: string) {
-  if (!text?.trim()) return undefined
-  const config = parseConfig(text)
-  if (Object.values(config).some((value) => typeof value !== 'string'))
-    throw new Error('请填写字符串键值对。')
-  return config as Record<string, string>
-}
-
-function newResourceInput(
-  kind: ResourceKind,
-  fields: ResourceFields,
-): NewResource {
-  const {
-    name,
-    tags,
-    description,
-    text,
-    transport,
-    command,
-    url,
-    args,
-    env,
-    headers,
-  } = fields
-  const base = { id: name.trim(), tags }
-  if (kind === 'skill') return { ...base, kind, description, text }
-  if (kind === 'instructions') return { ...base, kind, text }
-  if (kind !== 'mcp') throw new Error('请选择可新建的资源类型。')
-  return transport === 'stdio'
-    ? {
-        ...base,
-        kind,
-        transport,
-        command,
-        args: args ? args.replace(/\r?\n$/, '').split(/\r?\n/) : undefined,
-        env: stringFields(env),
-      }
-    : { ...base, kind, transport, url, headers: stringFields(headers) }
-}
+} from '../../lib/api'
+import {
+  fileEntries,
+  newResourceInput,
+  parseConfig,
+  stringFields,
+  type ResourceFields,
+} from './resource-form-helpers'
+import { resourceKinds } from '../../lib/resource-kinds'
+import { PluginDrawer } from './plugin-drawer'
 
 export function ResourceDrawer({
   resource,
@@ -120,6 +54,18 @@ export function ResourceDrawer({
   )
   const [saving, setSaving] = useState(false)
   const [removing, setRemoving] = useState(false)
+
+  if (kind === 'plugin' && resource) {
+    return (
+      <PluginDrawer
+        resource={resource}
+        onClose={onClose}
+        onChanged={onChanged}
+        onPreview={onPreview}
+      />
+    )
+  }
+
   const newSkill = !resource && kind === 'skill'
   const newMcp = !resource && kind === 'mcp'
   const localMcp = transport === 'stdio'
@@ -133,8 +79,8 @@ export function ResourceDrawer({
       if (!resource) {
         await request('create-resource', newResourceInput(kind, fields))
       } else {
-        const { name, tags, text } = fields
-        const updated = { ...resource, name: name.trim(), tags }
+        const { name, text } = fields
+        const updated = { ...resource, name: name.trim() }
         if (kind === 'instructions') updated.text = text
         if (kind === 'mcp') updated.config = parseConfig(text)
         if (kind === 'skill') updated.files = files
@@ -207,7 +153,7 @@ export function ResourceDrawer({
             {resource && (
               <Button
                 onClick={() => onPreview(resource)}
-                icon={<SyncOutlined />}
+                icon={<SendOutlined />}
               >
                 分发
               </Button>
@@ -233,7 +179,6 @@ export function ResourceDrawer({
           disabled={saving || removing}
           initialValues={{
             name: resource?.name,
-            tags: resource?.tags,
             text:
               kind === 'mcp' && resource
                 ? JSON.stringify(resource.config, null, 2)
@@ -253,9 +198,6 @@ export function ResourceDrawer({
               maxLength={newSkill ? 64 : undefined}
               placeholder={newSkill ? '例如 code-review' : undefined}
             />
-          </Form.Item>
-          <Form.Item name="tags" label="标签">
-            <Select mode="tags" placeholder="输入标签后按回车" />
           </Form.Item>
           {newSkill && (
             <Form.Item
@@ -387,7 +329,6 @@ export function ResourceDrawer({
                 rows={12}
                 className="editor-text"
                 value={selectedText}
-                readOnly={kind === 'plugin'}
                 onChange={(event) =>
                   setFiles({
                     ...files,
@@ -398,27 +339,6 @@ export function ResourceDrawer({
               />
             )}
           </Form>
-        )}
-        {!!resource?.components?.length && (
-          <div>
-            <h3 className="m-0 mb-2 text-base font-semibold">插件资源</h3>
-            <div className="selection-list">
-              {resource.components.map((component) => (
-                <div className="selection-row" key={resourceKey(component)}>
-                  <KindIcon kind={component.kind} />
-                  <strong className="flex-1 wrap-anywhere">
-                    {component.name}
-                  </strong>
-                  <Button
-                    icon={<SyncOutlined />}
-                    onClick={() => onPreview(component, resource)}
-                  >
-                    单独分发
-                  </Button>
-                </div>
-              ))}
-            </div>
-          </div>
         )}
       </div>
     </Drawer>

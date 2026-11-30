@@ -214,6 +214,8 @@ export function buildFlatImportRows({
   filter,
   query,
   hideDuplicates,
+  hideInRepo = false,
+  hideBuiltin = false,
   chosen,
 }: {
   scan: Scan
@@ -222,6 +224,8 @@ export function buildFlatImportRows({
   filter: ImportFilter
   query: string
   hideDuplicates: boolean
+  hideInRepo?: boolean
+  hideBuiltin?: boolean
   chosen: Selection[]
 }) {
   const keyword = query.trim().toLowerCase()
@@ -262,6 +266,8 @@ export function buildFlatImportRows({
   let hiddenDuplicateCount = 0
   const visibleCandidates: ComparedCandidate[] = []
   for (const item of filteredCandidates) {
+    if (hideInRepo && isInRepository(item)) continue
+    if (hideBuiltin && item.builtin) continue
     if (hideDuplicates && isCollapsibleDuplicate(labels.get(item.id)!)) {
       hiddenDuplicateCount++
       continue
@@ -276,6 +282,7 @@ export function buildFlatImportRows({
             item.kind === kind &&
             matchesTarget(item.targetId) &&
             (filter !== 'issues' || !item.builtin) &&
+            (!hideBuiltin || !item.builtin) &&
             matchesQuery(item.name ?? item.reason, item.description),
         )
       : []

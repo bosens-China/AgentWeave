@@ -206,4 +206,118 @@ describe('cli coverage commands', () => {
     expect(runCli(['github', 'list'])).toContain('还没有添加 GitHub 来源')
     expect(JSON.parse(runCli(['github', 'list', '--json']))).toEqual([])
   })
+
+  test('status shows cross-platform sync status and sync --all distributes to multiple targets', async () => {
+    const { home, runCli } = await createCliFixture()
+    await installFixtureAgents(home, 'claude')
+    const skillDir = join(home, '.claude/skills/shared-skill')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: shared-skill\ndescription: Shared skill\n---\n\nHello\n',
+    )
+
+    runCli(['init', '--yes'])
+
+    const statusJson = JSON.parse(runCli(['status', '--json']))
+    const byTarget = new Map(
+      statusJson.syncStatus.map(
+        (item: { targetId: string; statuses: Record<string, string> }) => [
+          item.targetId,
+          item.statuses,
+        ],
+      ),
+    )
+    expect(
+      (byTarget.get('claude') as Record<string, string>)['skill:shared-skill'],
+    ).toBe('synced')
+    expect(
+      (byTarget.get('codex') as Record<string, string>)['skill:shared-skill'],
+    ).toBe('missing')
+
+    const statusText = runCli(['status'])
+    expect(statusText).toContain('平台同步状态')
+    expect(statusText).toContain('skill:shared-skill')
+
+    const inferredPreview = JSON.parse(
+      runCli(['sync', 'codex', '--resource', 'skill:shared-skill', '--json']),
+    )
+    expect(inferredPreview.changes.length).toBeGreaterThan(0)
+
+    const applied = JSON.parse(
+      runCli([
+        'sync',
+        '--all',
+        '--target',
+        'codex',
+        '--target',
+        'cursor',
+        '--apply',
+        '--yes',
+        '--json',
+      ]),
+    )
+    expect(
+      applied.map((item: { targetId: string }) => item.targetId).sort(),
+    ).toEqual(['codex', 'cursor'])
+
+    const afterJson = JSON.parse(runCli(['status', '--json']))
+    const afterByTarget = new Map(
+      afterJson.syncStatus.map(
+        (item: { targetId: string; statuses: Record<string, string> }) => [
+          item.targetId,
+          item.statuses,
+        ],
+      ),
+    )
+    expect(
+      (afterByTarget.get('codex') as Record<string, string>)[
+        'skill:shared-skill'
+      ],
+    ).toBe('synced')
+    expect(
+      (afterByTarget.get('cursor') as Record<string, string>)[
+        'skill:shared-skill'
+      ],
+    ).toBe('synced')
+  })
+
+  test('sync --all filters keys by explicit kind, rejects unknown kinds, and deduplicates targets', async () => {
+    const { home, runCli } = await createCliFixture()
+    await installFixtureAgents(home, 'claude')
+    const skillDir = join(home, '.claude/skills/only-skill')
+    await mkdir(skillDir, { recursive: true })
+    await writeFile(
+      join(skillDir, 'SKILL.md'),
+      '---\nname: only-skill\ndescription: Skill\n---\n\nBody\n',
+    )
+    await writeFile(
+      join(home, '.claude.json'),
+      JSON.stringify({
+        mcpServers: { echo: { command: 'npx', args: ['-y', 'echo'] } },
+      }),
+    )
+
+    runCli(['init', '--yes'])
+
+    const skillOnly = JSON.parse(
+      runCli([
+        'sync',
+        '--all',
+        'skill',
+        '--target',
+        'codex',
+        '--target',
+        'codex',
+        '--json',
+      ]),
+    )
+    expect(skillOnly).toHaveLength(1)
+    expect(skillOnly[0].targetId).toBe('codex')
+    expect(
+      skillOnly[0].changes.every((c: { kind: string }) => c.kind === 'skill'),
+    ).toBe(true)
+
+    expect(() => runCli(['sync', '--all', 'skll'])).toThrow('未知的资源类型')
+  })
 })

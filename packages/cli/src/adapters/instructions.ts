@@ -43,10 +43,12 @@ export function planInstructions(
   if (!defaultPath) throw new Error(`${target.name} 不支持全局指令`)
   const resource = desired.values().next().value
   if (desired.size > 1) {
-    warnings.push(
-      `${target.name} 的全局位置只能使用一份指令文件，请单独选择一份分发`,
+    const reason = `${target.name} 的全局位置只能使用一份指令文件，请单独选择一份分发`
+    warnings.push(reason)
+    const skipped = Object.fromEntries(
+      [...desired.values()].map((item) => [keyOf(item), reason]),
     )
-    return { changes: [], operations: [] }
+    return { changes: [], operations: [], skipped }
   }
   if (!resource) {
     if (selective) return { changes: [], operations: [] }
@@ -70,10 +72,13 @@ export function planInstructions(
     target.instructionsLimit &&
     [...resource.text].length > target.instructionsLimit
   ) {
-    warnings.push(
-      `${target.name} 的全局指令最多读取 ${target.instructionsLimit} 字符，当前资源无法完整分发`,
-    )
-    return { changes: [], operations: [] }
+    const reason = `${target.name} 的全局指令最多读取 ${target.instructionsLimit} 字符，当前资源无法完整分发`
+    warnings.push(reason)
+    return {
+      changes: [],
+      operations: [],
+      skipped: { [keyOf(resource)]: reason },
+    }
   }
   if (target.id !== 'claude' && /^(?:@|!\[)[^\s]/m.test(resource.text)) {
     warnings.push(
@@ -83,8 +88,13 @@ export function planInstructions(
   const path = effective?.path ?? defaultPath
   const current = effective ?? entries.find((entry) => entry.path === path)
   if (path !== defaultPath && !resource.text.trim()) {
-    warnings.push('Codex 会跳过空指令文件，无法用空白内容覆盖当前全局指令')
-    return { changes: [], operations: [] }
+    const reason = 'Codex 会跳过空指令文件，无法用空白内容覆盖当前全局指令'
+    warnings.push(reason)
+    return {
+      changes: [],
+      operations: [],
+      skipped: { [keyOf(resource)]: reason },
+    }
   }
   if (resource.text === current?.resource.text)
     return { changes: [], operations: [] }

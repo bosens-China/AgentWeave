@@ -108,15 +108,16 @@ export function planMcp(
   } = snapshot
   const path = target.mcp.path
   const changes: SectionPlan['changes'] = []
+  const skipped: Record<string, string> = {}
   const patches = new Map<string, Record<string, unknown> | undefined>()
   for (const resource of desired.values()) {
     const previous = Object.hasOwn(section, resource.id)
       ? section[resource.id]
       : undefined
     if (previous && !entries.has(resource.id)) {
-      warnings.push(
-        `${target.name} 的 MCP ${resource.id} 有无法解析的原配置，本次保留`,
-      )
+      const reason = `${target.name} 的 MCP ${resource.id} 有无法解析的原配置，本次保留`
+      warnings.push(reason)
+      skipped[keyOf(resource)] = reason
       continue
     }
     try {
@@ -137,7 +138,9 @@ export function planMcp(
         path,
       })
     } catch (error) {
-      warnings.push(`${resource.name} → ${target.name}：${errorMessage(error)}`)
+      const reason = `${resource.name} → ${target.name}：${errorMessage(error)}`
+      warnings.push(reason)
+      skipped[keyOf(resource)] = errorMessage(error)
     }
   }
   if (!selective) {
@@ -153,7 +156,12 @@ export function planMcp(
       })
     }
   }
-  if (!changes.length) return { changes, operations: [] }
+  if (!changes.length)
+    return {
+      changes,
+      operations: [],
+      ...(Object.keys(skipped).length && { skipped }),
+    }
   let text = raw
   if (format === 'toml') {
     const settings = new Map(Object.entries(section))
@@ -176,5 +184,9 @@ export function planMcp(
       )
     }
   }
-  return { changes, operations: [{ path, expected, text }] }
+  return {
+    changes,
+    operations: [{ path, expected, text }],
+    ...(Object.keys(skipped).length && { skipped }),
+  }
 }

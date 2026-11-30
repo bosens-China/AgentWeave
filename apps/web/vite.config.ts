@@ -26,9 +26,8 @@ export default defineConfig({
         'import-browser':
           'grid grid-cols-1 lg:grid-cols-[minmax(0,60%)_minmax(0,1fr)] gap-4 min-w-0 items-start',
         'import-group-empty': 'm-0 px-3 py-2.5 text-sm text-muted',
-        'import-row-active': '[&>td]:bg-[var(--ant-color-primary-bg)]!',
-        'import-row-in-repo':
-          '[&>td]:bg-[var(--ant-color-success-bg)]! text-[var(--ant-color-text-secondary)]',
+        'import-row-active': '[&>td]:bg-[var(--aw-subtle)]!',
+        'import-row-in-repo': 'text-[var(--aw-text-muted)]',
         'import-row-conflict': '[&>td]:bg-[var(--ant-color-warning-bg)]!',
         'import-editor': 'min-w-0 flex flex-col gap-2.5',
         'import-detail': 'min-w-0',

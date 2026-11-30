@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import * as adapters from '../adapters/index.js'
-import { createService } from '../service.js'
+import { createService } from '../service/index.js'
 
 test('lists plugin files and edits only a selected text file safely', async () => {
   const home = await mkdtemp(join(tmpdir(), 'agentweave-plugin-files-'))

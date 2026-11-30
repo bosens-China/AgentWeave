@@ -125,6 +125,13 @@ export type Capabilities = {
   apiVersions: number[]
   features: string[]
 }
+export type UpdateCheckResult = {
+  currentVersion: string
+  latestVersion?: string
+  hasUpdate: boolean
+  releaseUrl: string
+  error?: string
+}
 export type BundleRequest = {
   from: string
   targetId: string
@@ -138,6 +145,14 @@ export type BundlePlan = SyncPlan & {
 export type Drift = Omit<SyncPlan, 'revision'> & {
   targetId: string
   revision: string | null
+}
+export type ResourceTargetStatus = 'synced' | 'outdated' | 'missing' | 'error'
+export type TargetSyncStatus = {
+  targetId: string
+  statuses: Record<string, ResourceTargetStatus>
+  errors?: Record<string, string>
+  drift?: Drift
+  error?: string
 }
 
 export type GithubSource = {
@@ -183,6 +198,7 @@ export type Overview = {
   resources: Resource[]
   resourceRevisions: Record<string, string>
   resourceMeta: Record<string, ResourceMeta>
+  resourceUpdatedAt?: Record<string, string>
   sources: GithubSource[]
   targets: Target[]
   drift: Drift[]
@@ -191,7 +207,9 @@ export type Overview = {
 
 export interface Api {
   capabilities: { request: object; response: Capabilities }
+  'check-update': { request: object; response: UpdateCheckResult }
   overview: { request: { checkDrift?: boolean }; response: Overview }
+  'sync-status': { request: object; response: TargetSyncStatus[] }
   scan: { request: { targetIds?: string[]; record?: boolean }; response: Scan }
   'list-scan-files': {
     request: { id: string }

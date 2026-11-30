@@ -3,16 +3,67 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>AgentWeave · 本机资源管理</title>
     <style>
+      :root {
+        --aw-bg: #fafafa;
+        --aw-sidebar: #f5f5f7;
+        --aw-surface: #ffffff;
+        --aw-surface-hover: #fafafa;
+        --aw-subtle: #f4f4f5;
+        --aw-hover: #ebebef;
+        --aw-border: #e8e8ec;
+        --aw-divider: #f0f0f3;
+        --aw-text: #18181b;
+        --aw-text-secondary: #52525b;
+        --aw-text-muted: #71717a;
+        --aw-kind-skill-fg: #2563eb;
+        --aw-kind-skill-bg: #eff6ff;
+        --aw-kind-skill-border: #dbeafe;
+        --aw-kind-mcp-fg: #7c3aed;
+        --aw-kind-mcp-bg: #f5f3ff;
+        --aw-kind-mcp-border: #ede9fe;
+        --aw-kind-instructions-fg: #d97706;
+        --aw-kind-instructions-bg: #fffbeb;
+        --aw-kind-instructions-border: #fef3c7;
+        --aw-kind-plugin-fg: #0d9488;
+        --aw-kind-plugin-bg: #f0fdfa;
+        --aw-kind-plugin-border: #ccfbf1;
+      }
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --aw-bg: #111214;
+        --aw-sidebar: #16171a;
+        --aw-surface: #1b1c20;
+        --aw-surface-hover: #22242a;
+        --aw-subtle: #262830;
+        --aw-hover: #24262d;
+        --aw-border: #2c2e36;
+        --aw-divider: #25272e;
+        --aw-text: #f4f4f6;
+        --aw-text-secondary: #a1a5b0;
+        --aw-text-muted: #7c818d;
+        --aw-kind-skill-fg: #60a5fa;
+        --aw-kind-skill-bg: rgba(59, 130, 246, 0.14);
+        --aw-kind-skill-border: rgba(96, 165, 250, 0.22);
+        --aw-kind-mcp-fg: #c084fc;
+        --aw-kind-mcp-bg: rgba(168, 85, 247, 0.14);
+        --aw-kind-mcp-border: rgba(192, 132, 252, 0.22);
+        --aw-kind-instructions-fg: #fbbf24;
+        --aw-kind-instructions-bg: rgba(245, 158, 11, 0.14);
+        --aw-kind-instructions-border: rgba(251, 191, 36, 0.22);
+        --aw-kind-plugin-fg: #2dd4bf;
+        --aw-kind-plugin-bg: rgba(20, 184, 166, 0.14);
+        --aw-kind-plugin-border: rgba(45, 212, 191, 0.22);
+      }
       html,
       body,
       #root {
-        height: 100%;
+        min-height: 100%;
         margin: 0;
-        overflow: hidden;
-        background: #f7f8fa;
+        background: var(--aw-bg);
+        color: var(--aw-text);
       }
     </style>
   </head>

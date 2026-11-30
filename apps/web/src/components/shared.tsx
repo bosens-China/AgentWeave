@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import type { ReactNode } from 'react'
 import type {
   ComparedCandidate,
   GithubPreview,
@@ -23,15 +22,20 @@ import {
   Typography,
 } from 'antd'
 import { GithubOutlined } from '@ant-design/icons'
-import { decodeFile, errorMessage, request, resourceKey } from './api'
-import { resourceKinds } from './shared-helpers'
+import { decodeFile, errorMessage, request, resourceKey } from '../lib/api'
+import { resourceKinds } from '../lib/resource-kinds'
 
 export function KindIcon({ kind }: { kind: ResourceKind }) {
-  const { icon: Icon, color, bg } = resourceKinds[kind] ?? resourceKinds.plugin
+  const resolved = Object.hasOwn(resourceKinds, kind) ? kind : 'plugin'
+  const Icon = resourceKinds[resolved].icon
   return (
     <span
-      className="grid place-items-center shrink-0 size-9 rounded-lg text-base"
-      style={{ color, background: bg }}
+      className="grid place-items-center shrink-0 size-9 rounded-lg text-base border border-solid"
+      style={{
+        color: `var(--aw-kind-${resolved}-fg)`,
+        background: `var(--aw-kind-${resolved}-bg)`,
+        borderColor: `var(--aw-kind-${resolved}-border)`,
+      }}
       aria-hidden="true"
     >
       <Icon />
@@ -44,30 +48,6 @@ export function KindTag({ kind }: { kind: ResourceKind }) {
     <Tag variant="filled" color={resourceKinds[kind]?.tag}>
       {resourceKinds[kind]?.label ?? kind}
     </Tag>
-  )
-}
-
-export function PageTitle({
-  title,
-  description,
-  actions,
-}: {
-  title: string
-  description: ReactNode
-  actions?: ReactNode
-}) {
-  return (
-    <div className="flex flex-wrap gap-4 justify-between items-start mb-4">
-      <div>
-        <Typography.Title level={3} className="m-0!">
-          {title}
-        </Typography.Title>
-        <Typography.Text type="secondary" className="block mt-1">
-          {description}
-        </Typography.Text>
-      </div>
-      {actions && <div className="flex flex-wrap gap-2">{actions}</div>}
-    </div>
   )
 }
 

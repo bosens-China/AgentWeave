@@ -1,0 +1,243 @@
+import type {
+  Api,
+  ApiAction,
+  ComparedCandidate,
+  Selection,
+  SyncPlan,
+} from '@agentweave/protocol'
+import { spawn } from 'node:child_process'
+import { stdin, stdout } from 'node:process'
+import { createInterface } from 'node:readline/promises'
+import { parseArgs, stripVTControlCharacters } from 'node:util'
+
+export const help = `AgentWeave
+
+  agentweave                           首次导入或查看状态
+  agentweave ui [--no-open]             打开本地网页
+  agentweave capabilities --json        查询 CLI 兼容版本和接入能力
+  agentweave distribute --from DIR --target AGENT [--apply]
+  agentweave init [--skip]              扫描并选择导入资源（--skip 跳过首次导入）
+  agentweave scan [AGENT ...]            查看可导入资源、异常项与已移除项
+  agentweave source files ID             查看扫描到的插件文件列表
+  agentweave source read ID [--path FILE]
+  agentweave source save ID --file FILE [--path FILE] [--revision REV] [--yes]
+  agentweave import ID ...               导入指定资源（--replace ID 可显式覆盖）
+  agentweave list                       列出中央资源
+  agentweave show KIND:ID [--file FILE] 查看中央资源详情（--json 可导出完整 JSON）
+  agentweave create skill ID --description TEXT --file FILE [--tag TAG ...]
+  agentweave create mcp ID --command PROGRAM [--arg ARG ...] [--env KEY=VALUE ...] [--tag TAG ...]
+  agentweave create mcp ID --url URL [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag TAG ...]
+  agentweave create instructions ID --file FILE [--tag TAG ...]
+  agentweave save FILE [--overwrite]     从 JSON 文件保存资源
+  agentweave remove KIND:ID              删除中央资源
+  agentweave targets [AGENT]             查看 Agent 和支持的类型
+  agentweave profile [AGENT [KIND ...]]  查看或设置启动时检查的类型（省略类型则清除）
+  agentweave sync AGENT [KIND ...]       预览类别同步（--resource KIND:ID 可省略 KIND）
+  agentweave sync --all [--target AGENT ...] [--apply]
+                                         向多个或全部已检测 Agent 分发中央仓库资源
+  agentweave github list                 列出已添加的 GitHub 来源
+  agentweave github preview URL          预览 GitHub 来源中的可导入资源
+  agentweave github add URL [ID ...]     把 GitHub 资源加入中央仓库（--replace ID 覆盖冲突）
+  agentweave github check                检查已添加的 GitHub 来源
+  agentweave github sync SOURCE_ID [--yes] [--replace-shared]
+  agentweave status                      查看本机与跨平台同步状态
+
+全局选项  --root PATH  --json  --yes  --help  --version
+资源类型  skill  mcp  instructions  plugin`
+
+export function parseCliArgs() {
+  return parseArgs({
+    allowPositionals: true,
+    options: {
+      help: { type: 'boolean', short: 'h' },
+      version: { type: 'boolean', short: 'v' },
+      root: { type: 'string' },
+      port: { type: 'string' },
+      json: { type: 'boolean' },
+      yes: { type: 'boolean', short: 'y' },
+      apply: { type: 'boolean' },
+      all: { type: 'boolean' },
+      skip: { type: 'boolean' },
+      resource: { type: 'string', multiple: true },
+      replace: { type: 'string', multiple: true },
+      'replace-shared': { type: 'boolean' },
+      from: { type: 'string' },
+      target: { type: 'string', multiple: true },
+      revision: { type: 'string' },
+      overwrite: { type: 'boolean' },
+      description: { type: 'string' },
+      file: { type: 'string' },
+      path: { type: 'string' },
+      command: { type: 'string' },
+      arg: { type: 'string', multiple: true },
+      tag: { type: 'string', multiple: true },
+      env: { type: 'string', multiple: true },
+      header: { type: 'string', multiple: true },
+      url: { type: 'string' },
+      transport: { type: 'string' },
+      'no-open': { type: 'boolean' },
+      dev: { type: 'boolean' },
+    },
+  })
+}
+
+export type CliValues = ReturnType<typeof parseCliArgs>['values']
+export type CliRun = <A extends ApiAction>(
+  action: A,
+  body?: Api[A]['request'] | Record<string, unknown>,
+) => Promise<Api[A]['response']>
+
+export type CliContext = {
+  values: CliValues
+  run: CliRun
+  print: (value: unknown) => void
+  question: (prompt: string) => Promise<string>
+  confirm: (prompt: string) => Promise<boolean>
+  chooseCandidates: (candidates: ComparedCandidate[]) => Promise<Selection[]>
+  printPlan: (plan: Omit<SyncPlan, 'revision'>) => void
+}
+
+export function parseKeyValuePairs(
+  entries: string[] | undefined,
+  option: string,
+): Record<string, string> | undefined {
+  if (!entries?.length) return undefined
+  const record: Record<string, string> = {}
+  for (const entry of entries) {
+    const separator = entry.indexOf('=')
+    if (separator <= 0)
+      throw new Error(`${option} 选项格式应为 KEY=VALUE，收到：${entry}`)
+    record[entry.slice(0, separator)] = entry.slice(separator + 1)
+  }
+  return record
+}
+
+export function decodeResourceFile(encoded: string) {
+  const bytes = Buffer.from(encoded, 'base64')
+  if (bytes.includes(0)) return null
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return null
+  }
+}
+
+export function openBrowser(url: string, print: (value: unknown) => void) {
+  const launcher =
+    process.platform === 'darwin'
+      ? 'open'
+      : process.platform === 'win32'
+        ? 'rundll32.exe'
+        : 'xdg-open'
+  const args =
+    process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
+  const child = spawn(launcher, args, { stdio: 'ignore', detached: true })
+  child.on('error', () => print(`请在浏览器中打开 ${url}`))
+  child.unref()
+}
+
+export function createCliContext(values: CliValues, run: CliRun): CliContext {
+  function print(value: unknown): void {
+    if (values.json) console.log(JSON.stringify(value, null, 2))
+    else if (Array.isArray(value)) value.forEach((row) => print(row))
+    else
+      console.log(
+        stripVTControlCharacters(String(value)).replace(
+          /[\u0000-\u0008\u000b-\u001f\u007f]/g,
+          '',
+        ),
+      )
+  }
+
+  async function question(prompt: string) {
+    const line = createInterface({ input: stdin, output: stdout })
+    try {
+      return (await line.question(prompt)).trim()
+    } finally {
+      line.close()
+    }
+  }
+
+  async function confirm(prompt: string) {
+    if (values.yes) return true
+    if (!stdin.isTTY || !stdout.isTTY || values.json) {
+      throw new Error('请在交互终端确认操作，或显式传入 --yes。')
+    }
+    return /^y(es)?$/i.test(await question(`${prompt} [y/N] `))
+  }
+
+  async function chooseCandidates(
+    candidates: ComparedCandidate[],
+  ): Promise<Selection[]> {
+    if (!candidates.length) return []
+    const bulk = candidates.filter((candidate) => !candidate.builtin)
+    if (values.yes) {
+      if (
+        bulk.some((c) => c.status === 'conflict' || c.componentConflict?.length)
+      ) {
+        throw new Error('发现重名冲突，请交互选择要保留的版本。')
+      }
+      return bulk.map(({ id }) => ({ id }))
+    }
+    if (!stdin.isTTY || !stdout.isTTY || values.json) {
+      throw new Error('请在交互终端选择导入项，或在无冲突时显式传入 --yes。')
+    }
+    candidates.forEach(
+      ({ resource, status, targetId, componentConflict, builtin }, index) => {
+        const label = componentConflict?.length
+          ? '组件冲突：' + componentConflict.join('、')
+          : { new: '新增', same: '合并来源', conflict: '重名冲突' }[status]
+        print(
+          `${index + 1}. ${resource.name}  ${resource.kind} · ${targetId} · ${label}${builtin ? ' · 内置' : ''}`,
+        )
+      },
+    )
+    const answer = await question(
+      candidates.some((c) => c.builtin)
+        ? '输入要导入的序号（all 跳过内置插件，内置插件可单独输入序号，直接回车跳过） '
+        : '输入要导入的序号（逗号分隔，all 选全部，直接回车跳过） ',
+    )
+    if (!answer) return []
+    if (
+      /^all$/i.test(answer) &&
+      bulk.some((c) => c.status === 'conflict' || c.componentConflict?.length)
+    ) {
+      throw new Error('有重名冲突，请用序号逐项选择保留的版本。')
+    }
+    const selected = /^all$/i.test(answer)
+      ? bulk
+      : [...new Set(answer.split(/[,，\s]+/).map(Number))].map(
+          (index) => candidates[index - 1],
+        )
+    if (selected.some((row) => !row)) throw new Error('导入序号无效。')
+    return selected.map(({ id, conflictWithRepository }) => ({
+      id,
+      replace: !!conflictWithRepository,
+    }))
+  }
+
+  function printPlan({
+    changes,
+    warnings,
+    affectedTargets,
+  }: Omit<SyncPlan, 'revision'>) {
+    const labels = { add: '新增', overwrite: '覆盖', delete: '删除' }
+    warnings.forEach((warning) => print(`提示  ${warning}`))
+    if (affectedTargets.length > 1)
+      print(`受影响的 Agent  ${affectedTargets.join('、')}`)
+    if (!changes.length) print('当前没有待同步的变更。')
+    changes.forEach(({ action, kind, name, path }) =>
+      print(`${labels[action]}  ${name} (${kind})  ${path}`),
+    )
+  }
+
+  return {
+    values,
+    run,
+    print,
+    question,
+    confirm,
+    chooseCandidates,
+    printPlan,
+  }
+}
