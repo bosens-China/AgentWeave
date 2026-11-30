@@ -54,7 +54,14 @@ export function PlatformDots({
     const status = (entry?.statuses[key] ?? 'missing') as ResourceTargetStatus
     const reason =
       status === 'error' ? (entry?.errors?.[key] ?? entry?.error) : undefined
-    return { target, status, reason }
+    const provided = entry?.providedByPlugin?.[key]
+    const conflict = entry?.pluginConflicts?.[key]
+    const label = conflict?.length
+      ? `与插件 ${conflict.join('、')} 版本不同`
+      : provided?.length && status === 'synced'
+        ? `由插件 ${provided.join('、')} 提供`
+        : statusText[status]
+    return { target, status, reason, label }
   })
   const sorted =
     entries.length <= 4
@@ -65,13 +72,13 @@ export function PlatformDots({
 
   return (
     <div className="flex items-center gap-1.5 flex-wrap justify-end">
-      {shown.map(({ target, status, reason }) => (
+      {shown.map(({ target, status, reason, label }) => (
         <Tooltip
           key={target.id}
           title={
             reason
-              ? `${target.name} · ${statusText[status]}：${reason}`
-              : `${target.name} · ${statusText[status]}`
+              ? `${target.name} · ${label}：${reason}`
+              : `${target.name} · ${label}`
           }
         >
           <button
@@ -100,9 +107,7 @@ export function PlatformDots({
       {hiddenCount > 0 && (
         <Tooltip
           title={entries
-            .map(
-              ({ target, status }) => `${target.name}：${statusText[status]}`,
-            )
+            .map(({ target, label }) => `${target.name}：${label}`)
             .join(' · ')}
         >
           <button

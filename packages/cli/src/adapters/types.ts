@@ -1,6 +1,7 @@
 import type {
   Resource,
-  ResourceKind,
+  SyncRequest,
+  SyncNotice,
   SyncChange,
   Target,
 } from '@agentweave/protocol'
@@ -48,6 +49,7 @@ export type ResourceEntry = {
   expected: string | null
   resource: Resource
   updatedAt?: string
+  physicalHash?: string
 }
 export type PluginEntry = ResourceEntry & {
   nativeId?: string
@@ -61,16 +63,21 @@ export type PluginOperation = {
   beforeFingerprint: string
 }
 export type SectionPlan = {
-  provided?: Resource[]
-  changes: SyncChange[]
+  provided?: { plugin: string; resource: Resource }[]
+  notices?: SyncNotice[]
+  aligned?: { id: string; path: string; local: string }[]
+  changes: (SyncChange & {
+    beforeHash?: string
+    afterHash?: string
+    afterPath?: string
+  })[]
   operations: FileOperation[]
   pluginOperations?: PluginOperation[]
   skipped?: Record<string, string>
 }
-export type SyncOptions = {
+export type SyncBaselines = Record<string, { local: string; central: string }>
+export type SyncOptions = SyncRequest & {
   home?: string
-  targetId: string
-  kinds: ResourceKind[]
-  keys?: string[]
+  baselines?: SyncBaselines
   resources: Resource[]
 }

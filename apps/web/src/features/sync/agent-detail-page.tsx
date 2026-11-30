@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Empty, Segmented, Spin, Tooltip } from 'antd'
+import { Button, Empty, Segmented, Spin, Tag, Tooltip } from 'antd'
 import { CheckCircleOutlined, SendOutlined } from '@ant-design/icons'
 import type {
   Overview,
@@ -10,7 +10,7 @@ import type {
 } from '@agentweave/protocol'
 import { KindIcon, KindTag, PageFailure } from '../../components/shared'
 import { resourceKey } from '../../lib/api'
-import { kindOptions, resourceKinds } from '../../lib/resource-kinds'
+import { kindOptions } from '../../lib/resource-kinds'
 import { transportNames, type SyncRequest } from './sync-shared'
 
 type StatusTab = 'pending' | 'synced' | 'all'
@@ -35,6 +35,74 @@ const statusBadge: Record<
     text: 'text-[var(--aw-text-muted)]',
   },
   error: { label: '检查失败', dot: 'bg-[#ef4444]', text: 'text-[#ef4444]' },
+}
+
+function StatusHint({
+  status,
+  itemKey,
+  targetStatus,
+}: {
+  status: ResourceTargetStatus
+  itemKey: string
+  targetStatus?: TargetSyncStatus
+}) {
+  const detail = targetStatus?.details?.[itemKey]
+  const plugins = detail?.plugins?.join('、')
+  const provided = targetStatus?.providedByPlugin?.[itemKey]?.join('、')
+  const message =
+    status === 'error'
+      ? (targetStatus?.errors?.[itemKey] ?? targetStatus?.error ?? '检查失败')
+      : status === 'outdated'
+        ? plugins
+          ? `与插件 ${plugins} 版本不同，分发时默认由插件提供`
+          : '中央仓库与平台内容不一致，分发将覆盖'
+        : status === 'missing'
+          ? '平台尚未安装该资源，分发将新增'
+          : provided
+            ? `由插件 ${provided} 提供`
+            : '与中央仓库一致'
+  const path =
+    status === 'outdated' || status === 'missing' ? detail?.path : undefined
+  return (
+    <span className="flex flex-col gap-0.5">
+      <span>{message}</span>
+      {path && (
+        <span className="font-mono text-[11px] wrap-anywhere">{path}</span>
+      )}
+    </span>
+  )
+}
+
+function StatusBadge({
+  status,
+  itemKey,
+  targetStatus,
+}: {
+  status: ResourceTargetStatus
+  itemKey: string
+  targetStatus?: TargetSyncStatus
+}) {
+  const badge = statusBadge[status]
+  return (
+    <Tooltip
+      trigger={['hover', 'focus']}
+      title={
+        <StatusHint
+          status={status}
+          itemKey={itemKey}
+          targetStatus={targetStatus}
+        />
+      }
+    >
+      <span
+        tabIndex={0}
+        className={`inline-flex items-center gap-1.5 rounded text-xs cursor-help ${badge.text}`}
+      >
+        <span className={`size-1.5 rounded-full ${badge.dot}`} />
+        <span>{badge.label}</span>
+      </span>
+    </Tooltip>
+  )
 }
 
 export function AgentDetailPage({
@@ -90,6 +158,13 @@ export function AgentDetailPage({
     [pendingItems, kindFilter],
   )
   const syncedCount = items.length - pendingItems.length
+  const extras = targetStatus?.extras ?? []
+  const protectedItems = targetStatus?.protected ?? []
+  const providedMap = targetStatus?.providedByPlugin ?? {}
+  const conflictMap = targetStatus?.pluginConflicts ?? {}
+  const reconcileKinds =
+    kindFilter === 'all' ? (target?.kinds ?? []) : [kindFilter]
+  const needsReconcile = scopedPending.length > 0 || extras.length > 0
 
   const visible = useMemo(
     () =>
@@ -148,22 +223,83 @@ export function AgentDetailPage({
         <Button
           type="primary"
           icon={<SendOutlined />}
-          disabled={!scopedPending.length}
+          disabled={!needsReconcile}
           onClick={() =>
             onPreview({
-              kinds: [
-                ...new Set(scopedPending.map(({ resource }) => resource.kind)),
-              ],
-              keys: scopedPending.map(({ key }) => key),
+              kinds: reconcileKinds,
+              mode: 'reconcile',
               preselectTargetIds: [target.id],
             })
           }
         >
-          {scopedPending.length
-            ? `分发待同步${kindFilter === 'all' ? '' : ` ${resourceKinds[kindFilter].label}`}到 ${target.name}（${scopedPending.length}）`
-            : `${target.name} 已全部同步`}
+          {needsReconcile
+            ? `对齐到 ${target.name}（${scopedPending.length} 项待同步${extras.length ? ` · ${extras.length} 项多余` : ''}）`
+            : `${target.name} 已全部对齐`}
         </Button>
       </div>
+
+      {(extras.length > 0 || protectedItems.length > 0) && (
+        <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
+          {extras.length > 0 && (
+            <div className="flex items-start justify-between gap-4 px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-[var(--aw-text)]">
+                  多余项 {extras.length}
+                </div>
+                <div className="text-xs text-[var(--aw-text-muted)] mt-0.5">
+                  不在中央仓库中，对齐时会删除或取消注册
+                </div>
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  {extras.slice(0, 4).map((change) => (
+                    <Tooltip
+                      key={`${change.kind}:${change.key}:${change.path}`}
+                      title={
+                        change.detail === 'unregister'
+                          ? `${change.path}（仅取消注册）`
+                          : change.path
+                      }
+                    >
+                      <span className="inline-flex items-center gap-1 rounded-md bg-[var(--aw-subtle)] px-1.5 py-0.5 text-xs text-[var(--aw-text-secondary)]">
+                        <KindTag kind={change.kind} />
+                        <span className="max-w-40 truncate">{change.name}</span>
+                      </span>
+                    </Tooltip>
+                  ))}
+                  {extras.length > 4 && (
+                    <span className="text-xs text-[var(--aw-text-muted)]">
+                      等 {extras.length} 项
+                    </span>
+                  )}
+                </div>
+              </div>
+              <Button
+                onClick={() =>
+                  onPreview({
+                    kinds: [...new Set(extras.map(({ kind }) => kind))],
+                    mode: 'reconcile',
+                    preselectTargetIds: [target.id],
+                  })
+                }
+              >
+                预览清理
+              </Button>
+            </div>
+          )}
+          {protectedItems.length > 0 && (
+            <div
+              className={`px-4 py-3 text-xs text-[var(--aw-text-muted)] ${extras.length ? 'border-t border-t-solid border-t-[var(--aw-divider)]' : ''}`}
+            >
+              受保护 {protectedItems.length}{' '}
+              项（平台内置或账号托管，不会被清理）：
+              {protectedItems
+                .slice(0, 3)
+                .map(({ name }) => name)
+                .join('、')}
+              {protectedItems.length > 3 ? ' 等' : ''}
+            </div>
+          )}
+        </div>
+      )}
 
       {syncError && !targetStatus ? (
         <PageFailure
@@ -196,7 +332,6 @@ export function AgentDetailPage({
         <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] max-h-[calc(100vh-250px)] overflow-y-auto">
           {visible.map(({ resource, key, status }, index) => {
             const meta = data.resourceMeta[key]
-            const badge = statusBadge[status]
             return (
               <div
                 key={key}
@@ -214,6 +349,35 @@ export function AgentDetailPage({
                         {resource.name}
                       </span>
                       <KindTag kind={resource.kind} />
+                      {conflictMap[key]?.length ? (
+                        <Tooltip
+                          title={`与插件 ${conflictMap[key].join('、')} 版本不同，分发时默认由插件提供`}
+                        >
+                          <Tag
+                            variant="filled"
+                            color="gold"
+                            className="m-0! text-xs shrink-0"
+                            tabIndex={0}
+                          >
+                            插件冲突
+                          </Tag>
+                        </Tooltip>
+                      ) : (
+                        providedMap[key]?.length > 0 && (
+                          <Tooltip
+                            title={`由插件 ${providedMap[key].join('、')} 提供，无需独立分发`}
+                          >
+                            <Tag
+                              variant="filled"
+                              color="cyan"
+                              className="m-0! text-xs shrink-0"
+                              tabIndex={0}
+                            >
+                              插件提供
+                            </Tag>
+                          </Tooltip>
+                        )
+                      )}
                     </div>
                     {meta?.description && (
                       <div
@@ -227,34 +391,18 @@ export function AgentDetailPage({
                 </div>
 
                 <div className="flex items-center gap-4 shrink-0">
-                  {status === 'error' &&
-                  (targetStatus?.errors?.[key] ?? targetStatus?.error) ? (
-                    <Tooltip
-                      title={targetStatus?.errors?.[key] ?? targetStatus?.error}
-                    >
-                      <span
-                        className={`inline-flex items-center gap-1.5 text-xs ${badge.text}`}
-                      >
-                        <span
-                          className={`size-1.5 rounded-full ${badge.dot}`}
-                        />
-                        <span>{badge.label}</span>
-                      </span>
-                    </Tooltip>
-                  ) : (
-                    <span
-                      className={`inline-flex items-center gap-1.5 text-xs ${badge.text}`}
-                    >
-                      <span className={`size-1.5 rounded-full ${badge.dot}`} />
-                      <span>{badge.label}</span>
-                    </span>
-                  )}
+                  <StatusBadge
+                    status={status}
+                    itemKey={key}
+                    targetStatus={targetStatus}
+                  />
                   {status !== 'synced' && (
                     <Button
                       icon={<SendOutlined />}
                       onClick={() =>
                         onPreview({
                           kinds: [resource.kind],
+                          mode: 'selected',
                           keys: [key],
                           preselectTargetIds: [target.id],
                         })

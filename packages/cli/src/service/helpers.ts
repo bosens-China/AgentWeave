@@ -6,6 +6,7 @@ import type {
   ResourceTargetStatus,
   Selection,
   Target,
+  TargetSyncDetail,
   TargetSyncStatus,
 } from '@agentweave/protocol'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
@@ -26,6 +27,7 @@ import { convertPlugin } from '../adapters/plugins.js'
 import { convertedPiTree } from '../adapters/pi-plugins.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import { matching, sameContent } from '../central/resource.js'
+import type { SyncBaselines } from '../adapters/types.js'
 import type { LocalSnapshot } from '../local-snapshot.js'
 
 export type LocalBinding = {
@@ -41,6 +43,7 @@ export type Settings = {
   initialized: boolean
   profiles: Profile[]
   bindings?: LocalBinding[]
+  baselines?: SyncBaselines
   localSnapshot?: LocalSnapshot
 }
 
@@ -196,7 +199,9 @@ export async function computeSyncStatuses({
   targets,
   resources,
   profiles,
+  baselines,
 }: {
+  baselines?: SyncBaselines
   home: string
   targets: Target[]
   resources: Resource[]
@@ -210,53 +215,78 @@ export async function computeSyncStatuses({
         target.kinds.includes(r.kind),
       )
       try {
+        const opts = { home, targetId: target.id, baselines, resources }
         const { plan, skipped } = await inspectSyncPlan({
-          home,
-          targetId: target.id,
+          ...opts,
           kinds: target.kinds,
-          resources,
         })
-        const changesByKey = new Map<string, Set<string>>()
+        const drift =
+          profile &&
+          (profile.kinds.length === target.kinds.length
+            ? plan
+            : (await inspectSyncPlan({ ...opts, kinds: profile.kinds })).plan)
+        const changesByKey = new Map<
+          string,
+          Partial<Record<'add' | 'overwrite', string>>
+        >()
         for (const change of plan.changes) {
           if (change.action === 'delete') continue
-          let actions = changesByKey.get(change.key)
-          if (!actions) {
-            actions = new Set()
-            changesByKey.set(change.key, actions)
-          }
-          actions.add(change.action)
+          const paths = changesByKey.get(change.key) ?? {}
+          // The first path for an action is enough to explain the difference.
+          paths[change.action] ??= change.path
+          changesByKey.set(change.key, paths)
         }
+        const notices = plan.notices ?? []
+        const sources = (reason: 'providedByPlugin' | 'pluginConflict') =>
+          Object.fromEntries(
+            notices.flatMap((n) =>
+              n.reason === reason ? [[n.key, n.plugins]] : [],
+            ),
+          )
+        const providedByPlugin = sources('providedByPlugin')
+        const pluginConflicts = sources('pluginConflict')
         const statuses: Record<string, ResourceTargetStatus> = {}
+        const details: Record<string, TargetSyncDetail> = {}
         const errors: Record<string, string> = {}
         for (const resource of supportedResources) {
           const key = keyOf(resource)
+          const added = changesByKey.get(key)?.add
+          const overwritten = changesByKey.get(key)?.overwrite
+          const plugins = pluginConflicts[key] ?? providedByPlugin[key] ?? []
+          const detail: TargetSyncDetail = {
+            ...(overwritten
+              ? { action: 'overwrite', path: overwritten }
+              : added
+                ? { action: 'add', path: added }
+                : {}),
+            ...(plugins.length > 0 && { plugins }),
+          }
+          if (Object.keys(detail).length > 0) details[key] = detail
           if (Object.hasOwn(skipped, key)) {
             statuses[key] = 'error'
             errors[key] = skipped[key]
             continue
           }
-          const actions = changesByKey.get(key)
-          statuses[key] = actions?.has('overwrite')
+          if (pluginConflicts[key]) {
+            statuses[key] = 'outdated'
+            continue
+          }
+          statuses[key] = overwritten
             ? 'outdated'
-            : actions?.has('add')
+            : added
               ? 'missing'
               : 'synced'
         }
         return {
           targetId: target.id,
           statuses,
+          ...(Object.keys(details).length > 0 && { details }),
+          extras: plan.changes.filter((c) => c.action === 'delete'),
+          protected: notices.filter((n) => n.reason === 'protected'),
+          providedByPlugin,
+          pluginConflicts,
           ...(Object.keys(errors).length > 0 && { errors }),
-          ...(profile && {
-            drift: {
-              targetId: target.id,
-              changes: plan.changes.filter((c) =>
-                profile.kinds.includes(c.kind),
-              ),
-              warnings: plan.warnings,
-              affectedTargets: plan.affectedTargets,
-              revision: plan.revision,
-            },
-          }),
+          ...(drift && { drift: { targetId: target.id, ...drift } }),
         }
       } catch (error) {
         const message = errorMessage(error)

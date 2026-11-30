@@ -149,7 +149,7 @@ export function normalizeResource(value: unknown): Resource {
   return resource
 }
 
-function mcpConfigForComparison(config: Resource['config']) {
+export function mcpConfigForComparison(config: Resource['config']) {
   try {
     return comparableMcpConfig(config)
   } catch {

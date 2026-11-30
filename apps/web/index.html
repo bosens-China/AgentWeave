@@ -30,6 +30,8 @@
         --aw-kind-plugin-fg: #0d9488;
         --aw-kind-plugin-bg: #f0fdfa;
         --aw-kind-plugin-border: #ccfbf1;
+        --aw-scrollbar-thumb: rgba(24, 24, 27, 0.18);
+        --aw-scrollbar-thumb-hover: rgba(24, 24, 27, 0.32);
       }
       :root[data-theme='dark'] {
         color-scheme: dark;
@@ -56,6 +58,8 @@
         --aw-kind-plugin-fg: #2dd4bf;
         --aw-kind-plugin-bg: rgba(20, 184, 166, 0.14);
         --aw-kind-plugin-border: rgba(45, 212, 191, 0.22);
+        --aw-scrollbar-thumb: rgba(244, 244, 246, 0.16);
+        --aw-scrollbar-thumb-hover: rgba(244, 244, 246, 0.3);
       }
       html,
       body,
@@ -64,6 +68,38 @@
         margin: 0;
         background: var(--aw-bg);
         color: var(--aw-text);
+      }
+
+      /* 统一滚动条：细、圆角、无轨道底色，深浅色主题各自跟随变量。 */
+      * {
+        scrollbar-width: thin;
+        scrollbar-color: var(--aw-scrollbar-thumb) transparent;
+      }
+
+      ::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+
+      ::-webkit-scrollbar-track,
+      ::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+
+      ::-webkit-scrollbar-thumb {
+        background-color: var(--aw-scrollbar-thumb);
+        background-clip: content-box;
+        border: 2px solid transparent;
+        border-radius: 9999px;
+      }
+
+      ::-webkit-scrollbar-thumb:hover {
+        background-color: var(--aw-scrollbar-thumb-hover);
+      }
+
+      /* 横向滚动容器里的细条略窄，避免挤压列表内容。 */
+      ::-webkit-scrollbar:horizontal {
+        height: 8px;
       }
     </style>
   </head>

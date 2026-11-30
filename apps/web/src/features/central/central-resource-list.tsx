@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Button, Checkbox, Empty, Input, Select, Tooltip } from 'antd'
+import { Button, Checkbox, Empty, Input, Select, Tag, Tooltip } from 'antd'
 import {
   GithubOutlined,
   PlusOutlined,
@@ -247,18 +247,16 @@ export function CentralResourceList({
             </Button>
           )}
           {kindResources.length > 0 && detectedTargets.length > 0 && (
-            <Button
-              icon={<SendOutlined />}
-              onClick={() =>
-                onPreviewSync({
-                  kinds: [kind],
-                  keys: kindResources.map(resourceKey),
-                  all: true,
-                })
-              }
-            >
-              分发全部
-            </Button>
+            <Tooltip title="对齐缺失项、覆盖差异，并清理目标中不在中央仓库的多余项（平台内置项受保护）">
+              <Button
+                icon={<SendOutlined />}
+                onClick={() =>
+                  onPreviewSync({ kinds: [kind], mode: 'reconcile', all: true })
+                }
+              >
+                分发全部
+              </Button>
+            </Tooltip>
           )}
           {kind !== 'plugin' && (
             <Button
@@ -302,7 +300,11 @@ export function CentralResourceList({
               icon={<SendOutlined />}
               disabled={!activeSelected.length}
               onClick={() =>
-                onPreviewSync({ kinds: [kind], keys: activeSelected })
+                onPreviewSync({
+                  kinds: [kind],
+                  mode: 'selected',
+                  keys: activeSelected,
+                })
               }
             >
               分发已选（{activeSelected.length}）
@@ -336,6 +338,22 @@ export function CentralResourceList({
             const updatedAt = data.resourceUpdatedAt?.[key]
             const source = sourceByKey.get(key)
             const checked = activeSelected.includes(key)
+            const pluginProviders = [
+              ...new Set(
+                supportedTargets.flatMap(
+                  (target) =>
+                    syncByTarget.get(target.id)?.providedByPlugin?.[key] ?? [],
+                ),
+              ),
+            ]
+            const pluginConflicts = [
+              ...new Set(
+                supportedTargets.flatMap(
+                  (target) =>
+                    syncByTarget.get(target.id)?.pluginConflicts?.[key] ?? [],
+                ),
+              ),
+            ]
             const subtitleParts = [
               meta?.description ||
                 (resource.name !== resource.id ? resource.id : ''),
@@ -381,6 +399,35 @@ export function CentralResourceList({
                         <span className="px-1.5 py-0.5 rounded bg-[var(--aw-subtle)] text-[11px] text-[var(--aw-text-muted)] shrink-0">
                           {meta.mcpTransport}
                         </span>
+                      )}
+                      {pluginConflicts.length > 0 ? (
+                        <Tooltip
+                          title={`与插件 ${pluginConflicts.join('、')} 版本不同，分发时默认由插件提供`}
+                        >
+                          <Tag
+                            variant="filled"
+                            color="gold"
+                            className="m-0! text-[11px] shrink-0"
+                            tabIndex={0}
+                          >
+                            插件冲突
+                          </Tag>
+                        </Tooltip>
+                      ) : (
+                        pluginProviders.length > 0 && (
+                          <Tooltip
+                            title={`由插件 ${pluginProviders.join('、')} 提供，无需独立分发`}
+                          >
+                            <Tag
+                              variant="filled"
+                              color="cyan"
+                              className="m-0! text-[11px] shrink-0"
+                              tabIndex={0}
+                            >
+                              插件提供
+                            </Tag>
+                          </Tooltip>
+                        )
                       )}
                       {source && (
                         <Tooltip title={source.url}>

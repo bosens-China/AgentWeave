@@ -107,14 +107,42 @@ export type Scope = {
   keys?: string[]
 }
 export type Profile = { targetId: string; kinds: ResourceKind[] }
+export type SyncMode = 'reconcile' | 'selected'
+export type SyncRequest = Profile & { mode?: SyncMode; keys?: string[] }
+export type LocalRisk =
+  | 'local-only'
+  | 'local-modified'
+  | 'both-modified'
+  | 'unverified'
+export type SyncNotice = {
+  kind: ResourceKind
+  key: string
+  name: string
+  path?: string
+  retained?: 'local-differs' | 'shared' | 'plugin-conflict'
+  contentHash?: string
+  affectedTargets?: string[]
+  localRisk?: LocalRisk
+} & (
+  | {
+      reason: 'protected'
+      management: 'builtin' | 'account' | 'unverified-bundle'
+    }
+  | { reason: 'providedByPlugin' | 'pluginConflict'; plugins: string[] }
+)
 export type SyncChange = {
   action: 'add' | 'overwrite' | 'delete'
   kind: ResourceKind
   key: string
   name: string
   path: string
+  detail?: 'unregister'
+  localRisk?: LocalRisk
+  affectedTargets?: string[]
+  contentHash?: string
 }
 export type SyncPlan = {
+  notices?: SyncNotice[]
   changes: SyncChange[]
   warnings: string[]
   affectedTargets: string[]
@@ -147,9 +175,19 @@ export type Drift = Omit<SyncPlan, 'revision'> & {
   revision: string | null
 }
 export type ResourceTargetStatus = 'synced' | 'outdated' | 'missing' | 'error'
+export type TargetSyncDetail = {
+  action?: 'add' | 'overwrite'
+  path?: string
+  plugins?: string[]
+}
 export type TargetSyncStatus = {
   targetId: string
   statuses: Record<string, ResourceTargetStatus>
+  details?: Record<string, TargetSyncDetail>
+  extras?: SyncChange[]
+  protected?: Extract<SyncNotice, { reason: 'protected' }>[]
+  providedByPlugin?: Record<string, string[]>
+  pluginConflicts?: Record<string, string[]>
   errors?: Record<string, string>
   drift?: Drift
   error?: string
@@ -245,9 +283,9 @@ export interface Api {
   'create-resource': { request: NewResource; response: Resource }
   'delete-resource': { request: { key: string }; response: { removed: true } }
   'set-profile': { request: Profile; response: Profile[] }
-  'preview-sync': { request: Profile & { keys?: string[] }; response: SyncPlan }
+  'preview-sync': { request: SyncRequest; response: SyncPlan }
   'apply-sync': {
-    request: Profile & { keys?: string[]; revision: string }
+    request: SyncRequest & { revision: string }
     response: SyncPlan
   }
   'preview-bundle': { request: BundleRequest; response: BundlePlan }

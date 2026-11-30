@@ -218,6 +218,7 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
 
   function printPlan({
     changes,
+    notices = [],
     warnings,
     affectedTargets,
   }: Omit<SyncPlan, 'revision'>) {
@@ -225,9 +226,35 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
     warnings.forEach((warning) => print(`提示  ${warning}`))
     if (affectedTargets.length > 1)
       print(`受影响的 Agent  ${affectedTargets.join('、')}`)
+    const risks = {
+      'local-only': '仅本地存在',
+      'local-modified': '本地已修改',
+      'both-modified': '中央与本地均已修改',
+      unverified: '无共同基线',
+    }
+    for (const n of notices) {
+      const reason =
+        n.reason === 'protected'
+          ? '平台保护'
+          : `${n.reason === 'pluginConflict' ? '插件内容冲突，插件优先' : '由插件提供'}  ${n.plugins.join('、')}`
+      print(
+        [
+          reason,
+          n.key,
+          n.retained && '保留独立副本',
+          n.localRisk && risks[n.localRisk],
+          n.path,
+          n.affectedTargets?.join('、'),
+        ]
+          .filter(Boolean)
+          .join('  '),
+      )
+    }
     if (!changes.length) print('当前没有待同步的变更。')
-    changes.forEach(({ action, kind, name, path }) =>
-      print(`${labels[action]}  ${name} (${kind})  ${path}`),
+    changes.forEach(({ action, kind, name, path, detail, localRisk }) =>
+      print(
+        `${detail === 'unregister' ? '取消注册' : labels[action]}  ${name} (${kind})  ${path}${localRisk ? '  ' + risks[localRisk] : ''}`,
+      ),
     )
   }
 

@@ -82,7 +82,11 @@ it('converts selected portable content and removes only AgentWeave-owned snapsho
     ).toEqual([])
 
     const removal = await planPiPlugins(target, after, new Map(), false, [])
-    expect(removal.changes).toHaveLength(2)
+    expect(removal.changes).toMatchObject([
+      { key: 'plugin:my--local', detail: 'unregister', path: settingsPath },
+      { key: 'plugin:writer', path: after.entries[1].path },
+    ])
+    expect(removal.changes[1].detail).toBeUndefined()
     await applyFileOperations(home, removal.operations)
     expect(JSON.parse(await readFile(settingsPath, 'utf8'))).toEqual({
       theme: 'dark',

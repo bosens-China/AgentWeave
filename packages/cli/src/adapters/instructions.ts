@@ -54,6 +54,7 @@ export function planInstructions(
     if (selective) return { changes: [], operations: [] }
     return {
       changes: entries.map(({ path, resource }) => ({
+        beforeHash: fingerprint(resource.text),
         action: 'delete',
         path,
         key: keyOf(resource),
@@ -97,10 +98,16 @@ export function planInstructions(
     }
   }
   if (resource.text === current?.resource.text)
-    return { changes: [], operations: [] }
+    return {
+      changes: [],
+      operations: [],
+      aligned: [{ id: resource.id, path, local: fingerprint(resource.text) }],
+    }
   const action = current ? 'overwrite' : 'add'
   const changes: SectionPlan['changes'] = [
     {
+      ...(current && { beforeHash: fingerprint(current.resource.text) }),
+      afterHash: fingerprint(resource.text),
       action,
       path,
       key: keyOf(resource),

@@ -1,27 +1,91 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Alert, App, Button, Empty, Modal, Spin, Table } from 'antd'
-import { LinkOutlined } from '@ant-design/icons'
+import {
+  Alert,
+  App,
+  Button,
+  Collapse,
+  Empty,
+  Modal,
+  Spin,
+  Table,
+  Tabs,
+} from 'antd'
+import { InfoCircleOutlined, LinkOutlined } from '@ant-design/icons'
 import type {
   ResourceKind,
+  SyncMode,
   SyncPlan,
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
 import { errorMessage, request } from '../../lib/api'
+import { resourceKinds } from '../../lib/resource-kinds'
 import { Warnings } from '../../components/shared'
 import {
-  scopeForTarget,
+  modeOf,
   summarizeTargetStatus,
+  syncArgsFor,
   syncChangeColumns,
   type SyncRequest,
   type TargetStatusSummary,
 } from './sync-shared'
+import { PlanNotices, PlanRisks, ReconcileHint } from './sync-plan-details'
 import { SyncTargetPicker } from './sync-target-picker'
+
+function hasHints(plan: SyncPlan) {
+  return (
+    plan.warnings.length > 0 ||
+    (plan.affectedTargets?.length ?? 0) > 1 ||
+    plan.changes.some((change) => change.localRisk) ||
+    (plan.notices?.length ?? 0) > 0
+  )
+}
+
+const kindOrder: Record<ResourceKind, number> = {
+  plugin: 0,
+  instructions: 1,
+  mcp: 2,
+  skill: 3,
+}
+
+/** 按资源分类分组展示变更，提示与风险收进上方的折叠区。 */
+function PlanChanges({ plan, targetId }: { plan: SyncPlan; targetId: string }) {
+  const kinds = [...new Set(plan.changes.map((change) => change.kind))].sort(
+    (a, b) => kindOrder[a] - kindOrder[b],
+  )
+  const panel = (kind: ResourceKind) => {
+    const changes = plan.changes.filter((change) => change.kind === kind)
+    return (
+      <Table
+        size="small"
+        dataSource={changes}
+        columns={syncChangeColumns}
+        rowKey={(change) =>
+          `${targetId}:${change.key}:${change.path}:${change.action}`
+        }
+        pagination={false}
+      />
+    )
+  }
+  if (!kinds.length) return null
+  if (kinds.length === 1) return panel(kinds[0])
+  return (
+    <Tabs
+      size="small"
+      items={kinds.map((kind) => ({
+        key: kind,
+        label: `${resourceKinds[kind].label}（${plan.changes.filter((change) => change.kind === kind).length}）`,
+        children: panel(kind),
+      }))}
+    />
+  )
+}
 
 type TargetPreview = {
   targetId: string
   targetName: string
   kinds: ResourceKind[]
+  mode: SyncMode
   keys?: string[]
   plan?: SyncPlan
   error?: string
@@ -140,17 +204,23 @@ export function SyncDialog({
       selectedIds.map(async (targetId): Promise<TargetPreview> => {
         const target = targets.find((item) => item.id === targetId)
         if (!target) throw new Error(`找不到目标平台：${targetId}`)
-        const scoped = scopeForTarget(scope, target)
+        const args = syncArgsFor(scope, target)
         const plan = await request(
           'preview-sync',
-          { targetId, kinds: scoped.kinds, keys: scoped.keys },
+          {
+            targetId,
+            kinds: args.kinds,
+            mode: args.mode,
+            ...(args.keys ? { keys: args.keys } : {}),
+          },
           controller.signal,
         )
         return {
           targetId,
           targetName: target.name,
-          kinds: scoped.kinds,
-          keys: scoped.keys,
+          kinds: args.kinds,
+          mode: args.mode,
+          keys: args.keys,
           plan,
         }
       }),
@@ -161,10 +231,13 @@ export function SyncDialog({
         if (result.status === 'fulfilled') return result.value
         const targetId = selectedIds[index]
         const target = targets.find((item) => item.id === targetId)
+        const args = target ? syncArgsFor(scope, target) : null
         return {
           targetId,
           targetName: target?.name ?? targetId,
-          kinds: target ? scopeForTarget(scope, target).kinds : [],
+          kinds: args?.kinds ?? [],
+          mode: args?.mode ?? modeOf(scope),
+          keys: args?.keys,
           error: errorMessage(result.reason),
         }
       })
@@ -187,11 +260,29 @@ export function SyncDialog({
           .length ?? 0),
       0,
     ) ?? 0
+  const unregisterCount =
+    previews?.reduce(
+      (sum, item) =>
+        sum +
+        (item.plan?.changes.filter(
+          ({ action, detail }) =>
+            action === 'delete' && detail === 'unregister',
+        ).length ?? 0),
+      0,
+    ) ?? 0
   const actionablePreviews =
     previews?.filter(
       (item): item is TargetPreview & { plan: SyncPlan } =>
         item.plan !== undefined && item.plan.changes.length > 0,
     ) ?? []
+  const reconcile = modeOf(scope) === 'reconcile'
+  const hintedPreviews =
+    previews?.filter(
+      (item): item is TargetPreview & { plan: SyncPlan } =>
+        item.plan !== undefined && hasHints(item.plan),
+    ) ?? []
+  const hintCount =
+    hintedPreviews.length + (reconcile ? 1 : 0) + (totalDeletes > 0 ? 1 : 0)
 
   async function apply() {
     if (!previews || !actionablePreviews.length || hasPreviewError) return
@@ -203,6 +294,7 @@ export function SyncDialog({
         targetId,
         targetName,
         kinds,
+        mode,
         keys,
         plan,
       } of actionablePreviews) {
@@ -210,7 +302,8 @@ export function SyncDialog({
           await request('apply-sync', {
             targetId,
             kinds,
-            keys,
+            mode,
+            ...(keys ? { keys } : {}),
             revision: plan.revision,
           })
           done.push(targetName)
@@ -246,19 +339,27 @@ export function SyncDialog({
   }
 
   const busy = previewing || applying
-  const title = scope.targetId
-    ? `整类同步 · ${nameOf(scope.targetId)}`
-    : scope.all
-      ? '全量分发中央仓库'
+  const title = reconcile
+    ? scope.targetId
+      ? `整类对齐 · ${nameOf(scope.targetId)}`
+      : scope.all
+        ? '全量对齐中央仓库'
+        : '对齐并清理'
+    : scope.targetId
+      ? `整类同步 · ${nameOf(scope.targetId)}`
       : scope.keys && scope.keys.length > 1
         ? `批量分发 ${scope.keys.length} 项资源`
         : '分发资源'
 
-  const okText = scope.targetId
-    ? '确认同步'
-    : actionablePreviews.length > 1
-      ? `确认分发到 ${actionablePreviews.length} 个平台`
-      : '确认分发'
+  const okText = reconcile
+    ? actionablePreviews.length > 1
+      ? `确认对齐 ${actionablePreviews.length} 个平台`
+      : '确认对齐'
+    : scope.targetId
+      ? '确认同步'
+      : actionablePreviews.length > 1
+        ? `确认分发到 ${actionablePreviews.length} 个平台`
+        : '确认分发'
 
   return (
     <Modal
@@ -311,15 +412,79 @@ export function SyncDialog({
 
       {!previewing && previews && (
         <div className="flex flex-col gap-4 max-h-[48vh] overflow-y-auto pr-1">
-          {totalDeletes > 0 && (
-            <Alert
-              type="error"
-              showIcon
-              title={`将从目标 Agent 中删除 ${totalDeletes} 项资源`}
-              description="请核对下方的变更列表，再确认同步。"
+          {(reconcile || totalDeletes > 0 || hintedPreviews.length > 0) && (
+            <Collapse
+              size="small"
+              items={[
+                {
+                  key: 'hints',
+                  label: (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--aw-text-secondary)]">
+                      <InfoCircleOutlined className="text-[var(--aw-kind-instructions-fg)]" />
+                      分发提示（{hintCount}
+                      {totalDeletes > 0 ? ` · 含 ${totalDeletes} 项删除` : ''}）
+                    </span>
+                  ),
+                  children: (
+                    <div className="flex flex-col gap-3">
+                      {reconcile && (
+                        <ReconcileHint
+                          kinds={(() => {
+                            const supported = [
+                              ...new Set(
+                                previews.flatMap(({ kinds }) => kinds),
+                              ),
+                            ]
+                            return (
+                              supported.length ? supported : scope.kinds
+                            ).map((kind) => resourceKinds[kind].label)
+                          })()}
+                        />
+                      )}
+                      {totalDeletes > 0 && (
+                        <Alert
+                          type="error"
+                          showIcon
+                          title={`将从目标 Agent 中删除 ${totalDeletes} 项资源`}
+                          description={
+                            unregisterCount > 0
+                              ? `其中 ${unregisterCount} 项仅取消加载注册（不删除本地文件）。请核对下方的变更列表，再确认同步。`
+                              : '请核对下方的变更列表，再确认同步。'
+                          }
+                        />
+                      )}
+                      {hintedPreviews.map(({ targetId, targetName, plan }) =>
+                        plan ? (
+                          <div key={targetId} className="flex flex-col gap-2">
+                            {previews.length > 1 && (
+                              <div className="text-xs font-medium text-[var(--aw-text)]">
+                                {targetName}
+                              </div>
+                            )}
+                            <Warnings warnings={plan.warnings} />
+                            {(plan.affectedTargets?.length ?? 0) > 1 && (
+                              <Alert
+                                title="使用共享配置"
+                                type="info"
+                                showIcon
+                                icon={<LinkOutlined />}
+                                description={plan.affectedTargets
+                                  .map(nameOf)
+                                  .join('、')}
+                              />
+                            )}
+                            <PlanRisks plan={plan} />
+                            <PlanNotices notices={plan.notices} />
+                          </div>
+                        ) : null,
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
             />
           )}
-          {previews.map(({ targetId, targetName, plan, error }) => (
+          {previews.map(({ targetId, targetName, mode, plan, error }) => (
             <div key={targetId} className="flex flex-col gap-2">
               {previews.length > 1 && (
                 <div className="flex items-center justify-between gap-2">
@@ -349,39 +514,22 @@ export function SyncDialog({
                   }
                 />
               ) : (
-                plan && (
-                  <>
-                    <Warnings warnings={plan.warnings} />
-                    {plan.affectedTargets?.length > 1 && (
-                      <Alert
-                        title="使用共享配置"
-                        type="info"
-                        showIcon
-                        icon={<LinkOutlined />}
-                        description={plan.affectedTargets
-                          .map(nameOf)
-                          .join('、')}
-                      />
-                    )}
-                    <Table
-                      size="small"
-                      dataSource={plan.changes}
-                      columns={syncChangeColumns}
-                      rowKey={(change) =>
-                        `${targetId}:${change.key}:${change.path}:${change.action}`
-                      }
-                      pagination={false}
-                      locale={{
-                        emptyText: (
-                          <Empty
-                            image={Empty.PRESENTED_IMAGE_SIMPLE}
-                            description="已与中央仓库一致，无需变更"
-                          />
-                        ),
-                      }}
+                plan &&
+                (plan.changes.length > 0 ? (
+                  <PlanChanges plan={plan} targetId={targetId} />
+                ) : (plan.notices?.length ?? 0) > 0 ? (
+                  <div className="px-1 py-2 text-xs text-[var(--aw-text-muted)]">
+                    无变更，其他说明见上方「分发提示」。
+                  </div>
+                ) : (
+                  mode === 'reconcile' && (
+                    <Alert
+                      type="success"
+                      showIcon
+                      title="已与中央仓库对齐，无需变更"
                     />
-                  </>
-                )
+                  )
+                ))
               )}
             </div>
           ))}

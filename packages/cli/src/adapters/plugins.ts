@@ -1,3 +1,4 @@
+import type { SyncNotice } from '@agentweave/protocol'
 import type { ParseError } from 'jsonc-parser'
 import { errorMessage } from '../errors.js'
 import type { NativePluginKind, NativeTarget, PluginEntry } from './types.js'
@@ -304,6 +305,7 @@ export async function readPlugins(
   const warningSources: PluginWarningSource[] = []
   const entries: PluginEntry[] = []
   const unavailable = new Set<string>()
+  const unreadableProtected: SyncNotice[] = []
   for (const record of records.sort((a, b) => sorted(a.path, b.path))) {
     try {
       const { resource, path } = await readInstalledPlugin(
@@ -322,6 +324,17 @@ export async function readPlugins(
         })
       } else if (record.nativeId) throw new Error('无法识别插件清单')
     } catch (error) {
+      if (record.managedBy && record.nativeId) {
+        const name = record.nativeId.split('@')[0]
+        unreadableProtected.push({
+          kind: 'plugin',
+          key: `plugin:${name}`,
+          name,
+          path: record.path,
+          reason: 'protected',
+          management: record.managedBy,
+        })
+      }
       if (record.nativeId)
         unavailable.add(record.nativeId.split('@')[0].toLowerCase())
       const warning = `${target.name} 的插件 ${record.nativeId ?? basename(record.path)}（${record.path}）：${errorMessage(error)}`
@@ -344,6 +357,7 @@ export async function readPlugins(
     warnings,
     warningSources,
     unavailable,
+    unreadableProtected,
     kind: 'native' as const,
   }
 }

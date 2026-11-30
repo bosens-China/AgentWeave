@@ -47,6 +47,8 @@ export type ScanSource = {
   id: string
   targetId: string
   path: string
+  resourcePath?: string
+  physicalHash?: string
   mcpId?: string
   readOnly?: boolean
   plugin?: { root: string; files?: string[] }
@@ -77,7 +79,11 @@ export async function scanTargets({
         path,
         managedBy,
         updatedAt,
-      }: Pick<PluginEntry, 'resource' | 'path' | 'managedBy' | 'updatedAt'>) {
+        physicalHash,
+      }: Pick<
+        PluginEntry,
+        'resource' | 'path' | 'managedBy' | 'updatedAt' | 'physicalHash'
+      >) {
         const builtin = managedBy === 'builtin'
         const id = fingerprint(
           builtin
@@ -87,6 +93,8 @@ export async function scanTargets({
         sources.push({
           id,
           targetId: target.id,
+          resourcePath: path,
+          physicalHash,
           ...(builtin && { readOnly: true }),
           path:
             resource.kind === 'skill' && !path.endsWith('.md')
@@ -262,18 +270,17 @@ export async function scanTargets({
   }
   for (const plugin of all) {
     for (const resource of plugin.resource.components ?? []) {
+      if (resource.kind !== 'skill' && resource.kind !== 'mcp') continue
       const key = keyOf(resource)
       const owners = components.get(key) ?? []
-      if (resource.kind === 'skill' || resource.kind === 'mcp') {
-        for (const other of owners) {
-          if (
-            other.plugin.id === plugin.id ||
-            sameContent(other.resource, resource)
-          )
-            continue
-          conflict(plugin, other.plugin, resource)
-          conflict(other.plugin, plugin, resource)
-        }
+      for (const other of owners) {
+        if (
+          other.plugin.id === plugin.id ||
+          sameContent(other.resource, resource)
+        )
+          continue
+        conflict(plugin, other.plugin, resource)
+        conflict(other.plugin, plugin, resource)
       }
       owners.push({ plugin, resource })
       components.set(key, owners)

@@ -27,6 +27,10 @@ function changeSignature(change: SyncChange): string {
     change.key,
     change.name,
     change.path,
+    change.contentHash,
+    change.detail,
+    change.localRisk,
+    change.affectedTargets,
   ])
 }
 
@@ -34,8 +38,18 @@ function isSubsetOfConfirmed(
   fresh: SyncChange[],
   confirmed: SyncChange[],
 ): boolean {
-  const allowed = new Set(confirmed.map(changeSignature))
-  return fresh.every((change) => allowed.has(changeSignature(change)))
+  const allowed = new Map<string, number>()
+  for (const change of confirmed) {
+    const signature = changeSignature(change)
+    allowed.set(signature, (allowed.get(signature) ?? 0) + 1)
+  }
+  return fresh.every((change) => {
+    const signature = changeSignature(change)
+    const count = allowed.get(signature) ?? 0
+    if (!change.contentHash || !count) return false
+    allowed.set(signature, count - 1)
+    return true
+  })
 }
 
 function kindFromKey(key: string): ResourceKind | null {
@@ -98,15 +112,12 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     const explicitKeys = values.resource?.length
       ? [...new Set(values.resource)]
       : undefined
-    const keys = explicitKeys
-      ? explicitKeys
-      : overview.resources.map((item) => `${item.kind}:${item.id}`)
-    if (!keys.length)
-      return print(values.json ? [] : '中央仓库暂无可分发的资源。')
-
+    const mode = explicitKeys ? 'selected' : 'reconcile'
     const requestedKinds = args.length
       ? parseKinds(args)
-      : inferKindsFromKeys(keys)
+      : explicitKeys
+        ? inferKindsFromKeys(explicitKeys)
+        : [...validKinds]
     if (!requestedKinds.length)
       throw new Error(
         '无法从指定的资源键推断资源类型，请显式指定类型（skill、mcp、instructions、plugin）。',
@@ -115,7 +126,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     const previews: {
       targetId: string
       kinds: ResourceKind[]
-      keys: string[]
+      keys?: string[]
       skippedKinds: ResourceKind[]
       plan: SyncPlan
     }[] = []
@@ -129,17 +140,18 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       const skippedKinds = requestedKinds.filter(
         (kind) => !target.kinds.includes(kind),
       )
-      const targetKeys = keys.filter((key) => {
+      const targetKeys = explicitKeys?.filter((key) => {
         const kind = kindFromKey(key)
         return !kind || kinds.includes(kind)
       })
-      if (!kinds.length || !targetKeys.length) {
+      if (!kinds.length || targetKeys?.length === 0) {
         unsupportedTargets.push({ targetId: target.id, skippedKinds })
         continue
       }
       const plan = await run('preview-sync', {
         targetId: target.id,
         kinds,
+        mode,
         keys: targetKeys,
       })
       previews.push({
@@ -197,6 +209,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
         const applied = await run('apply-sync', {
           targetId,
           kinds,
+          mode,
           keys: targetKeys,
           revision: plan.revision,
         })
@@ -208,6 +221,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
             const refreshed = await run('preview-sync', {
               targetId,
               kinds,
+              mode,
               keys: targetKeys,
             })
             if (!refreshed.changes.length) {
@@ -223,6 +237,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
               const applied = await run('apply-sync', {
                 targetId,
                 kinds,
+                mode,
                 keys: targetKeys,
                 revision: refreshed.revision,
               })
@@ -275,6 +290,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
   const request = {
     targetId,
     kinds: inferredKinds,
+    mode: values.resource ? 'selected' : 'reconcile',
     keys: values.resource,
   }
   const plan = await run('preview-sync', request)

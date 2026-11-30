@@ -11,6 +11,8 @@ import {
   previewSync,
   scanTargets,
 } from '../adapters/index.js'
+import { baselineSlot, syncHash } from '../adapters/sync-baseline.js'
+import type { SyncBaselines } from '../adapters/types.js'
 import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp-format.js'
 import { patchMcpSource, previewMcpSource } from '../adapters/mcp-source.js'
 import { newResource } from '../central/create.js'
@@ -122,8 +124,24 @@ export function createService({
   const syncArgs = (body: Record<string, unknown>, emptyAllowed = false) =>
     parseSyncArgs(home, body, emptyAllowed)
 
-  const bundlePlan = (body: Record<string, unknown>) =>
-    buildBundlePlan({ home, repositoryRoot, repository, body })
+  const bundlePlan = async (body: Record<string, unknown>) =>
+    buildBundlePlan({
+      home,
+      repositoryRoot,
+      repository,
+      body,
+      baselines: (await readSettings()).baselines,
+    })
+
+  const recordBaselines =
+    (settings: Settings) =>
+    (updates: Record<string, SyncBaselines[string] | null>) => {
+      const baselines = (settings.baselines ??= {})
+      for (const [slot, value] of Object.entries(updates)) {
+        if (value) baselines[slot] = value
+        else delete baselines[slot]
+      }
+    }
 
   const actions = {
     async capabilities() {
@@ -217,6 +235,7 @@ export function createService({
                   home,
                   targetId,
                   kinds,
+                  baselines: settings.baselines,
                   resources: snapshot.resources,
                 })),
               }
@@ -258,6 +277,7 @@ export function createService({
         targets,
         resources: snapshot.resources,
         profiles: settings.profiles,
+        baselines: settings.baselines,
       })
     },
     scan: (body) =>
@@ -359,7 +379,22 @@ export function createService({
             selected.some((s) => s.id === c.id),
           )) {
             const stored = matching(result, item.resource)
-            if (stored) rememberBinding(settings, item, keyOf(stored))
+            if (stored) {
+              rememberBinding(settings, item, keyOf(stored))
+              const source = scanned.sources.find((s) => s.id === item.id)
+              if (source?.resourcePath)
+                recordBaselines(settings)({
+                  [baselineSlot(
+                    item.targetId,
+                    item.resource.kind,
+                    item.resource.id,
+                    source.resourcePath,
+                  )]: {
+                    local: source.physicalHash ?? syncHash(item.resource),
+                    central: syncHash(stored),
+                  },
+                })
+            }
           }
         }
         const { snapshot } = compareLocalSnapshot(
@@ -405,19 +440,22 @@ export function createService({
     'preview-sync': async (body) =>
       previewSync({
         ...(await syncArgs(body)),
+        baselines: (await readSettings()).baselines,
         resources: await repository.list(),
       }),
     'apply-sync': (body) =>
       mutate(async () => {
         const args = await syncArgs(body)
         const resources = await repository.list()
+        const settings = await readSettings()
         const plan = await applySync({
           ...args,
+          baselines: settings.baselines,
+          recordBaselines: recordBaselines(settings),
           resources,
           revision: requiredString(body.revision, '同步预览'),
         })
         if (plan.changes.length) {
-          const settings = await readSettings()
           const { candidates } = await scanTargets({
             home,
             targetIds: [args.targetId],
@@ -448,8 +486,8 @@ export function createService({
               ) ?? (top ? change.key : owner && keyOf(owner) + '/' + change.key)
             if (key) rememberBinding(settings, found, key)
           }
-          await saveSettings(settings)
         }
+        await saveSettings(settings)
         return plan
       }),
     'preview-bundle': async (body) => (await bundlePlan(body)).result,
@@ -462,7 +500,13 @@ export function createService({
           await plan.bundle.prepareRuntime()
           await repository.import(plan.candidates, plan.selections)
           try {
-            await applySync({ ...plan.options, revision: plan.sync.revision })
+            const settings = await readSettings()
+            await applySync({
+              ...plan.options,
+              revision: plan.sync.revision,
+              recordBaselines: recordBaselines(settings),
+            })
+            await saveSettings(settings)
           } catch (error) {
             throw new Error(
               `已导入中央仓库，目标分发失败：${errorMessage(error)}`,

@@ -207,6 +207,7 @@ it.skipIf(process.platform === 'win32')(
   async () => {
     const plugin = docsPlugin()
     const base = { home, targetId: 'claude', resources: [plugin] }
+    await rm(join(home, '.local/bin/cursor'))
     await installFixtureAgents(home, 'claude')
     await writeFile(join(home, '.local/bin/claude'), '#!/bin/sh\nexit 1\n')
     await sync({ ...base, kinds: ['skill'] })

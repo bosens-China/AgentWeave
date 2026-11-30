@@ -1,4 +1,5 @@
 import type { BundlePlan, ResourceKind } from '@agentweave/protocol'
+import type { SyncBaselines } from '../adapters/types.js'
 import { fingerprint, keyOf } from '../adapters/files.js'
 import { listTargets, previewSync } from '../adapters/index.js'
 import type { createRepository } from '../central/index.js'
@@ -12,7 +13,16 @@ export async function parseSyncArgs(
 ) {
   const targetId = requiredString(body.targetId, '目标 Agent')
   const kinds = stringList(body.kinds, '资源类型')
-  const keys = stringList(body.keys, '资源标识', true)
+  const mode =
+    body.mode === undefined
+      ? body.keys === undefined
+        ? 'reconcile'
+        : 'selected'
+      : body.mode
+  if (mode !== 'reconcile' && mode !== 'selected')
+    throw new RequestError('同步模式无效。')
+  const keys =
+    mode === 'selected' ? stringList(body.keys, '资源标识', true) : undefined
   const target = (await listTargets({ home })).find(({ id }) => id === targetId)
   if (!target) throw new RequestError(`未知 Agent ${targetId}。`)
   if (
@@ -21,17 +31,25 @@ export async function parseSyncArgs(
     throw new RequestError('目标不支持所选资源类型。')
   if (!emptyAllowed && !kinds.length)
     throw new RequestError('请选择至少一种资源类型。')
-  if (keys && !keys.length)
+  if (mode === 'selected' && !keys?.length)
     throw new RequestError('请至少选择一项要分发的资源。')
-  return { home, targetId, kinds: kinds as ResourceKind[], keys }
+  return {
+    home,
+    targetId,
+    kinds: kinds as ResourceKind[],
+    mode: mode as 'selected' | 'reconcile',
+    keys,
+  }
 }
 
 export async function buildBundlePlan({
   home,
   repositoryRoot,
   repository,
+  baselines,
   body,
 }: {
+  baselines?: SyncBaselines
   home: string
   repositoryRoot: string
   repository: ReturnType<typeof createRepository>
@@ -72,6 +90,7 @@ export async function buildBundlePlan({
         home,
         targetId,
         resources,
+        baselines,
         kinds: [...new Set(resources.map(({ kind }) => kind))],
         keys: resources.map(keyOf),
       }
@@ -81,6 +100,7 @@ export async function buildBundlePlan({
     packageName: bundle.name,
     packageVersion: bundle.version,
     resourceCount: resources.length,
+    notices: sync?.notices ?? [],
     changes: sync?.changes ?? [],
     warnings: [...new Set([...warnings, ...(sync?.warnings ?? [])])],
     affectedTargets: sync?.affectedTargets ?? [],

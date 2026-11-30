@@ -1,4 +1,4 @@
-import type { Resource, SyncChange } from '@agentweave/protocol'
+import type { Resource } from '@agentweave/protocol'
 import { join } from 'node:path'
 import { errorMessage } from '../errors.js'
 import { pluginFromFiles } from '../central/plugin.js'
@@ -172,12 +172,23 @@ export async function planPlugins(
   const operations: SectionPlan['operations'] = []
   const pluginOperations: PluginOperation[] = []
   const skipped: Record<string, string> = {}
-  const provided: Resource[] = []
-  const existingProvided: Resource[] = []
+  const aligned: NonNullable<SectionPlan['aligned']> = []
+  const provided: NonNullable<SectionPlan['provided']> = []
+  const notices = snapshot.unreadableProtected.filter(
+    (n) => !selective || desired.has(n.name),
+  )
   const installed = new Map<string, PluginEntry[]>()
   for (const entry of snapshot.entries) {
-    if (entry.managedBy && entry.enabled)
-      existingProvided.push(...(entry.resource.components ?? []))
+    if (entry.managedBy && (!selective || desired.has(entry.resource.id))) {
+      notices.push({
+        reason: 'protected',
+        management: entry.managedBy,
+        key: keyOf(entry.resource),
+        kind: 'plugin',
+        name: entry.resource.name,
+        path: entry.path,
+      })
+    }
     const id = entry.resource.id.toLowerCase()
     installed.set(id, [...(installed.get(id) ?? []), entry])
   }
@@ -207,12 +218,13 @@ export async function planPlugins(
         current ? packagePayload(current.resource) : null,
       )
       const delivered = pluginFromFiles(payload.files, payload.modes, kind)
-      const keys = new Set(delivered?.components?.map(keyOf))
-      const components = (resource.components ?? []).filter((c) =>
-        keys.has(keyOf(c)),
-      )
+      const components = delivered?.components ?? []
       if (current && beforeFingerprint === fingerprint(payload)) {
-        if (current.enabled) existingProvided.push(...components)
+        aligned.push({
+          id: resource.id,
+          path: current.path,
+          local: beforeFingerprint,
+        })
         continue
       }
       const path =
@@ -220,7 +232,15 @@ export async function planPlugins(
         (native ? join(root, 'plugins') : join(root, resource.id))
       if (!native && !current && (await pathState(path)))
         throw new Error(`目标已有无法识别的内容：${path}`)
-      const change: SyncChange = {
+      const change: SectionPlan['changes'][number] = {
+        ...(current && { beforeHash: beforeFingerprint }),
+        afterHash: fingerprint(payload),
+        contentHash: fingerprint([
+          current?.nativeId,
+          current?.enabled,
+          beforeFingerprint,
+          payload,
+        ]),
         action: current ? 'overwrite' : 'add',
         key: keyOf(resource),
         name: resource.name,
@@ -246,7 +266,12 @@ export async function planPlugins(
           ...payload,
         })
       changes.push(change)
-      provided.push(...components)
+      provided.push(
+        ...components.map((component) => ({
+          plugin: resource.name,
+          resource: component,
+        })),
+      )
     } catch (error) {
       warnings.push(`${resource.name} → ${target.name}：${errorMessage(error)}`)
       skipped[keyOf(resource)] = errorMessage(error)
@@ -263,7 +288,14 @@ export async function planPlugins(
           continue
         }
         const beforeFingerprint = fingerprint(packagePayload(current.resource))
-        const change: SyncChange = {
+        const change: SectionPlan['changes'][number] = {
+          beforeHash: beforeFingerprint,
+          contentHash: fingerprint([
+            current.nativeId,
+            current.enabled,
+            beforeFingerprint,
+            null,
+          ]),
           action: 'delete',
           key: keyOf(current.resource),
           name: current.resource.name,
@@ -292,14 +324,17 @@ export async function planPlugins(
       changes: [],
       operations: [],
       pluginOperations: [],
-      provided: existingProvided,
+      notices,
+      skipped,
     }
   }
   return {
     changes,
     operations,
     pluginOperations,
-    provided: [...existingProvided, ...provided],
+    provided,
+    aligned,
+    notices,
     ...(Object.keys(skipped).length && { skipped }),
   }
 }

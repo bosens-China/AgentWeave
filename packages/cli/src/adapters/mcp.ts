@@ -15,6 +15,7 @@ import {
   pathState,
 } from './files.js'
 
+import { syncHash } from './sync-baseline.js'
 import { decodeServer, encodeServer } from './mcp-format.js'
 
 export async function readMcp(target: NativeTarget) {
@@ -92,7 +93,7 @@ export function planMcp(
   target: NativeTarget,
   snapshot: Awaited<ReturnType<typeof readMcp>>,
   desired: Map<string, Resource>,
-  selective: boolean,
+  allowDelete: (entry: Pick<ResourceEntry, 'path' | 'resource'>) => boolean,
   warnings: string[],
 ): SectionPlan {
   if (!target.mcp) throw new Error(`${target.name} 不支持 MCP 配置`)
@@ -108,6 +109,7 @@ export function planMcp(
   } = snapshot
   const path = target.mcp.path
   const changes: SectionPlan['changes'] = []
+  const aligned: NonNullable<SectionPlan['aligned']> = []
   const skipped: Record<string, string> = {}
   const patches = new Map<string, Record<string, unknown> | undefined>()
   for (const resource of desired.values()) {
@@ -127,10 +129,21 @@ export function planMcp(
         previous &&
         fingerprint(entries.get(resource.id)?.resource.config) ===
           fingerprint(normalized)
-      )
+      ) {
+        aligned.push({
+          id: resource.id,
+          path,
+          local: syncHash(entries.get(resource.id)!.resource),
+        })
         continue
+      }
       patches.set(resource.id, value)
       changes.push({
+        ...(previous
+          ? { beforeHash: syncHash(entries.get(resource.id)!.resource) }
+          : {}),
+        afterHash: syncHash({ ...resource, config: normalized }),
+        contentHash: fingerprint([previous, value]),
         action: previous ? 'overwrite' : 'add',
         key: keyOf(resource),
         name: resource.name,
@@ -143,21 +156,22 @@ export function planMcp(
       skipped[keyOf(resource)] = errorMessage(error)
     }
   }
-  if (!selective) {
-    for (const [id, entry] of entries) {
-      if (desired.has(id)) continue
-      patches.set(id, undefined)
-      changes.push({
-        action: 'delete',
-        key: keyOf(entry.resource),
-        name: entry.resource.name,
-        kind: 'mcp',
-        path,
-      })
-    }
+  for (const [id, entry] of entries) {
+    if (desired.has(id) || !allowDelete(entry)) continue
+    patches.set(id, undefined)
+    changes.push({
+      beforeHash: syncHash(entry.resource),
+      contentHash: fingerprint([section[id], null]),
+      action: 'delete',
+      key: keyOf(entry.resource),
+      name: entry.resource.name,
+      kind: 'mcp',
+      path,
+    })
   }
   if (!changes.length)
     return {
+      aligned,
       changes,
       operations: [],
       ...(Object.keys(skipped).length && { skipped }),
@@ -185,6 +199,7 @@ export function planMcp(
     }
   }
   return {
+    aligned,
     changes,
     operations: [{ path, expected, text }],
     ...(Object.keys(skipped).length && { skipped }),

@@ -24,6 +24,7 @@ type PiEntry = ResourceEntry & {
   source: string
   index: number
   managed: boolean
+  provided: Resource[]
 }
 
 const manifestFile = 'package.json'
@@ -61,12 +62,62 @@ function includesSkill(path: string, pattern: unknown) {
   )
 }
 
+function registrationLoads(path: string, root: string, declaration: unknown) {
+  if (!object(declaration)) return true
+  const { skills, autoload } = declaration
+  if (skills === undefined) return autoload !== false
+  if (
+    !Array.isArray(skills) ||
+    !skills.length ||
+    !skills.every((p) => typeof p === 'string')
+  )
+    return false
+  const folder = posix.dirname(path)
+  const exact = [
+    path,
+    folder,
+    join(root, path).replaceAll('\\', '/'),
+    join(root, folder).replaceAll('\\', '/'),
+  ]
+  const names = [...exact, posix.basename(folder), 'SKILL.md']
+  function matches(pattern: string, exactOnly: boolean) {
+    const value = pattern
+      .replaceAll('\\', '/')
+      .replace(/^\.\//, '')
+      .replace(/\/$/, '')
+    return exactOnly
+      ? exact.includes(value)
+      : names.some((name) => posix.matchesGlob(name, value))
+  }
+  if (autoload === false) {
+    let enabled = false
+    for (const pattern of skills) {
+      const prefix = /^[!+-]/.exec(pattern)?.[0] ?? ''
+      if (
+        matches(pattern.slice(prefix.length), prefix === '+' || prefix === '-')
+      )
+        enabled = prefix !== '-' && prefix !== '!'
+    }
+    return enabled
+  }
+  const plain = skills.filter((p) => !/^[!+-]/.test(p))
+  const includes = !plain.length || plain.some((p) => matches(p, false))
+  const has = (prefix: string) =>
+    skills.some(
+      (p) => p.startsWith(prefix) && matches(p.slice(1), prefix !== '!'),
+    )
+  return ((includes && !has('!')) || has('+')) && !has('-')
+}
+
 function detectSkills(
   files: Tree['files'],
   modes: Tree['modes'],
   manifest: Record<string, unknown>,
+  root: string,
+  declaration?: unknown,
 ) {
   const skills: Resource[] = []
+  const provided: Resource[] = []
   const filter = (object(manifest.pi) ? manifest.pi.skills : undefined) ?? [
     'skills',
   ]
@@ -103,16 +154,24 @@ function detectSkills(
             .replace(/^@/u, '')
             .replaceAll('/', '--')
         : posix.basename(directory)
-    skills.push(
-      ...discoverResources(contents, permissions, name, 'skill').map(
-        ({ sourcePath, ...skill }) => skill,
-      ),
-    )
+    const components = discoverResources(
+      contents,
+      permissions,
+      name,
+      'skill',
+    ).map(({ sourcePath, ...skill }) => skill)
+    skills.push(...components)
+    if (registrationLoads(path, root, declaration)) provided.push(...components)
   }
-  return skills
+  return { skills, provided }
 }
 
-function piResource(payload: Tree, path: string, managedRoot: string) {
+function piResource(
+  payload: Tree,
+  path: string,
+  managedRoot: string,
+  declaration?: unknown,
+) {
   const manifest = payload.files[manifestFile]
     ? json(
         Buffer.from(payload.files[manifestFile], 'base64').toString('utf8'),
@@ -144,20 +203,27 @@ function piResource(payload: Tree, path: string, managedRoot: string) {
       .length
   )
     unsupported.push('dependencies')
+  const { skills, provided } = detectSkills(
+    payload.files,
+    payload.modes,
+    manifest,
+    path,
+    declaration,
+  )
   const resource: Resource = {
     kind: 'plugin',
     id,
     name,
     format: 'pi',
     ...payload,
-    components: detectSkills(payload.files, payload.modes, manifest),
+    components: skills,
     unsupported,
   }
   const managed =
     Boolean(managedId) &&
     basename(path) ===
       `${id}-${fingerprint({ files: payload.files, modes: payload.modes ?? {} }).slice(0, 16)}`
-  return { resource, managed }
+  return { resource, managed, provided }
 }
 
 export function piPackageResource(tree: Tree, id: string) {
@@ -199,7 +265,7 @@ export async function readPiPlugins(target: Pick<NativeTarget, 'plugin'>) {
         expected: await pathState(path),
         index,
         source,
-        ...piResource(await readTree(path), path, managedRoot),
+        ...piResource(await readTree(path), path, managedRoot, declaration),
       })
     } catch (error) {
       warnings.push(`Pi 的本地包 ${basename(path)}：${errorMessage(error)}`)
@@ -273,7 +339,8 @@ export async function planPiPlugins(
   warnings: string[],
 ): Promise<SectionPlan> {
   if (!target.plugin) throw new Error('缺少 Pi 插件配置目录')
-  const provided: Resource[] = []
+  const aligned: NonNullable<SectionPlan['aligned']> = []
+  const provided: NonNullable<SectionPlan['provided']> = []
   const additions: FileOperation[] = []
   const cleanup = new Map<string, FileOperation>()
   const changes: SectionPlan['changes'] = []
@@ -302,18 +369,16 @@ export async function planPiPlugins(
     const current = found[0]
     try {
       const converted = withoutOwnership(convertedPiTree(resource, warnings))
-      const keys = new Set(
-        piPackageResource(converted, resource.id).components?.map(keyOf),
-      )
-      const components = (resource.components ?? []).filter((c) =>
-        keys.has(keyOf(c)),
-      )
       if (
         current &&
         fingerprint(withoutOwnership(current.resource)) ===
           fingerprint(converted)
       ) {
-        provided.push(...components)
+        aligned.push({
+          id: resource.id,
+          path: current.path,
+          local: fingerprint(manifestOf(current.resource)),
+        })
         continue
       }
       const payload = {
@@ -331,6 +396,12 @@ export async function planPiPlugins(
         packageFolder,
         `${checkName(resource.id)}-${signature.slice(0, 16)}`,
       )
+      const components = piResource(
+        converted,
+        path,
+        '',
+        current && snapshot.packages[current.index],
+      ).provided
       const expected = await pathState(path)
       if (expected) {
         const status = await lstat(path)
@@ -347,8 +418,23 @@ export async function planPiPlugins(
           : path
         discard(current)
       } else packages.push(path)
-      provided.push(...components)
+      provided.push(
+        ...components.map((component) => ({
+          plugin: resource.name,
+          resource: component,
+        })),
+      )
       changes.push({
+        ...(current && {
+          beforeHash: fingerprint(manifestOf(current.resource)),
+        }),
+        afterHash: signature,
+        contentHash: fingerprint([
+          current && manifestOf(current.resource),
+          current && snapshot.packages[current.index],
+          payload,
+          path,
+        ]),
         action: current ? 'overwrite' : 'add',
         key: keyOf(resource),
         name: resource.name,
@@ -365,11 +451,19 @@ export async function planPiPlugins(
       packages[current.index] = undefined
       discard(current)
       changes.push({
+        beforeHash: fingerprint(manifestOf(current.resource)),
+        contentHash: fingerprint([
+          current.resource.files,
+          current.resource.modes,
+          snapshot.packages[current.index],
+          null,
+        ]),
+        ...(current.managed ? {} : { detail: 'unregister' as const }),
         action: 'delete',
         key: keyOf(current.resource),
         name: current.resource.name,
         kind: 'plugin',
-        path: snapshot.settingsPath,
+        path: current.managed ? current.path : snapshot.settingsPath,
       })
     }
   const operations = [...additions]
@@ -381,5 +475,5 @@ export async function planPiPlugins(
       beforeFingerprint: fingerprint(snapshot.settings),
     })
   operations.push(...cleanup.values())
-  return { changes, operations, pluginOperations: [], provided }
+  return { changes, operations, pluginOperations: [], provided, aligned }
 }

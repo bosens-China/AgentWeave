@@ -4,15 +4,22 @@ import type {
   ResourceKind,
   Scope,
   SyncChange,
+  SyncMode,
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
 import { KindTag } from '../../components/shared'
 import { resourceKinds } from '../../lib/resource-kinds'
+import { ChangeFlags } from './sync-plan-details'
 
 export type SyncRequest = Scope & {
   preselectTargetIds?: string[]
   all?: boolean
+  mode?: SyncMode
+}
+
+export function modeOf(scope: SyncRequest): SyncMode {
+  return scope.mode ?? (scope.keys ? 'selected' : 'reconcile')
 }
 
 export const transportNames = {
@@ -45,6 +52,7 @@ export const syncChangeColumns: TableProps<SyncChange>['columns'] = [
         <span className="font-medium">{row.name}</span>{' '}
         <KindTag kind={row.kind} />
         <div className="text-muted text-xs mt-0.5 font-mono">{row.path}</div>
+        <ChangeFlags change={row} />
       </div>
     ),
   },
@@ -68,6 +76,18 @@ export function scopeForTarget(scope: SyncRequest, target: Target) {
     return !kind || target.kinds.includes(kind)
   })
   return { kinds, skippedKinds, keys }
+}
+
+/** 把界面上的分发意图翻译成服务端请求体（对齐模式不带 keys）。 */
+export function syncArgsFor(scope: SyncRequest, target: Target) {
+  const { kinds, keys, skippedKinds } = scopeForTarget(scope, target)
+  const mode = modeOf(scope)
+  return {
+    kinds,
+    skippedKinds,
+    mode,
+    ...(mode === 'selected' ? { keys } : {}),
+  }
 }
 
 export type TargetStatusSummary = {

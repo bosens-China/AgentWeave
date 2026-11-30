@@ -95,6 +95,15 @@ test('offers a verified builtin as an explicit read-only import and protects its
     kinds: ['plugin'],
     resources: [],
   })
+  const status = (await service.run('sync-status')).find(
+    (target) => target.targetId === 'codex',
+  )!
+  expect(status.protected).toMatchObject([
+    { key: 'plugin:browser', management: 'builtin', reason: 'protected' },
+  ])
+  expect(status.extras).toMatchObject([
+    { key: 'plugin:notes', action: 'delete' },
+  ])
   expect(mirror.changes.map((c) => [c.key, c.action])).toEqual([
     ['plugin:notes', 'delete'],
   ])
