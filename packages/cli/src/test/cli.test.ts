@@ -3,8 +3,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { installFixtureAgents } from './installed-fixture.js'
+
+// Each CLI test starts several separate processes, which is slower on CI.
+vi.setConfig({ testTimeout: 20_000 })
 
 const cliEntry = resolve(fileURLToPath(new URL('../cli.ts', import.meta.url)))
 const tsxBin = resolve(
