@@ -1,47 +1,20 @@
-import { useMemo, useState } from 'react'
-import { Button, Checkbox, Empty, Input, Select, Tag, Tooltip } from 'antd'
-import {
-  GithubOutlined,
-  PlusOutlined,
-  RightOutlined,
-  SearchOutlined,
-  SendOutlined,
-} from '@ant-design/icons'
+import { useState } from 'react'
+import { Button, Checkbox, Empty, Input, Select, Tooltip } from 'antd'
+import { PlusOutlined, SearchOutlined, SendOutlined } from '@ant-design/icons'
 import type {
-  GithubSource,
   Overview,
   Resource,
   ResourceKind,
-  ResourceTargetStatus,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import { KindIcon, PageFailure } from '../../components/shared'
-import { resourceKey, sourceLabel } from '../../lib/api'
+import { PageFailure } from '../../components/shared'
+import { resourceKey } from '../../lib/api'
 import { resourceKinds } from '../../lib/resource-kinds'
-import { formatUpdatedAt } from '../import/import-selection'
 import type { SyncRequest } from '../sync/sync-shared'
 import { BundleDialog } from './bundle-dialog'
 import { ResourceJsonDialog } from '../resources/resource-json-dialog'
-import { PlatformDots } from './platform-dots'
-
-type AccessFilter = 'all' | 'unlinked' | 'missing' | 'outdated' | 'synced'
-
-function matchesAccess(
-  status: ResourceTargetStatus | undefined,
-  filter: AccessFilter,
-) {
-  if (filter === 'all') return true
-  if (!status) return false
-  if (filter === 'unlinked')
-    return status === 'missing' || status === 'outdated' || status === 'error'
-  return status === filter
-}
-
-function updatedAtMs(value?: string) {
-  if (!value) return 0
-  const parsed = Date.parse(value)
-  return Number.isNaN(parsed) ? 0 : parsed
-}
+import { CentralResourceRow } from './central-resource-row'
+import { useCentralResources, type AccessFilter } from './use-central-resources'
 
 export function CentralResourceList({
   kind,
@@ -78,79 +51,21 @@ export function CentralResourceList({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([])
 
   const kindInfo = resourceKinds[kind]
-  const detectedTargets = useMemo(
-    () => data.targets.filter((t) => t.detected),
-    [data.targets],
-  )
-  const supportedTargets = useMemo(
-    () =>
-      detectedTargets.filter((t) =>
-        (t.deliveryKinds ?? t.kinds).includes(kind),
-      ),
-    [detectedTargets, kind],
-  )
-  const syncByTarget = useMemo(
-    () => new Map(syncStatuses.map((item) => [item.targetId, item])),
-    [syncStatuses],
-  )
-  const sourceByKey = useMemo(() => {
-    const map = new Map<string, GithubSource>()
-    for (const source of data.sources)
-      for (const key of source.keys) if (!map.has(key)) map.set(key, source)
-    return map
-  }, [data.sources])
-
-  const kindResources = useMemo(
-    () => data.resources.filter((resource) => resource.kind === kind),
-    [data.resources, kind],
-  )
-
-  const visible = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    return kindResources
-      .filter((resource) => {
-        const key = resourceKey(resource)
-        if (platformFilter !== 'all') {
-          const st = syncByTarget.get(platformFilter)?.statuses[key]
-          if (!matchesAccess(st, accessFilter)) return false
-        } else if (accessFilter !== 'all' && supportedTargets.length) {
-          const statuses = supportedTargets.map(
-            (target) => syncByTarget.get(target.id)?.statuses[key],
-          )
-          if (accessFilter === 'synced') {
-            if (!statuses.every((s) => s === 'synced')) return false
-          } else if (!statuses.some((s) => matchesAccess(s, accessFilter))) {
-            return false
-          }
-        }
-        if (!keyword) return true
-        const meta = data.resourceMeta[key]
-        return [
-          resource.name,
-          resource.id,
-          meta?.description,
-          meta?.author,
-          meta?.version,
-          meta?.mcpEndpoint,
-          ...(resource.tags ?? []),
-        ].some((value) => value?.toLowerCase().includes(keyword))
-      })
-      .sort((a, b) => {
-        const timeDiff =
-          updatedAtMs(data.resourceUpdatedAt?.[resourceKey(b)]) -
-          updatedAtMs(data.resourceUpdatedAt?.[resourceKey(a)])
-        return timeDiff !== 0 ? timeDiff : a.name.localeCompare(b.name)
-      })
-  }, [
+  const {
+    detectedTargets,
+    supportedTargets,
+    syncByTarget,
+    sourceByKey,
     kindResources,
+    visible,
+  } = useCentralResources({
+    kind,
+    data,
+    syncStatuses,
     query,
     platformFilter,
     accessFilter,
-    supportedTargets,
-    syncByTarget,
-    data.resourceMeta,
-    data.resourceUpdatedAt,
-  ])
+  })
 
   const hasFilters =
     Boolean(query.trim()) || platformFilter !== 'all' || accessFilter !== 'all'
@@ -349,152 +264,27 @@ export function CentralResourceList({
         </div>
       ) : (
         <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] max-h-[calc(100vh-176px)] overflow-y-auto">
-          {visible.map((resource, index) => {
-            const key = resourceKey(resource)
-            const meta = data.resourceMeta[key]
-            const updatedAt = data.resourceUpdatedAt?.[key]
-            const source = sourceByKey.get(key)
-            const checked = activeSelected.includes(key)
-            const pluginProviders = [
-              ...new Set(
-                supportedTargets.flatMap(
-                  (target) =>
-                    syncByTarget.get(target.id)?.providedByPlugin?.[key] ?? [],
-                ),
-              ),
-            ]
-            const pluginConflicts = [
-              ...new Set(
-                supportedTargets.flatMap(
-                  (target) =>
-                    syncByTarget.get(target.id)?.pluginConflicts?.[key] ?? [],
-                ),
-              ),
-            ]
-            const subtitleParts = [
-              meta?.description ||
-                (resource.name !== resource.id ? resource.id : ''),
-              meta?.author,
-              resource.components?.length
-                ? `${resource.components.length} 项组件`
-                : '',
-              meta?.mcpEndpoint,
-            ].filter(Boolean)
-
-            return (
-              <div
-                key={key}
-                onClick={() => (selectMode ? toggleKey(key) : onOpen(resource))}
-                className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2 lg:gap-4 px-4 py-3.5 cursor-pointer transition-colors hover:bg-[var(--aw-surface-hover)] ${
-                  index > 0
-                    ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
-                    : ''
-                }`}
-              >
-                <div className="flex items-center gap-3.5 min-w-0 flex-1">
-                  {selectMode && (
-                    <Checkbox
-                      checked={checked}
-                      onClick={(event) => event.stopPropagation()}
-                      onChange={() => toggleKey(key)}
-                    />
-                  )}
-                  <KindIcon kind={resource.kind} />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-medium text-[14px] text-[var(--aw-text)] truncate">
-                        {resource.name}
-                      </span>
-                      {meta?.version && (
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--aw-subtle)] text-[11px] text-[var(--aw-text-muted)] font-mono shrink-0">
-                          {/^[vV]/.test(meta.version)
-                            ? meta.version
-                            : `v${meta.version}`}
-                        </span>
-                      )}
-                      {meta?.mcpTransport && (
-                        <span className="px-1.5 py-0.5 rounded bg-[var(--aw-subtle)] text-[11px] text-[var(--aw-text-muted)] shrink-0">
-                          {meta.mcpTransport}
-                        </span>
-                      )}
-                      {pluginConflicts.length > 0 ? (
-                        <Tooltip
-                          title={`与插件 ${pluginConflicts.join('、')} 版本不同，分发时默认保留现状`}
-                        >
-                          <Tag
-                            variant="filled"
-                            color="gold"
-                            className="m-0! text-[11px] shrink-0"
-                            tabIndex={0}
-                          >
-                            插件冲突
-                          </Tag>
-                        </Tooltip>
-                      ) : (
-                        pluginProviders.length > 0 && (
-                          <Tooltip
-                            title={`由插件 ${pluginProviders.join('、')} 提供，无需独立分发`}
-                          >
-                            <Tag
-                              variant="filled"
-                              color="cyan"
-                              className="m-0! text-[11px] shrink-0"
-                              tabIndex={0}
-                            >
-                              插件提供
-                            </Tag>
-                          </Tooltip>
-                        )
-                      )}
-                      {source && (
-                        <Tooltip title={source.url}>
-                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--aw-subtle)] text-[11px] text-[var(--aw-text-muted)] shrink-0">
-                            <GithubOutlined />
-                            <span className="max-w-28 truncate">
-                              {sourceLabel(source)}
-                            </span>
-                          </span>
-                        </Tooltip>
-                      )}
-                    </div>
-                    {subtitleParts.length > 0 && (
-                      <div
-                        className="text-xs text-[var(--aw-text-muted)] mt-0.5 truncate"
-                        title={subtitleParts.join(' · ')}
-                      >
-                        {subtitleParts.join(' · ')}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 lg:gap-4">
-                  {updatedAt && (
-                    <span className="text-xs text-[var(--aw-text-muted)] tabular-nums whitespace-nowrap">
-                      {formatUpdatedAt(updatedAt)}
-                    </span>
-                  )}
-                  <PlatformDots
-                    resource={resource}
-                    targets={detectedTargets}
-                    syncByTarget={syncByTarget}
-                    syncChecking={syncChecking}
-                    hasSyncStatuses={syncStatuses.length > 0}
-                    onPickTarget={(targetId) =>
-                      onPreviewResource(
-                        resource,
-                        undefined,
-                        targetId ? [targetId] : undefined,
-                      )
-                    }
-                  />
-                  {!selectMode && (
-                    <RightOutlined className="text-xs text-[var(--aw-text-muted)] opacity-60" />
-                  )}
-                </div>
-              </div>
-            )
-          })}
+          {visible.map((resource, index) => (
+            <CentralResourceRow
+              key={resourceKey(resource)}
+              {...{
+                resource,
+                index,
+                data,
+                sourceByKey,
+                activeSelected,
+                supportedTargets,
+                syncByTarget,
+                selectMode,
+                toggleKey,
+                onOpen,
+                detectedTargets,
+                syncChecking,
+                syncStatuses,
+                onPreviewResource,
+              }}
+            />
+          ))}
         </div>
       )}
     </div>

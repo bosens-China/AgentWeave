@@ -1,4 +1,5 @@
 import { ExportResourceButton } from './export-resource-button'
+import { PluginEditor } from './plugin-editor'
 import { useMemo, useState } from 'react'
 import {
   Alert,
@@ -6,8 +7,6 @@ import {
   Button,
   Drawer,
   Empty,
-  Input,
-  Modal,
   Popconfirm,
   Segmented,
   Tag,
@@ -222,28 +221,7 @@ export function PluginDrawer({
         },
       }}
     >
-      <Modal
-        title={editor?.path ?? '编辑插件 JSON'}
-        open={editor !== null}
-        onCancel={() => {
-          if (!saving) setEditor(null)
-        }}
-        mask={{ closable: false }}
-        confirmLoading={saving}
-        okText="保存到中央仓库"
-        onOk={saveEdit}
-      >
-        {editError && <Alert type="error" showIcon title={editError} />}
-        <Input.TextArea
-          aria-label="插件内容"
-          rows={18}
-          disabled={saving}
-          value={editor?.text}
-          onChange={(e) => {
-            if (editor) setEditor({ ...editor, text: e.target.value })
-          }}
-        />
-      </Modal>
+      <PluginEditor {...{ editor, setEditor, saving, editError, saveEdit }} />
       {components.length > 0 && (
         <div className="flex items-center justify-between gap-2 shrink-0">
           <Segmented<PluginTab>

@@ -327,3 +327,15 @@ export function fixSkillNameFrontmatter(
     next: `${open}${nextFrontmatter}${close}${content.slice(match[0].length)}`,
   }
 }
+
+export function countImportKinds(scan: Scan) {
+  const totalCounts = new Map<ResourceKind, number>()
+  for (const { resource } of scan.candidates)
+    totalCounts.set(resource.kind, (totalCounts.get(resource.kind) ?? 0) + 1)
+  for (const { kind: itemKind } of scan.issues)
+    totalCounts.set(itemKind, (totalCounts.get(itemKind) ?? 0) + 1)
+  for (const { kind: itemKind } of scan.localChanges.removed)
+    totalCounts.set(itemKind, (totalCounts.get(itemKind) ?? 0) + 1)
+
+  return totalCounts
+}

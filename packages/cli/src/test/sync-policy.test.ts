@@ -1,87 +1,20 @@
-import type { Resource, SyncChange, SyncRequest } from '@agentweave/protocol'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import type { SyncRequest } from '@agentweave/protocol'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { createService } from '../service/index.js'
+import { expect, test } from 'vitest'
 import { installFixtureAgents } from './installed-fixture.js'
-import { handleSyncCommand } from '../commands/sync.js'
-import type { CliContext, CliRun, CliValues } from '../cli-io.js'
-
-let home: string, service: ReturnType<typeof createService>
-const skillText = (body: string) =>
-  `---\nname: guide\ndescription: Fixture skill\n---\n${body}\n`
-async function file(relative: string, content: string) {
-  const path = join(home, relative)
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(path, content)
-  return path
-}
-async function apply(request: SyncRequest) {
-  const plan = await service.run('preview-sync', request)
-  await service.run('apply-sync', { ...request, revision: plan.revision })
-  return plan
-}
-async function importLocal(targetId: string, kinds: string[]) {
-  const scan = await service.run('scan', { targetIds: [targetId] })
-  return service.run('import', {
-    targetIds: [targetId],
-    selections: scan.candidates
-      .filter((c) => kinds.includes(c.resource.kind))
-      .map((c) => ({ id: c.id })),
-  })
-}
-async function plugin() {
-  await file(
-    '.cursor/plugins/local/pack/.cursor-plugin/plugin.json',
-    '{"name":"pack"}',
-  )
-  await file(
-    '.cursor/plugins/local/pack/skills/guide/SKILL.md',
-    skillText('plugin'),
-  )
-  await file(
-    '.cursor/plugins/local/pack/.mcp.json',
-    '{"mcpServers":{"echo":{"command":"same"}}}',
-  )
-  await file('.cursor/plugins/local/pack/AGENTS.md', 'global')
-  await importLocal('cursor', ['plugin'])
-}
-async function saveSkill(body: string) {
-  const resource: Resource = {
-    kind: 'skill',
-    id: 'guide',
-    name: 'guide',
-    files: { 'SKILL.md': Buffer.from(skillText(body)).toString('base64') },
-  }
-  const revision = (await service.run('overview', { checkDrift: false }))
-    .resourceRevisions['skill:guide']
-  return service.run('save-resource', {
-    resource,
-    replace: !!revision,
-    revision,
-  })
-}
-function cliContext(values: CliValues, run: CliRun = service.run) {
-  return {
-    values,
-    run,
-    print: vi.fn(),
-    confirm: async () => true,
-    question: vi.fn(),
-    chooseCandidates: vi.fn(),
-    printPlan: vi.fn(),
-  } satisfies CliContext
-}
-const skillScope: SyncRequest = { targetId: 'cursor', kinds: ['skill'] }
-beforeEach(async () => {
-  home = await mkdtemp(join(tmpdir(), 'aw-sync-risk-'))
-  await installFixtureAgents(home, 'cursor', 'codex', 'opencode')
-  service = createService({ home, root: join(home, 'central') })
-})
-afterEach(async () => {
-  await rm(home, { recursive: true, force: true })
-})
+import {
+  apply,
+  file,
+  home,
+  importLocal,
+  plugin,
+  saveSkill,
+  service,
+  skillScope,
+  skillText,
+  restartService,
+} from './sync-policy-fixture.js'
 
 test('empty reconcile cleans extras, selected validates its keys and keeps unrelated files', async () => {
   const path = await file('.cursor/skills/extra/SKILL.md', 'extra')
@@ -117,7 +50,7 @@ test('records import, distribution and no-op baselines across service restarts',
     skillText('imported'),
   )
   await importLocal('cursor', ['skill'])
-  service = createService({ home, root: join(home, 'central') })
+  restartService()
   await writeFile(path, skillText('local'))
   expect(
     (await service.run('preview-sync', skillScope)).changes[0].localRisk,
@@ -340,157 +273,4 @@ test('active plugins never suppress global instructions, and shared Skill consum
   const changed = await service.run('preview-sync', scope)
   expect(changed.changes).toEqual([])
   expect(changed.choices).toContain('plugin:pack/skill:guide')
-})
-
-test.each(['before', 'after', 'subset'] as const)(
-  'multi-target retries validate the %s contents of a confirmed write',
-  async (difference) => {
-    await saveSkill('central')
-    await file('.cursor/skills/guide/SKILL.md', skillText('local'))
-    const extra = await file('.cursor/skills/extra/SKILL.md', 'extra')
-    const calls: string[] = []
-    const run: CliRun = async (action, body) => {
-      calls.push(action)
-      if (
-        action === 'apply-sync' &&
-        calls.filter((a) => a === action).length === 2
-      ) {
-        await rm(dirname(extra), { recursive: true })
-        if (difference === 'before')
-          await file('.cursor/skills/guide/SKILL.md', skillText('local edit'))
-        if (difference === 'after') await saveSkill('central edit')
-      }
-      return service.run(action, { ...body })
-    }
-    const exitCode = process.exitCode
-    try {
-      const ctx = cliContext(
-        { target: ['opencode', 'cursor'], all: true, apply: true, json: true },
-        run,
-      )
-      await handleSyncCommand(['skill'], ctx)
-      const result = ctx.print.mock.lastCall?.[0].find(
-        (item: SyncRequest) => item.targetId === 'cursor',
-      )
-      expect(result.status).toBe(difference === 'subset' ? 'applied' : 'failed')
-      expect(calls.filter((a) => a === 'apply-sync')).toHaveLength(
-        difference === 'subset' ? 3 : 2,
-      )
-      if (difference !== 'subset')
-        expect(result.error).toContain('重新预览后确认')
-    } finally {
-      process.exitCode = exitCode
-    }
-  },
-)
-
-test('CLI --target can clean an empty category and --all unpacks plugins for targets without plugin support', async () => {
-  const ctx = cliContext({ target: ['cursor'], json: true })
-  const { print } = ctx
-  await file('.cursor/skills/extra/SKILL.md', 'extra')
-  await handleSyncCommand(['skill'], ctx)
-  expect(print.mock.lastCall?.[0][0].changes).toMatchObject([
-    { action: 'delete', key: 'skill:extra' },
-  ])
-  await plugin()
-  ctx.values = { all: true, json: true }
-  await handleSyncCommand([], ctx)
-  expect(
-    print.mock.lastCall?.[0]
-      .find((p: SyncRequest) => p.targetId === 'opencode')
-      .changes.map((c: SyncChange) => c.key),
-  ).toEqual(expect.arrayContaining(['mcp:echo', 'skill:guide']))
-  ctx.values = {
-    target: ['cursor'],
-    resource: ['plugin:pack/skill:guide'],
-    json: true,
-  }
-  await handleSyncCommand([], ctx)
-  expect(print.mock.lastCall?.[0][0].changes).toEqual([])
-})
-
-test('CLI scopes cleanup and component choices by target for both preview and apply', async () => {
-  await saveSkill('central')
-  const records: { action: string; body: Partial<SyncRequest> }[] = []
-  const ctx = cliContext(
-    {
-      target: ['cursor', 'opencode'],
-      apply: true,
-      json: true,
-      'clean-shared-on': ['cursor'],
-      'clean-duplicates-on': ['opencode'],
-      'prefer-component-on': ['cursor=plugin:pack/skill:guide'],
-    },
-    async (action, body) => {
-      if (action === 'preview-sync' || action === 'apply-sync')
-        records.push({ action, body: body as SyncRequest })
-      return service.run(action, { ...body })
-    },
-  )
-  await handleSyncCommand(['skill'], ctx)
-  for (const action of ['preview-sync', 'apply-sync']) {
-    expect(
-      records.find((r) => r.action === action && r.body.targetId === 'cursor')
-        ?.body,
-    ).toMatchObject({
-      cleanShared: true,
-      preferComponents: ['plugin:pack/skill:guide'],
-    })
-    const other = records.find(
-      (r) => r.action === action && r.body.targetId === 'opencode',
-    )?.body
-    expect(other).toMatchObject({ cleanDuplicates: true })
-    expect(other?.cleanShared).toBeUndefined()
-    expect(other?.preferComponents).toBeUndefined()
-  }
-  const invalid = cliContext({
-    target: ['cursor'],
-    'clean-shared-on': ['codex'],
-  })
-  await expect(handleSyncCommand([], invalid)).rejects.toThrow('未选中')
-})
-
-test('bare CLI sync previews all kinds supported by the target', async () => {
-  const target = (
-    await service.run('overview', { checkDrift: false })
-  ).targets.find((t) => t.id === 'opencode')!
-  const expected = await service.run('preview-sync', {
-    targetId: target.id,
-    kinds: target.deliveryKinds ?? target.kinds,
-  })
-  const ctx = cliContext({ json: true })
-  await handleSyncCommand([target.id], ctx)
-  expect(ctx.print).toHaveBeenCalledWith(expected)
-})
-
-test('an expired first target needs a fresh confirmation, including explicit revision from a script', async () => {
-  await saveSkill('central')
-  const extra = await file('.cursor/skills/extra/SKILL.md', skillText('extra'))
-  const initial = await service.run('preview-sync', skillScope)
-  const code = process.exitCode
-  try {
-    const run: CliRun = async (action, body) => {
-      if (action === 'apply-sync') await rm(extra, { force: true })
-      return service.run(action, { ...body })
-    }
-    const ctx = cliContext({ target: ['cursor'], apply: true, json: true }, run)
-    await handleSyncCommand(['skill'], ctx)
-    expect(ctx.print.mock.lastCall?.[0]).toMatchObject([
-      {
-        targetId: 'cursor',
-        status: 'failed',
-        error: expect.stringContaining('过期'),
-      },
-    ])
-    const scripted = cliContext({
-      apply: true,
-      json: true,
-      revision: initial.revision,
-    })
-    await expect(
-      handleSyncCommand(['cursor', 'skill'], scripted),
-    ).rejects.toThrow('过期')
-  } finally {
-    process.exitCode = code
-  }
 })

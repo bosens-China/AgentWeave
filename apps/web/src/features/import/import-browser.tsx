@@ -1,16 +1,13 @@
 import { useState } from 'react'
 import type { ResourceKind, Scan, Scope, Selection } from '@agentweave/protocol'
-import { Button, Card, Input, Segmented, Switch, Tabs, Tooltip } from 'antd'
-import { CloudDownloadOutlined, SearchOutlined } from '@ant-design/icons'
-import {
-  kindOptions,
-  resourceKinds,
-  useConfirmDiscard,
-} from '../../lib/resource-kinds'
+import { Card, Input, Segmented, Switch } from 'antd'
+import { SearchOutlined } from '@ant-design/icons'
+import { resourceKinds, useConfirmDiscard } from '../../lib/resource-kinds'
 import { ImportPlatformSidebar } from './import-platform-sidebar'
 import { ImportSourceDrawer } from './import-source-drawer'
 import {
   buildFlatImportRows,
+  countImportKinds,
   candidateLabels,
   isCollapsibleDuplicate,
   isInRepository,
@@ -18,6 +15,7 @@ import {
 } from './import-selection'
 import { LocalImportList } from './local-import-list'
 import { useImportSource } from './use-import-source'
+import { ImportTabs } from './import-tabs'
 
 export function ImportBrowser({
   scan,
@@ -45,13 +43,7 @@ export function ImportBrowser({
   onRestore: (scope: Scope) => void
 }) {
   const confirmDiscard = useConfirmDiscard()
-  const totalCounts = new Map<ResourceKind, number>()
-  for (const { resource } of scan.candidates)
-    totalCounts.set(resource.kind, (totalCounts.get(resource.kind) ?? 0) + 1)
-  for (const { kind: itemKind } of scan.issues)
-    totalCounts.set(itemKind, (totalCounts.get(itemKind) ?? 0) + 1)
-  for (const { kind: itemKind } of scan.localChanges.removed)
-    totalCounts.set(itemKind, (totalCounts.get(itemKind) ?? 0) + 1)
+  const totalCounts = countImportKinds(scan)
 
   const [selectedTarget, setSelectedTarget] = useState<string | null>(null)
   const [filter, setFilter] = useState<ImportFilter>('all')
@@ -251,43 +243,20 @@ export function ImportBrowser({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      <Tabs
-        activeKey={kind}
-        className="shrink-0"
-        onChange={(key) => {
-          const option = kindOptions.find(({ value }) => value === key)
-          if (option) void switchKind(option.value)
+      <ImportTabs
+        {...{
+          kind,
+          kindChosen,
+          kindLabel,
+          totalCounts,
+          importing,
+          loading,
+          saving,
+          dirty,
+          busy,
+          onImport,
         }}
-        tabBarExtraContent={
-          <Tooltip
-            title={dirty ? '请先保存或放弃原文件修改后再导入' : undefined}
-          >
-            <span>
-              <Button
-                type="primary"
-                icon={<CloudDownloadOutlined />}
-                loading={importing}
-                disabled={!kindChosen.length || loading || saving || dirty}
-                onClick={() => onImport(kind, kindChosen)}
-              >
-                导入 {kindLabel}
-                {kindChosen.length ? `（${kindChosen.length}）` : ''}
-              </Button>
-            </span>
-          </Tooltip>
-        }
-        items={kindOptions.map(({ value, label }) => ({
-          key: value,
-          label: (
-            <span className="inline-flex items-center gap-2">
-              {label}
-              <span className="text-xs text-muted">
-                {totalCounts.get(value) ?? 0}
-              </span>
-            </span>
-          ),
-          disabled: value !== kind && busy,
-        }))}
+        onSwitchKind={(next) => void switchKind(next)}
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-[224px_minmax(0,1fr)] gap-4 flex-1 min-h-0 items-stretch">

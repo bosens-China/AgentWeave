@@ -1,11 +1,10 @@
 import type { Api, ApiAction, Resource } from '@agentweave/protocol'
-import { mkdir, readFile } from 'node:fs/promises'
-import { existsSync, watch } from 'node:fs'
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import lockfile from 'proper-lockfile'
 import { errorMessage } from '../errors.js'
-import { applyFileOperations, keyOf, object } from '../adapters/files.js'
+import { keyOf, object } from '../adapters/files.js'
 import {
   applySync,
   listTargets,
@@ -15,7 +14,6 @@ import {
 import { baselineSlot, syncHash } from '../adapters/sync-baseline.js'
 import type { SyncBaselines } from '../adapters/types.js'
 import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp-format.js'
-import { patchMcpSource, previewMcpSource } from '../adapters/mcp-source.js'
 import { newResource } from '../central/create.js'
 import { createRepository } from '../central/index.js'
 import { matching } from '../central/resource.js'
@@ -35,60 +33,11 @@ import {
   type Settings,
 } from './helpers.js'
 import { createScanHelpers } from './scan.js'
+import { createScanActions } from './scan-actions.js'
+import { watchRepository } from './watch.js'
+import { capabilities, checkUpdate } from './update.js'
 
 export { RequestError }
-
-const REPO_URL = 'https://github.com/bosens-China/AgentWeave'
-
-function parseSemver(version: string) {
-  const cleaned = version.trim().replace(/^v/i, '')
-  const [corePart, prePart] = cleaned.split('-', 2)
-  const [major = 0, minor = 0, patch = 0] = corePart
-    .split('.')
-    .map((n) => Number.parseInt(n, 10) || 0)
-  const pre = prePart ? prePart.split('.').filter(Boolean) : []
-  return { major, minor, patch, pre }
-}
-
-function compareSemver(a: string, b: string) {
-  const pa = parseSemver(a)
-  const pb = parseSemver(b)
-  if (pa.major !== pb.major) return pa.major - pb.major
-  if (pa.minor !== pb.minor) return pa.minor - pb.minor
-  if (pa.patch !== pb.patch) return pa.patch - pb.patch
-  if (pa.pre.length === 0 && pb.pre.length === 0) return 0
-  if (pa.pre.length === 0) return 1
-  if (pb.pre.length === 0) return -1
-  const len = Math.max(pa.pre.length, pb.pre.length)
-  for (let i = 0; i < len; i += 1) {
-    const ai = pa.pre[i]
-    const bi = pb.pre[i]
-    if (ai === undefined) return -1
-    if (bi === undefined) return 1
-    if (ai === bi) continue
-    const aNum = /^\d+$/.test(ai)
-    const bNum = /^\d+$/.test(bi)
-    if (aNum && bNum) return Number(ai) - Number(bi)
-    if (aNum) return -1
-    if (bNum) return 1
-    return ai < bi ? -1 : 1
-  }
-  return 0
-}
-
-function safeReleaseUrl(candidate?: string): string {
-  const fallback = `${REPO_URL}/releases`
-  if (!candidate) return fallback
-  return candidate.startsWith(`${REPO_URL}/`) ? candidate : fallback
-}
-
-async function readPackageVersion() {
-  const pkgUrl = import.meta.url.includes('/dist/')
-    ? new URL('../package.json', import.meta.url)
-    : new URL('../../package.json', import.meta.url)
-  const pkg = JSON.parse(await readFile(pkgUrl, 'utf8'))
-  return String(pkg.version)
-}
 
 export function createService({
   home = homedir(),
@@ -145,80 +94,8 @@ export function createService({
     }
 
   const actions = {
-    async capabilities() {
-      return {
-        version: await readPackageVersion(),
-        apiVersions: [1],
-        features: ['distribute-npm-bundle'],
-      }
-    },
-    async 'check-update'() {
-      const currentVersion = await readPackageVersion()
-      const errors: string[] = []
-      try {
-        const gh = await fetch(
-          'https://api.github.com/repos/bosens-China/AgentWeave/releases/latest',
-          {
-            headers: {
-              Accept: 'application/vnd.github+json',
-              'User-Agent': `AgentWeave/${currentVersion}`,
-            },
-            signal: AbortSignal.timeout(5000),
-          },
-        )
-        if (gh.ok) {
-          const release = (await gh.json()) as {
-            tag_name?: string
-            html_url?: string
-          }
-          const latestVersion = release.tag_name?.replace(/^v/i, '').trim()
-          if (latestVersion) {
-            return {
-              currentVersion,
-              latestVersion,
-              hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
-              releaseUrl: safeReleaseUrl(release.html_url),
-            }
-          }
-        } else {
-          errors.push(`GitHub (${gh.status})`)
-        }
-      } catch (error) {
-        errors.push(`GitHub: ${errorMessage(error)}`)
-      }
-
-      try {
-        const npm = await fetch(
-          'https://registry.npmjs.org/agentweave-cli/latest',
-          { signal: AbortSignal.timeout(5000) },
-        )
-        if (npm.ok) {
-          const meta = (await npm.json()) as { version?: string }
-          const latestVersion = meta.version?.trim()
-          if (latestVersion) {
-            return {
-              currentVersion,
-              latestVersion,
-              hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
-              releaseUrl: `${REPO_URL}/releases`,
-            }
-          }
-        } else {
-          errors.push(`npm (${npm.status})`)
-        }
-      } catch (error) {
-        errors.push(`npm: ${errorMessage(error)}`)
-      }
-
-      return {
-        currentVersion,
-        hasUpdate: false,
-        releaseUrl: `${REPO_URL}/releases`,
-        error: errors.length
-          ? `无法获取最新版本信息（${errors.join('；')}）`
-          : '无法获取最新版本信息，请检查网络后重试。',
-      }
-    },
+    capabilities,
+    'check-update': checkUpdate,
     async overview(body) {
       const [settings, snapshot, targets] = await Promise.all([
         readSettings(),
@@ -281,66 +158,14 @@ export function createService({
         baselines: settings.baselines,
       })
     },
-    scan: (body) =>
-      body.record === true ? mutate(() => scan(body)) : scan(body),
-    'list-scan-files': async (body) => {
-      const source = findScanSource(requiredString(body.id, '资源标识'))
-      return {
-        files: (await pluginFiles(source)).sort((a, b) => a.localeCompare(b)),
-      }
-    },
-    'read-scan-source': async (body) => {
-      const source = await scanSource(
-        findScanSource(requiredString(body.id, '资源标识')),
-        body.path,
-      )
-      return {
-        name:
-          source.mcpId !== undefined
-            ? `${source.mcpId} · ${basename(source.path)}`
-            : source.plugin
-              ? String(body.path)
-              : basename(source.path),
-        content:
-          source.mcpId !== undefined && source.snapshot
-            ? previewMcpSource(source.snapshot, source.mcpId)
-            : source.content,
-        revision: source.revision,
-        ...(source.binary && { binary: true }),
-        ...(source.readOnly && { readOnly: true }),
-      }
-    },
-    'save-scan-source': (body) =>
-      mutate(async () => {
-        const origin = findScanSource(requiredString(body.id, '资源标识'))
-        const current = await scanTargets({
-          home,
-          targetIds: [origin.targetId],
-        })
-        const verified = current.sources.find((item) => item.id === origin.id)
-        if (!verified) throw new RequestError('资源已变化，请重新扫描。')
-        if (verified.readOnly)
-          throw new RequestError('内置插件由平台维护，导入原文件只供查看。')
-        const source = await scanSource(verified, body.path)
-        if (source.revision !== requiredString(body.revision, '文件版本'))
-          throw new RequestError('文件已被修改，请重新打开后再保存。')
-        if (typeof body.content !== 'string')
-          throw new RequestError('文件内容无效。')
-        if (source.binary) throw new RequestError('二进制文件不能在此编辑。')
-        const text =
-          source.mcpId !== undefined && source.snapshot
-            ? patchMcpSource(source.snapshot, source.mcpId, body.content)
-            : body.content
-        await applyFileOperations(home, [
-          {
-            path: source.path,
-            expected: source.expected,
-            text,
-            mode: source.mode,
-          },
-        ])
-        return scan({}, origin)
-      }),
+    ...createScanActions({
+      home,
+      scan,
+      findScanSource,
+      pluginFiles,
+      scanSource,
+      mutate,
+    }),
     import: (body) =>
       mutate(async () => {
         const targetIds = stringList(body.targetIds, 'Agent', true)
@@ -565,27 +390,10 @@ export function createService({
     if (!object(body)) throw new RequestError('请求必须是 JSON 对象。')
     return actions[action as ApiAction](body)
   }
-  async function watchChanges(changed: () => void) {
-    await mkdir(repositoryRoot, { recursive: true, mode: 0o700 })
-    // Every local mutation holds this lock, including writes from a separate CLI process.
-    const lock = '.operation.lock'
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const watcher = watch(repositoryRoot, (_event, name) => {
-      if (
-        name !== lock &&
-        name !== 'codex' &&
-        name !== 'agentweave-settings.json'
-      )
-        return
-      clearTimeout(timer)
-      timer = setTimeout(() => {
-        if (!existsSync(join(repositoryRoot, lock))) changed()
-      }, 80)
-    })
-    return () => {
-      watcher.close()
-      clearTimeout(timer)
-    }
+
+  return {
+    run,
+    watchChanges: (changed: () => void) =>
+      watchRepository(repositoryRoot, changed),
   }
-  return { run, watchChanges }
 }
