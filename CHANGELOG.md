@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/bosens-China/AgentWeave/compare/v0.2.0...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* 使用 WebSocket 连接本地网页并推送仓库变更 ([2dcad47](https://github.com/bosens-China/AgentWeave/commit/2dcad476f550fb76633bbb9c626353a8e0a24cda))
+* 支持跨平台插件分发并对齐 CLI 与网页的资源管理 ([17cae9b](https://github.com/bosens-China/AgentWeave/commit/17cae9bdde4eb0322c495680ba5a72d26c7bdc8b))
+
 ## [0.2.0](https://github.com/bosens-China/AgentWeave/compare/v0.1.0...v0.2.0) (2026-11-30)
 
 
