@@ -322,3 +322,36 @@ it.skipIf(process.platform === 'win32')(
     expect(cleanup.changes[0].affectedTargets).toContain('Cursor')
   },
 )
+
+it('shows unavailable Pi components alongside real pending writes and reports partial delivery once aligned', async () => {
+  const resource = pluginFromFiles(
+    {
+      '.codex-plugin/plugin.json': encode('{"name":"pack"}'),
+      'skills/review/SKILL.md': encode(skill('sample')),
+      'AGENTS.md': encode('instructions'),
+      'commands/review.md': encode('command'),
+      'hooks/hooks.json': encode('{}'),
+    },
+    {},
+    'codex',
+    true,
+  )!
+  await service.run('save-resource', { resource })
+  const request = { ...scope, targetId: 'pi' }
+  const key = 'plugin:pack'
+  const status = async () =>
+    (await service.run('sync-status')).find((row) => row.targetId === 'pi')!
+  expect((await status()).statuses[key]).toBe('missing')
+  await apply(request)
+  expect((await service.run('preview-sync', request)).changes).toEqual([])
+  const row = await status()
+  expect(row.statuses[key]).toBe('partial')
+  expect(
+    row.details?.[key]?.componentIssues?.map((issue) => issue.name).sort(),
+  ).toEqual(['AGENTS.md', 'commands', 'hooks'])
+  expect(
+    row.details?.[key]?.componentIssues?.every((issue) =>
+      issue.reason.includes('组件适配'),
+    ),
+  ).toBe(true)
+})

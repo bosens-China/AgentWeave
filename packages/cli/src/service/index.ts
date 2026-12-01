@@ -6,6 +6,10 @@ import lockfile from 'proper-lockfile'
 import { errorMessage } from '../errors.js'
 import { keyOf, object } from '../adapters/files.js'
 import {
+  matchesBuiltinMcp,
+  readCodexBuiltinMcps,
+} from '../adapters/codex-builtin-mcp.js'
+import {
   applySync,
   listTargets,
   previewSync,
@@ -97,11 +101,15 @@ export function createService({
     capabilities,
     'check-update': checkUpdate,
     async overview(body) {
-      const [settings, snapshot, targets] = await Promise.all([
+      const [settings, snapshot, targets, builtinMcps] = await Promise.all([
         readSettings(),
         repository.overview(),
         listTargets({ home }),
+        readCodexBuiltinMcps(home),
       ])
+      const resources = snapshot.resources.filter(
+        (resource) => !matchesBuiltinMcp(resource, builtinMcps),
+      )
       const drift = await Promise.all(
         (body.checkDrift === false ? [] : settings.profiles)
           .filter((p) => targets.some((t) => t.id === p.targetId && t.detected))
@@ -115,6 +123,7 @@ export function createService({
                   kinds,
                   baselines: settings.baselines,
                   resources: snapshot.resources,
+                  builtinMcps,
                 })),
               }
             } catch (error) {
@@ -131,13 +140,14 @@ export function createService({
       const workspacePath = join(repositoryRoot, 'codex')
       const resourceUpdatedAt = await readResourceUpdatedAt(
         workspacePath,
-        snapshot.resources,
+        resources,
       )
       return {
         initialized: settings.initialized,
         profiles: settings.profiles,
         workspacePath,
         ...snapshot,
+        resources,
         resourceUpdatedAt,
         targets: targets.filter((t) => t.detected),
         drift,
@@ -145,10 +155,11 @@ export function createService({
       }
     },
     async 'sync-status'() {
-      const [settings, snapshot, targets] = await Promise.all([
+      const [settings, snapshot, targets, builtinMcps] = await Promise.all([
         readSettings(),
         repository.overview(),
         listTargets({ home }),
+        readCodexBuiltinMcps(home),
       ])
       return computeSyncStatuses({
         home,
@@ -156,6 +167,7 @@ export function createService({
         resources: snapshot.resources,
         profiles: settings.profiles,
         baselines: settings.baselines,
+        builtinMcps,
       })
     },
     ...createScanActions({

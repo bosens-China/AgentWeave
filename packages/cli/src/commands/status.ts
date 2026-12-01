@@ -168,6 +168,7 @@ export async function handleOverviewCommand(
     for (const resource of overview.resources) {
       const key = `${resource.kind}:${resource.id}`
       const synced: string[] = []
+      const partial: string[] = []
       const outdated: string[] = []
       const missing: string[] = []
       const errors: string[] = []
@@ -176,12 +177,14 @@ export async function handleOverviewCommand(
           continue
         const state = statusByTarget.get(target.id)?.statuses[key]
         if (state === 'synced') synced.push(target.id)
+        else if (state === 'partial') partial.push(target.id)
         else if (state === 'outdated') outdated.push(target.id)
         else if (state === 'missing') missing.push(target.id)
         else if (state === 'error') errors.push(target.id)
       }
       const parts = [
         synced.length ? `已同步:${synced.join(',')}` : '',
+        partial.length ? `部分交付:${partial.join(',')}` : '',
         outdated.length ? `有差异:${outdated.join(',')}` : '',
         missing.length ? `未安装:${missing.join(',')}` : '',
         errors.length ? `异常:${errors.join(',')}` : '',

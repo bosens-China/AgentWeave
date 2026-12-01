@@ -13,6 +13,8 @@ export function mcpTransports(variant: string): McpTransport[] {
     [
       'claude',
       'standard',
+      'cursor',
+      'copilot',
       'kimi',
       'qwen',
       'cline',
@@ -50,6 +52,7 @@ export const envFormats: Record<string, (name: string) => string> = {
   'opencode-v2': (name) => `{env:${name}}`,
   pi: (name) => `\${${name}}`,
   qwen: (name) => `\${${name}}`,
+  cursor: (name) => `\${env:${name}}`,
   cline: (name) => `\${env:${name}}`,
   windsurf: (name) => `\${env:${name}}`,
   claude: (name) => `\${${name}}`,
@@ -67,7 +70,7 @@ export function portableVariable(text: string) {
 
 export function stringMap(
   data: unknown,
-  transform = (value: string) => value,
+  transform: (value: string, key: string) => string = (value) => value,
 ): Record<string, string> | undefined {
   if (data === undefined) return undefined
   if (
@@ -79,7 +82,7 @@ export function stringMap(
   const entries = Object.entries(data)
   return entries.length
     ? Object.fromEntries(
-        entries.map(([key, value]) => [key, transform(value as string)]),
+        entries.map(([key, value]) => [key, transform(value as string, key)]),
       )
     : undefined
 }
@@ -99,7 +102,29 @@ function compact(data: Record<string, unknown>): Record<string, unknown> {
 
 export function normalizeMcpConfig(config: unknown) {
   if (!object(config)) throw new Error('MCP 缺少连接配置')
-  const { command, url, type } = config
+  const { command, url } = config
+  let { type, options } = config
+  // Earlier imports stored Kimi's native transport in its platform options.
+  if (
+    object(options) &&
+    object(options['kimi-code']) &&
+    Object.hasOwn(options['kimi-code'], 'transport')
+  ) {
+    const { transport, ...remaining } = options['kimi-code']
+    if (
+      !['sse', 'stdio', 'http', 'streamable-http'].some(
+        (value) => value === transport,
+      )
+    )
+      throw new Error('无法转换 options.kimi-code.transport')
+    if (type !== undefined && (type === 'sse') !== (transport === 'sse'))
+      throw new Error('type 与 options.kimi-code.transport 冲突')
+    type ??= transport
+    const rest = { ...options }
+    if (Object.keys(remaining).length) rest['kimi-code'] = remaining
+    else delete rest['kimi-code']
+    options = Object.keys(rest).length ? rest : undefined
+  }
   if ((command === undefined) === (url === undefined))
     throw new Error('MCP 需要且只能指定一个启动命令或服务 URL')
   if (command !== undefined && (typeof command !== 'string' || !command.trim()))
@@ -139,8 +164,21 @@ export function normalizeMcpConfig(config: unknown) {
     typeof config.bearerTokenEnvVar !== 'string'
   )
     throw new Error('MCP 的 Bearer Token 环境变量必须是字符串')
+  const referenceName = /^[A-Za-z_][A-Za-z0-9_]*$/u
+  if (envVars?.some((name) => !referenceName.test(name)))
+    throw new Error('envVars 包含无效的环境变量名称')
+  for (const [header, name] of Object.entries(envHeaders ?? {})) {
+    if (!referenceName.test(name))
+      throw new Error(`envHeaders.${header} 必须指定环境变量名称`)
+  }
+  if (
+    typeof config.bearerTokenEnvVar === 'string' &&
+    !referenceName.test(config.bearerTokenEnvVar)
+  )
+    throw new Error('bearerTokenEnvVar 必须指定环境变量名称')
   return compact({
     ...config,
+    options,
     type: type === 'sse' ? type : undefined,
     enabled: config.enabled === false ? false : undefined,
     args,
@@ -228,7 +266,8 @@ export function decodeServer(raw: unknown, target: McpTarget) {
   )
     throw new Error('MCP 的 enabled 或 disabled 必须是布尔值')
   const nativeType =
-    (variant === 'devin' ? raw.transport : undefined) ?? raw.type
+    (['devin', 'kimi'].includes(variant) ? raw.transport : undefined) ??
+    raw.type
   const nativeTypes = command
     ? ['stdio', 'local']
     : [
@@ -249,10 +288,28 @@ export function decodeServer(raw: unknown, target: McpTarget) {
     (variant === 'qwen' && nativeType === undefined && raw.url)
       ? 'sse'
       : undefined
-  const args = strings(commandArgs, 'args')?.map(portableVariable)
-  const env = stringMap(raw.env ?? raw.environment, portableVariable)
+  const decodeText = (value: string, field: string) => {
+    if (
+      variant === 'cursor' &&
+      /\$\{(?:userHome|workspaceFolder|workspaceFolderBasename|pathSeparator|\/)\}/u.test(
+        value,
+      )
+    )
+      throw new Error(
+        `字段 ${field} 使用 Cursor 专属路径变量，无法转换，保留原配置`,
+      )
+    return portableVariable(value)
+  }
+  const args = strings(commandArgs, 'args')?.map((value, index) =>
+    decodeText(value, `args[${index}]`),
+  )
+  const env = stringMap(raw.env ?? raw.environment, (value, key) =>
+    decodeText(value, `env.${key}`),
+  )
   const envVars = strings(raw.envVars ?? raw.env_vars, 'envVars')
-  const headers = stringMap(raw.headers ?? raw.http_headers, portableVariable)
+  const headers = stringMap(raw.headers ?? raw.http_headers, (value, key) =>
+    decodeText(value, `headers.${key}`),
+  )
   const envHeaders = stringMap(raw.envHeaders ?? raw.env_http_headers)
   const bearerTokenEnvVar = raw.bearer_token_env_var ?? raw.bearerTokenEnvVar
   const enabled =
@@ -261,7 +318,7 @@ export function decodeServer(raw: unknown, target: McpTarget) {
     Object.entries(raw).filter(
       ([name, value]) =>
         !managedFields.has(name) &&
-        !(variant === 'devin' && name === 'transport') &&
+        !(['devin', 'kimi'].includes(variant) && name === 'transport') &&
         !(
           variant === 'copilot' &&
           name === 'tools' &&
@@ -274,12 +331,12 @@ export function decodeServer(raw: unknown, target: McpTarget) {
   return normalizeMcpConfig({
     command:
       typeof command === 'string' && command
-        ? portableVariable(command)
+        ? decodeText(command, 'command')
         : undefined,
     args,
     env,
     envVars,
-    url: typeof url === 'string' && url ? portableVariable(url) : undefined,
+    url: typeof url === 'string' && url ? decodeText(url, 'url') : undefined,
     headers,
     envHeaders,
     bearerTokenEnvVar,

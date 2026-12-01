@@ -16,6 +16,7 @@ import { actualPath, fingerprint, keyOf } from './files.js'
 import { readInstructions } from './instructions.js'
 import { readMcp } from './mcp.js'
 import { readPlugins } from './plugins.js'
+import { isCodexBuiltinMcp } from './codex-builtin-mcp.js'
 import { readSkills } from './skills.js'
 import { resolveTargets, targetFor } from './targets.js'
 
@@ -75,6 +76,7 @@ export async function scanTargets({
         string,
         { pluginRoot: string; builtin?: boolean }
       >()
+      const builtinPlugins = new Set<string>()
       function add({
         resource,
         path,
@@ -193,6 +195,9 @@ export async function scanTargets({
           () => readPlugins(target, { validate: true }),
           ({ entries, warnings: messages, warningSources: sourcePaths }) => {
             entries.forEach(add)
+            for (const entry of entries)
+              if ('managedBy' in entry && entry.managedBy === 'builtin')
+                builtinPlugins.add(entry.resource.id)
             warnings.push(...messages)
             sourcePaths.forEach((source) =>
               warningRoots.set(source.warning, source),
@@ -213,7 +218,15 @@ export async function scanTargets({
           'mcp',
           () => readMcp(target, location),
           ({ entries, invalidEntries }) => {
-            entries.forEach(add)
+            entries.forEach((entry) =>
+              add({
+                ...entry,
+                ...(target.id === 'codex' &&
+                  isCodexBuiltinMcp(entry.resource, builtinPlugins) && {
+                    managedBy: 'builtin' as const,
+                  }),
+              }),
+            )
             for (const { id: mcpId, reason, warning } of invalidEntries) {
               const id = fingerprint([target.id, 'mcp', warning])
               warnings.push(warning)

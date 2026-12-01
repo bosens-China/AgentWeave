@@ -193,7 +193,7 @@ export function ImportSourceDrawer({
           type={activeIssue.builtin ? 'info' : 'warning'}
           title={
             activeIssue.builtin
-              ? '平台内置插件（只读，无法在此修改）'
+              ? '平台内置资源（只读，无法在此修改）'
               : '校验未通过'
           }
           description={activeIssue.reason}

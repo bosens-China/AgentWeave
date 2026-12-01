@@ -8,6 +8,7 @@ import type {
 import { resourceKey } from '../../lib/api'
 
 const dotColor: Record<ResourceTargetStatus, string> = {
+  partial: 'bg-[#f59e0b]',
   synced: 'bg-[#10b981]',
   outdated: 'bg-[#f59e0b]',
   missing: 'bg-[#d4d4d8]',
@@ -15,17 +16,19 @@ const dotColor: Record<ResourceTargetStatus, string> = {
 }
 
 const statusText: Record<ResourceTargetStatus, string> = {
+  partial: '部分组件未交付',
   synced: '已同步',
   outdated: '有差异，点击更新',
   missing: '未安装，点击分发',
-  error: '检查失败',
+  error: '无法分发',
 }
 
 const statusRank: Record<ResourceTargetStatus, number> = {
   error: 0,
   outdated: 1,
   missing: 2,
-  synced: 3,
+  partial: 3,
+  synced: 4,
 }
 
 export function PlatformDots({
@@ -51,9 +54,10 @@ export function PlatformDots({
     return <Spin size="small" className="opacity-60" />
 
   const key = resourceKey(resource)
-  const entries = supported.map((target) => {
+  const entries = supported.flatMap((target) => {
     const entry = syncByTarget.get(target.id)
-    const status = (entry?.statuses[key] ?? 'missing') as ResourceTargetStatus
+    const status = entry?.statuses[key]
+    if (!status) return []
     const reason =
       status === 'error' ? (entry?.errors?.[key] ?? entry?.error) : undefined
     const provided = entry?.providedByPlugin?.[key]
@@ -65,7 +69,7 @@ export function PlatformDots({
         : entry?.details?.[key]?.sharedPath
           ? '已通过共享目录提供 · ' + entry.details[key].sharedPath
           : statusText[status]
-    return { target, status, reason, label }
+    return [{ target, status, reason, label }]
   })
   const sorted =
     entries.length <= 4
@@ -96,7 +100,7 @@ export function PlatformDots({
                 ? 'bg-transparent border-dashed border-[var(--aw-border)] text-[var(--aw-text-muted)] hover:border-[var(--aw-text-secondary)] hover:text-[var(--aw-text)]'
                 : status === 'error'
                   ? 'bg-[#ef4444]/10 border-[#ef4444]/35 text-[#ef4444] hover:bg-[#ef4444]/15'
-                  : status === 'outdated'
+                  : status === 'outdated' || status === 'partial'
                     ? 'bg-[#f59e0b]/12 border-[#f59e0b]/35 text-[var(--aw-kind-instructions-fg)] hover:bg-[#f59e0b]/20'
                     : 'bg-[var(--aw-subtle)] border-[var(--aw-border)] text-[var(--aw-text-secondary)] hover:text-[var(--aw-text)]'
             }`}

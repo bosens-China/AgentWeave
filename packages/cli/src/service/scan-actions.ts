@@ -56,7 +56,7 @@ export function createScanActions({
         const verified = current.sources.find((item) => item.id === origin.id)
         if (!verified) throw new RequestError('资源已变化，请重新扫描。')
         if (verified.readOnly)
-          throw new RequestError('内置插件由平台维护，导入原文件只供查看。')
+          throw new RequestError('内置资源由平台维护，导入原文件只供查看。')
         const source = await scanSource(verified, body.path)
         if (source.revision !== requiredString(body.revision, '文件版本'))
           throw new RequestError('文件已被修改，请重新打开后再保存。')

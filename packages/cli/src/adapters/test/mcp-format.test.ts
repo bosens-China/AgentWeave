@@ -118,3 +118,160 @@ test('compares equivalent HTTP authentication and header references', () => {
     }),
   ).toBe(false)
 })
+
+const targetFor = (variant: string) => ({
+  id: variant,
+  name: variant,
+  mcp: { variant },
+})
+const remoteResource = (config: Record<string, unknown>): Resource => ({
+  kind: 'mcp',
+  id: 'sample',
+  name: 'sample',
+  config,
+})
+
+test('writes native Cursor variable references to every supported field', () => {
+  const cursor = targetFor('cursor')
+  expect(
+    encodeServer(
+      remoteResource({
+        command: '${BIN}',
+        args: ['${ARG}'],
+        env: { COPY: '${OTHER}' },
+        envVars: ['PASS'],
+      }),
+      cursor,
+    ),
+  ).toEqual({
+    command: '${env:BIN}',
+    args: ['${env:ARG}'],
+    env: { COPY: '${env:OTHER}', PASS: '${env:PASS}' },
+  })
+  expect(
+    encodeServer(
+      remoteResource({
+        url: 'https://${HOST}/mcp',
+        bearerTokenEnvVar: 'TOKEN',
+        envHeaders: { 'X-Team': 'TEAM' },
+      }),
+      cursor,
+    ),
+  ).toEqual({
+    url: 'https://${env:HOST}/mcp',
+    headers: { Authorization: 'Bearer ${env:TOKEN}', 'X-Team': '${env:TEAM}' },
+  })
+})
+
+test('reads and writes Kimi native SSE, disable flag and token name', () => {
+  const kimi = targetFor('kimi')
+  const config = {
+    url: 'https://example.test/sse',
+    type: 'sse',
+    enabled: false,
+    bearerTokenEnvVar: 'SAMPLE_TOKEN',
+  }
+  const native = {
+    url: config.url,
+    transport: 'sse',
+    enabled: false,
+    bearerTokenEnvVar: 'SAMPLE_TOKEN',
+  }
+  expect(encodeServer(remoteResource(config), kimi)).toEqual(native)
+  expect(decodeServer(native, kimi)).toEqual(config)
+  expect(
+    encodeServer(remoteResource({ url: config.url }), kimi, native),
+  ).toEqual({ url: config.url })
+})
+
+test('preserves Antigravity disable and Copilot SSE', () => {
+  const url = 'https://example.test/mcp'
+  expect(
+    encodeServer(
+      remoteResource({ enabled: false, url }),
+      targetFor('antigravity'),
+    ),
+  ).toEqual({ disabled: true, serverUrl: url })
+  expect(
+    encodeServer(remoteResource({ type: 'sse', url }), targetFor('copilot')),
+  ).toEqual({ type: 'sse', url, tools: ['*'] })
+})
+
+test('identifies the field with an unsupported reference and distinguishes missing runtime variables', () => {
+  const url = 'https://example.test/mcp'
+  const warnings: string[] = []
+  expect(() =>
+    encodeServer(
+      remoteResource({
+        url,
+        headers: { 'X-Sample': 'prefix-${AGENTWEAVE_TEST_UNUSED_5938}' },
+      }),
+      targetFor('kimi'),
+    ),
+  ).toThrow('headers.X-Sample')
+  expect(
+    encodeServer(
+      remoteResource({ url, bearerTokenEnvVar: 'AGENTWEAVE_TEST_UNUSED_5938' }),
+      targetFor('kimi'),
+      {},
+      warnings,
+    ),
+  ).toHaveProperty('bearerTokenEnvVar', 'AGENTWEAVE_TEST_UNUSED_5938')
+  expect(warnings.join('')).toContain('尚未测试连接')
+})
+
+test('names skipped source options without showing their values', () => {
+  const warnings: string[] = []
+  encodeServer(
+    remoteResource({
+      command: 'node',
+      options: { 'kimi-code': { disabledTools: ['private-tool-name'] } },
+    }),
+    targetFor('copilot'),
+    {},
+    warnings,
+  )
+  expect(warnings.join(' ')).toContain('options.kimi-code.disabledTools')
+  expect(warnings.join(' ')).not.toContain('private-tool-name')
+})
+
+test('reads SSE saved in the platform options of an older Kimi import', () => {
+  const url = 'https://example.test/sse'
+  const legacy = remoteResource({
+    url,
+    options: { 'kimi-code': { transport: 'sse', enabledTools: ['read'] } },
+  })
+  expect(
+    encodeServer(legacy, {
+      id: 'kimi-code',
+      name: 'Kimi',
+      mcp: { variant: 'kimi' },
+    }),
+  ).toEqual({ url, transport: 'sse', enabledTools: ['read'] })
+  expect(encodeServer(legacy, targetFor('copilot'))).toMatchObject({
+    url,
+    type: 'sse',
+  })
+  expect(
+    sameContent(
+      legacy,
+      remoteResource({
+        url,
+        type: 'sse',
+        options: { 'kimi-code': { enabledTools: ['read'] } },
+      }),
+    ),
+  ).toBe(true)
+})
+
+test('reports disable and variable limitations together for a target format without either capability', () => {
+  const resource = remoteResource({
+    enabled: false,
+    command: '${BIN}',
+    args: ['${ARG}'],
+    envVars: ['FORWARD'],
+  })
+  expect(() => encodeServer(resource, targetFor('unknown'))).toThrow(
+    /enabled.*args\[0\].*envVars\.FORWARD.*command/u,
+  )
+})

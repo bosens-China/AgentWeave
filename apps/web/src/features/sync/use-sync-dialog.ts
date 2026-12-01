@@ -11,20 +11,12 @@ import type {
 import { errorMessage, request } from '../../lib/api'
 import {
   modeOf,
+  canSelectTarget,
   summarizeTargetStatus,
   syncArgsFor,
   type SyncRequest,
   type TargetStatusSummary,
 } from './sync-shared'
-
-function hasHints(plan: SyncPlan) {
-  return (
-    plan.warnings.length > 0 ||
-    (plan.affectedTargets?.length ?? 0) > 1 ||
-    plan.changes.some((change) => change.localRisk) ||
-    (plan.notices?.length ?? 0) > 0
-  )
-}
 
 type TargetPreview = {
   targetId: string
@@ -78,21 +70,26 @@ export function useSyncDialog({
   const [selectedIds, setSelectedIds] = useState<string[]>(() => {
     if (scope.targetId) return [scope.targetId]
     if (scope.preselectTargetIds?.length) {
-      const allowed = new Set(eligible.map(({ id }) => id))
+      const allowed = new Set(
+        eligible
+          .filter((target) => canSelectTarget(scope, summaries.get(target.id)))
+          .map(({ id }) => id),
+      )
       const preselected = scope.preselectTargetIds.filter((id) =>
         allowed.has(id),
       )
-      if (preselected.length) return preselected
+      return preselected
     }
     if (syncStatuses.length > 0) {
       return eligible
         .filter((target) => {
           const summary = summaries.get(target.id)!
           return (
-            !summary.known ||
-            summary.missing > 0 ||
-            summary.outdated > 0 ||
-            summary.error > 0
+            !summary.platformError &&
+            (!summary.known ||
+              summary.missing > 0 ||
+              summary.outdated > 0 ||
+              summary.extras > 0)
           )
         })
         .map(({ id }) => id)
@@ -224,16 +221,6 @@ export function useSyncDialog({
           .length ?? 0),
       0,
     ) ?? 0
-  const unregisterCount =
-    previews?.reduce(
-      (sum, item) =>
-        sum +
-        (item.plan?.changes.filter(
-          ({ action, detail }) =>
-            action === 'delete' && detail === 'unregister',
-        ).length ?? 0),
-      0,
-    ) ?? 0
   const actionablePreviews =
     previews?.filter(
       (item): item is TargetPreview & { plan: SyncPlan } =>
@@ -241,14 +228,6 @@ export function useSyncDialog({
         (item.plan.changes.length > 0 || Boolean(item.plan.tracking)),
     ) ?? []
   const reconcile = modeOf(scope) === 'reconcile'
-  const hintedPreviews =
-    previews?.filter(
-      (item): item is TargetPreview & { plan: SyncPlan } =>
-        item.plan !== undefined && hasHints(item.plan),
-    ) ?? []
-  const hintCount =
-    hintedPreviews.length + (reconcile ? 1 : 0) + (totalDeletes > 0 ? 1 : 0)
-
   async function apply() {
     if (!previews || !actionablePreviews.length || hasPreviewError) return
     setApplying(true)
@@ -335,11 +314,8 @@ export function useSyncDialog({
     collisions,
     hasPreviewError,
     totalDeletes,
-    unregisterCount,
     actionablePreviews,
     reconcile,
-    hintedPreviews,
-    hintCount,
     apply,
   }
 }

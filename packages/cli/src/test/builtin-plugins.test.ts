@@ -68,6 +68,170 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
+const computerUseCommand =
+  './Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient'
+
+async function installBuiltinComputerUse() {
+  await file(
+    join(bundle, '.agents/plugins/marketplace.json'),
+    JSON.stringify({
+      name: 'openai-bundled',
+      plugins: [
+        {
+          name: 'computer-use',
+          source: { source: 'local', path: './plugins/computer-use' },
+        },
+      ],
+    }),
+  )
+  await file(
+    join(bundle, 'plugins/computer-use', manifest),
+    '{"name":"computer-use"}',
+  )
+  await file(
+    join(codex, 'plugins/cache/openai-bundled/computer-use/1', manifest),
+    '{"name":"computer-use"}',
+  )
+  await file(
+    join(codex, 'config.toml'),
+    `[marketplaces.openai-bundled]\nsource_type="local"\nsource=${JSON.stringify(bundle)}\n` +
+      `[plugins."computer-use@openai-bundled"]\nenabled=true\n` +
+      `[mcp_servers.computer-use]\ncommand=${JSON.stringify(computerUseCommand)}\nargs=["mcp"]\ncwd="."\nenabled=false\n`,
+  )
+}
+
+test('recognizes and protects the bundled computer-use MCP without deleting its central copy', async () => {
+  await installBuiltinComputerUse()
+  const scan = await service.run('scan', { targetIds: ['codex'] })
+  const builtin = scan.candidates.find(
+    (item) =>
+      item.resource.kind === 'mcp' && item.resource.id === 'computer-use',
+  )!
+  expect(builtin.builtin).toBe(true)
+  expect(suggestedLocalSelections(scan.candidates)).not.toContainEqual({
+    id: builtin.id,
+  })
+  expect(
+    await service.run('read-scan-source', { id: builtin.id }),
+  ).toMatchObject({ readOnly: true })
+  await service.run('import', { selections: [{ id: builtin.id }] })
+  expect(
+    await readFile(join(home, 'central/codex/config.toml'), 'utf8'),
+  ).toContain(computerUseCommand)
+  expect(
+    (await service.run('overview', { checkDrift: false })).resources.some(
+      (resource) => resource.kind === 'mcp' && resource.id === 'computer-use',
+    ),
+  ).toBe(false)
+  const statuses = await service.run('sync-status')
+  expect(
+    statuses.find((target) => target.targetId === 'claude')?.statuses[
+      'mcp:computer-use'
+    ],
+  ).toBeUndefined()
+  await file(
+    join(home, '.claude.json'),
+    JSON.stringify({
+      mcpServers: { 'computer-use': { command: 'user-tool' } },
+    }),
+  )
+  await service.run('save-resource', {
+    resource: {
+      kind: 'mcp',
+      id: 'other',
+      name: 'other',
+      config: { command: 'other-tool' },
+    },
+  })
+  for (const targetId of ['codex', 'claude']) {
+    const plan = await service.run('preview-sync', { targetId, kinds: ['mcp'] })
+    expect(
+      plan.changes.filter((change) => change.key === 'mcp:computer-use'),
+    ).toEqual([])
+    expect(plan.changes).toContainEqual(
+      expect.objectContaining({ key: 'mcp:other', action: 'add' }),
+    )
+    await service.run('apply-sync', {
+      targetId,
+      kinds: ['mcp'],
+      revision: plan.revision,
+    })
+  }
+  expect(await readFile(join(codex, 'config.toml'), 'utf8')).toContain(
+    computerUseCommand,
+  )
+  expect(
+    JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')).mcpServers[
+      'computer-use'
+    ].command,
+  ).toBe('user-tool')
+})
+
+test('does not hide an unrelated same-name MCP or trust an unverified bundled marketplace', async () => {
+  await installBuiltinComputerUse()
+  await file(
+    join(codex, 'config.toml'),
+    `[marketplaces.openai-bundled]\nsource_type="local"\nsource=${JSON.stringify(join(home, 'other-market'))}\n` +
+      `[plugins."computer-use@openai-bundled"]\nenabled=true\n` +
+      `[mcp_servers.computer-use]\ncommand=${JSON.stringify(computerUseCommand)}\nargs=["mcp"]\nenabled=false\n`,
+  )
+  let scan = await service.run('scan', { targetIds: ['codex'] })
+  let item = scan.candidates.find(
+    (c) => c.resource.kind === 'mcp' && c.resource.id === 'computer-use',
+  )!
+  expect(item.builtin).toBeUndefined()
+  await installBuiltinComputerUse()
+  await file(
+    join(codex, 'config.toml'),
+    (await readFile(join(codex, 'config.toml'), 'utf8')).replace(
+      computerUseCommand,
+      'user-tool',
+    ),
+  )
+  scan = await service.run('scan', { targetIds: ['codex'] })
+  item = scan.candidates.find(
+    (c) => c.resource.kind === 'mcp' && c.resource.id === 'computer-use',
+  )!
+  expect(item.builtin).toBeUndefined()
+  await service.run('import', { selections: [{ id: item.id }] })
+  expect(
+    (await service.run('overview', { checkDrift: false })).resources.some(
+      (resource) => resource.kind === 'mcp' && resource.id === 'computer-use',
+    ),
+  ).toBe(true)
+})
+
+test('preserves the verified built-in when the central repository has a different same-name MCP', async () => {
+  await installBuiltinComputerUse()
+  await service.run('save-resource', {
+    resource: {
+      kind: 'mcp',
+      id: 'computer-use',
+      name: 'computer-use',
+      config: { command: 'user-tool' },
+    },
+  })
+  const overview = await service.run('overview', { checkDrift: false })
+  expect(overview.resources.some((item) => item.id === 'computer-use')).toBe(
+    true,
+  )
+  const plan = await service.run('preview-sync', {
+    targetId: 'codex',
+    kinds: ['mcp'],
+  })
+  expect(
+    plan.changes.filter((change) => change.key === 'mcp:computer-use'),
+  ).toEqual([])
+  expect(plan.warnings.join(' ')).toContain('同名内置 MCP')
+  const claude = await service.run('preview-sync', {
+    targetId: 'claude',
+    kinds: ['mcp'],
+  })
+  expect(claude.changes).toContainEqual(
+    expect.objectContaining({ key: 'mcp:computer-use', action: 'add' }),
+  )
+})
+
 test('offers a verified builtin as an explicit read-only import and protects its native installation', async () => {
   const scan = await service.run('scan')
   expect(scan.issues).toEqual([])

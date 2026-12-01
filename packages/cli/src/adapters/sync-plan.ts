@@ -13,6 +13,7 @@ import { prepareSharedSkills } from './sync-shared-skills.js'
 import { collectSectionChanges } from './sync-section-changes.js'
 import { finishSyncPlan } from './sync-plan-result.js'
 import { selectSyncResources } from './sync-selection.js'
+import { matchesBuiltinMcp, readCodexBuiltinMcps } from './codex-builtin-mcp.js'
 import type {
   FileOperation,
   PluginOperation,
@@ -39,10 +40,25 @@ export async function buildSyncPlan({
   cleanDuplicates = false,
   preferComponents = [],
   removePiOverride = false,
+  builtinMcps,
 }: SyncOptions) {
   home = resolve(home)
   const targets = await resolveTargets({ home })
   const target = targetFor(targets, targetId)
+  const builtins = builtinMcps ?? (await readCodexBuiltinMcps(home))
+  const protectedKeys = new Set(
+    Array.isArray(resources)
+      ? resources
+          .filter((resource) => matchesBuiltinMcp(resource, builtins))
+          .map(keyOf)
+      : [],
+  )
+  if (targetId === 'codex')
+    for (const builtin of builtins) protectedKeys.add(keyOf(builtin))
+  if (Array.isArray(resources))
+    resources = resources.filter(
+      (resource) => !matchesBuiltinMcp(resource, builtins),
+    )
   const { selective, selectedKeys, candidates, requestedPlugins } =
     selectSyncResources({ target, kinds, resources, mode, keys })
   const syncKinds = [...new Set(kinds)].sort()
@@ -152,6 +168,12 @@ export async function buildSyncPlan({
     for (const resource of selectedResources) {
       if (extraKinds.has(kind) || !object(resource) || resource.kind !== kind)
         continue
+      if (targetId === 'codex' && protectedKeys.has(keyOf(resource))) {
+        const reason = '目标中的同名内置 MCP 由平台维护，本次保留'
+        warnings.push(resource.name + '：' + reason)
+        skipped[keyOf(resource)] = reason
+        continue
+      }
       if (!validResourceId(resource.id)) {
         const reason = `「${resource.name}」的资源标识无效，跳过分发：${resource.id}`
         warnings.push(reason)
@@ -290,7 +312,8 @@ export async function buildSyncPlan({
         target,
         snapshot,
         desired,
-        allowDelete,
+        (entry) =>
+          !protectedKeys.has(keyOf(entry.resource)) && allowDelete(entry),
         warnings,
         restore,
       )

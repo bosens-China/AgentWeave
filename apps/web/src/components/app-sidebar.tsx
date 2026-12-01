@@ -1,3 +1,4 @@
+import { isPendingStatus } from '@agentweave/protocol'
 import { Tooltip } from 'antd'
 import {
   DesktopOutlined,
@@ -13,6 +14,7 @@ import type {
 } from '@agentweave/protocol'
 import type { AppRoute } from '../hooks/use-app-route'
 import { kindOptions, resourceKinds } from '../lib/resource-kinds'
+import { resourceKey } from '../lib/api'
 import { BrandLogo } from './brand-logo'
 
 function NavButton({
@@ -128,12 +130,14 @@ export function AppSidebar({
             </div>
             {detectedTargets.map((target) => {
               const statusEntry = syncByTarget.get(target.id)
-              const values = statusEntry
-                ? Object.values(statusEntry.statuses)
-                : []
-              const pending = values.filter(
-                (v) => v === 'missing' || v === 'outdated',
-              ).length
+              const values = (data?.resources ?? [])
+                .filter((resource) =>
+                  (target.deliveryKinds ?? target.kinds).includes(
+                    resource.kind,
+                  ),
+                )
+                .map((resource) => statusEntry?.statuses[resourceKey(resource)])
+              const pending = values.filter(isPendingStatus).length
               const active =
                 route.section === 'agent' &&
                 (route.targetId === target.id ||
@@ -147,10 +151,23 @@ export function AppSidebar({
                   trailing={
                     statusEntry?.error ? (
                       <span className="inline-block size-2 rounded-full bg-[#ef4444]" />
-                    ) : pending > 0 ? (
-                      <span className="text-xs text-[var(--aw-text-muted)] tabular-nums">
+                    ) : values.includes(undefined) ? null : pending > 0 ? (
+                      <span
+                        aria-label={`${pending} 项待同步${values.includes('error') ? `，${values.filter((value) => value === 'error').length} 项无法分发` : ''}`}
+                        className={`text-xs tabular-nums ${values.includes('error') ? 'text-[#ef4444]' : 'text-[var(--aw-text-muted)]'}`}
+                      >
                         {pending}
                       </span>
+                    ) : values.includes('error') ? (
+                      <span
+                        title="存在无法分发的资源"
+                        className="inline-block size-2 rounded-full bg-[#ef4444]"
+                      />
+                    ) : values.includes('partial') ? (
+                      <span
+                        title="部分组件未交付"
+                        className="inline-block size-1.5 rounded-full bg-[#f59e0b]"
+                      />
                     ) : values.length > 0 ? (
                       <span className="inline-block size-1.5 rounded-full bg-[#10b981]" />
                     ) : null

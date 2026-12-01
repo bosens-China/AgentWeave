@@ -8,6 +8,11 @@ const statusBadge: Record<
   ResourceTargetStatus,
   { label: string; dot: string; text: string }
 > = {
+  partial: {
+    label: '部分交付',
+    dot: 'bg-[#f59e0b]',
+    text: 'text-[var(--aw-text-muted)]',
+  },
   synced: {
     label: '已同步',
     dot: 'bg-[#10b981]',
@@ -23,7 +28,7 @@ const statusBadge: Record<
     dot: 'bg-[#d4d4d8]',
     text: 'text-[var(--aw-text-muted)]',
   },
-  error: { label: '检查失败', dot: 'bg-[#ef4444]', text: 'text-[#ef4444]' },
+  error: { label: '无法分发', dot: 'bg-[#ef4444]', text: 'text-[#ef4444]' },
 }
 
 function StatusHint({
@@ -40,18 +45,22 @@ function StatusHint({
   const provided = targetStatus?.providedByPlugin?.[itemKey]?.join('、')
   const message =
     status === 'error'
-      ? (targetStatus?.errors?.[itemKey] ?? targetStatus?.error ?? '检查失败')
-      : status === 'outdated'
-        ? plugins
-          ? `与插件 ${plugins} 版本不同，分发时默认保留现状`
-          : '中央仓库与平台内容不一致，分发将覆盖'
-        : status === 'missing'
-          ? '平台尚未安装该资源，分发将新增'
-          : provided
-            ? `由插件 ${provided} 提供`
-            : detail?.sharedPath
-              ? '已通过共享目录提供 · ' + detail.sharedPath
-              : '与中央仓库一致'
+      ? (targetStatus?.errors?.[itemKey] ?? targetStatus?.error ?? '无法分发')
+      : status === 'partial'
+        ? '可交付组件已对齐，其余组件缺少适配'
+        : status === 'outdated'
+          ? plugins
+            ? `与插件 ${plugins} 版本不同，分发时默认保留现状`
+            : detail?.action === 'overwrite'
+              ? '预览包含覆盖已有内容的变更'
+              : '请查看分发预览中的差异或冲突'
+          : status === 'missing'
+            ? '平台尚未安装该资源，分发将新增'
+            : provided
+              ? `由插件 ${provided} 提供`
+              : detail?.sharedPath
+                ? '已通过共享目录提供 · ' + detail.sharedPath
+                : '与中央仓库一致'
   const path =
     status === 'outdated' || status === 'missing' ? detail?.path : undefined
   return (

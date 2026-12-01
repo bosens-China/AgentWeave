@@ -22,6 +22,7 @@ import {
 import { join } from 'node:path'
 import { errorCode, errorMessage } from '../errors.js'
 import { fingerprint, keyOf, object } from '../adapters/files.js'
+import { matchesBuiltinMcp } from '../adapters/codex-builtin-mcp.js'
 import { inspectSyncPlan } from '../adapters/index.js'
 import { convertPlugin } from '../adapters/plugins.js'
 import { convertedPiTree } from '../adapters/pi-plugins.js'
@@ -200,8 +201,10 @@ export async function computeSyncStatuses({
   resources,
   profiles,
   baselines,
+  builtinMcps = [],
 }: {
   baselines?: SyncBaselines
+  builtinMcps?: Resource[]
   home: string
   targets: Target[]
   resources: Resource[]
@@ -211,11 +214,19 @@ export async function computeSyncStatuses({
   return Promise.all(
     detected.map(async (target): Promise<TargetSyncStatus> => {
       const profile = profiles.find((p) => p.targetId === target.id)
-      const supportedResources = resources.filter((r) =>
-        (target.deliveryKinds ?? target.kinds).includes(r.kind),
+      const supportedResources = resources.filter(
+        (r) =>
+          (target.deliveryKinds ?? target.kinds).includes(r.kind) &&
+          !matchesBuiltinMcp(r, builtinMcps),
       )
       try {
-        const opts = { home, targetId: target.id, baselines, resources }
+        const opts = {
+          home,
+          targetId: target.id,
+          baselines,
+          resources,
+          builtinMcps,
+        }
         const { plan, skipped } = await inspectSyncPlan({
           ...opts,
           kinds: target.deliveryKinds ?? target.kinds,
@@ -268,6 +279,22 @@ export async function computeSyncStatuses({
           if (Object.keys(detail).length > 0) details[key] = detail
           if (resource.kind === 'plugin') {
             const delivery = plan.deliveries?.find((d) => d.key === key)
+            const componentIssues = delivery?.items.flatMap((item) =>
+              item.reason && item.result !== 'package'
+                ? [
+                    {
+                      key: item.key,
+                      name:
+                        resource.components?.find(
+                          (component) => keyOf(component) === item.key,
+                        )?.name ?? item.key,
+                      reason: item.reason,
+                    },
+                  ]
+                : [],
+            )
+            if (componentIssues?.length)
+              details[key] = { ...detail, componentIssues }
             statuses[key] = delivery?.status ?? 'error'
             if (statuses[key] === 'error')
               errors[key] =

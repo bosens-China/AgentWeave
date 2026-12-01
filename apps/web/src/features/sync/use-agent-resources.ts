@@ -1,14 +1,14 @@
+import { isPendingStatus } from '@agentweave/protocol'
 import { useMemo } from 'react'
 import type {
   Overview,
   ResourceKind,
-  ResourceTargetStatus,
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
 import { resourceKey } from '../../lib/api'
 
-export type StatusTab = 'pending' | 'synced' | 'all'
+export type StatusTab = 'pending' | 'error' | 'partial' | 'synced' | 'all'
 
 export function useAgentResources({
   target,
@@ -35,21 +35,16 @@ export function useAgentResources({
 
   const items = useMemo(
     () =>
-      supportedResources.map((resource) => {
+      supportedResources.flatMap((resource) => {
         const key = resourceKey(resource)
-        const status: ResourceTargetStatus =
-          targetStatus?.statuses[key] ?? 'missing'
-        return { resource, key, status }
+        const status = targetStatus?.statuses[key]
+        return status ? [{ resource, key, status }] : []
       }),
     [supportedResources, targetStatus],
   )
 
   const pendingItems = useMemo(
-    () =>
-      items.filter(
-        ({ status }) =>
-          status === 'missing' || status === 'outdated' || status === 'error',
-      ),
+    () => items.filter(({ status }) => isPendingStatus(status)),
     [items],
   )
   const scopedPending = useMemo(
@@ -59,7 +54,9 @@ export function useAgentResources({
         : pendingItems.filter(({ resource }) => resource.kind === kindFilter),
     [pendingItems, kindFilter],
   )
-  const syncedCount = items.length - pendingItems.length
+  const syncedCount = items.filter(({ status }) => status === 'synced').length
+  const errorCount = items.filter(({ status }) => status === 'error').length
+  const partialCount = items.filter(({ status }) => status === 'partial').length
   const extras = targetStatus?.extras ?? []
   const protectedItems = targetStatus?.protected ?? []
   const providedMap = targetStatus?.providedByPlugin ?? {}
@@ -68,17 +65,15 @@ export function useAgentResources({
     kindFilter === 'all'
       ? (target?.deliveryKinds ?? target?.kinds ?? [])
       : [kindFilter]
-  const needsReconcile = scopedPending.length > 0 || extras.length > 0
+  const needsReconcile =
+    scopedPending.some(({ status }) => status !== 'error') || extras.length > 0
 
   const visible = useMemo(
     () =>
       items.filter(({ resource, status }) => {
         if (kindFilter !== 'all' && resource.kind !== kindFilter) return false
-        if (statusTab === 'pending')
-          return (
-            status === 'missing' || status === 'outdated' || status === 'error'
-          )
-        if (statusTab === 'synced') return status === 'synced'
+        if (statusTab === 'pending') return isPendingStatus(status)
+        if (statusTab !== 'all') return status === statusTab
         return true
       }),
     [items, kindFilter, statusTab],
@@ -86,9 +81,13 @@ export function useAgentResources({
 
   return {
     items,
+    hasCompleteStatus:
+      Boolean(targetStatus) && items.length === supportedResources.length,
     pendingItems,
     scopedPending,
     syncedCount,
+    partialCount,
+    errorCount,
     extras,
     protectedItems,
     providedMap,

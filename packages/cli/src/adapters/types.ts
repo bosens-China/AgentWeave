@@ -82,4 +82,5 @@ export type SyncOptions = SyncRequest & {
   home?: string
   baselines?: SyncBaselines
   resources: Resource[]
+  builtinMcps?: Resource[]
 }

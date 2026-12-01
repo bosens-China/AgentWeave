@@ -94,9 +94,12 @@ export function syncArgsFor(scope: SyncRequest, target: Target) {
 
 export type TargetStatusSummary = {
   missing: number
+  partial: number
   outdated: number
   synced: number
   error: number
+  extras: number
+  platformError: boolean
   known: boolean
 }
 
@@ -106,7 +109,16 @@ export function summarizeTargetStatus(
   statusEntry?: TargetSyncStatus,
 ): TargetStatusSummary {
   if (!statusEntry)
-    return { missing: 0, outdated: 0, synced: 0, error: 0, known: false }
+    return {
+      partial: 0,
+      missing: 0,
+      outdated: 0,
+      synced: 0,
+      error: 0,
+      extras: 0,
+      platformError: false,
+      known: false,
+    }
   const keysToCheck = scope.keys
     ? scope.keys.filter((key) => {
         const kind = keyKind(key)
@@ -116,6 +128,7 @@ export function summarizeTargetStatus(
         const kind = keyKind(key)
         return !kind || scope.kinds.includes(kind)
       })
+  let partial = 0
   let missing = 0
   let outdated = 0
   let synced = 0
@@ -124,15 +137,42 @@ export function summarizeTargetStatus(
     const status = statusEntry.statuses[key]
     if (status === 'missing') missing += 1
     else if (status === 'outdated') outdated += 1
+    else if (status === 'partial') partial += 1
     else if (status === 'synced') synced += 1
     else if (status === 'error') error += 1
   }
   return {
+    partial,
     missing,
     outdated,
     synced,
     error,
+    extras:
+      modeOf(scope) === 'reconcile'
+        ? (statusEntry.extras ?? []).filter((item) =>
+            scope.kinds.includes(item.kind),
+          ).length
+        : 0,
+    platformError: Boolean(statusEntry.error),
     known:
-      missing + outdated + synced + error > 0 || Boolean(statusEntry.error),
+      !statusEntry.error &&
+      keysToCheck.every((key) => Boolean(statusEntry.statuses[key])) &&
+      (modeOf(scope) !== 'reconcile' || statusEntry.extras !== undefined),
   }
+}
+
+export function canSelectTarget(
+  scope: SyncRequest,
+  summary?: TargetStatusSummary,
+) {
+  return (
+    modeOf(scope) !== 'reconcile' ||
+    !summary?.known ||
+    summary.missing +
+      summary.outdated +
+      summary.error +
+      summary.partial +
+      summary.extras >
+      0
+  )
 }

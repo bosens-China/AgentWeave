@@ -147,7 +147,7 @@ export async function resolveTargets({ home = homedir() } = {}): Promise<
       name: 'Cursor',
       root: cursor,
       sharedSkills: [universal, join(claude, 'skills'), join(codex, 'skills')],
-      mcp: mcp(join(cursor, 'mcp.json')),
+      mcp: mcp(join(cursor, 'mcp.json'), 'mcpServers', 'jsonc', 'cursor'),
       plugin: { kind: 'cursor', root: join(cursor, 'plugins/local') },
     },
     {

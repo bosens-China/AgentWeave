@@ -139,10 +139,8 @@ export function ImportBrowser({
     isCollapsibleDuplicate(candidateLabels(item, scan.candidates, chosen)),
   ).length
   const totalBuiltinInScope =
-    kind === 'plugin'
-      ? scopedCandidates.filter((item) => item.builtin).length +
-        scopedIssues.filter((item) => item.builtin).length
-      : 0
+    scopedCandidates.filter((item) => item.builtin).length +
+    scopedIssues.filter((item) => item.builtin).length
 
   const { rows, visibleCandidates, labels, hiddenDuplicateCount } =
     buildFlatImportRows({
@@ -153,7 +151,7 @@ export function ImportBrowser({
       query,
       hideDuplicates,
       hideInRepo,
-      hideBuiltin: kind === 'plugin' && hideBuiltin,
+      hideBuiltin,
       chosen,
     })
 

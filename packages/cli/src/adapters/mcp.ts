@@ -119,7 +119,10 @@ export function planMcp(
       ? section[resource.id]
       : undefined
     if (Object.hasOwn(section, resource.id) && !entries.has(resource.id)) {
-      const reason = `${target.name} 的 MCP ${resource.id} 有无法解析的原配置，本次保留`
+      const issue = snapshot.invalidEntries.find(
+        (entry) => entry.id === resource.id,
+      )
+      const reason = `${target.name} 的 MCP ${resource.id} 有无法解析的原配置，本次保留${issue ? `：${issue.reason}` : ''}`
       warnings.push(reason)
       skipped[keyOf(resource)] = reason
       continue
@@ -129,6 +132,20 @@ export function planMcp(
         restore.get(resource.id) ??
         encodeServer(resource, nativeTarget, previous, warnings)
       const normalized = decodeServer(value, nativeTarget)
+      const nativeVariant = nativeTarget.mcp.variant
+      const legacyKimiSse =
+        nativeVariant === 'kimi' &&
+        object(previous) &&
+        previous.type === 'sse' &&
+        previous.transport !== 'sse'
+      const legacyCursorReferences =
+        nativeVariant === 'cursor' &&
+        object(previous) &&
+        ['args', 'command', 'env', 'headers', 'url'].some(
+          (key) =>
+            fingerprint(previous[key] ?? null) !==
+            fingerprint(value[key] ?? null),
+        )
       const legacyRemoteFields =
         nativeTarget.mcp.variant === 'devin' &&
         object(previous) &&
@@ -138,6 +155,8 @@ export function planMcp(
       if (
         previous &&
         !legacyRemoteFields &&
+        !legacyKimiSse &&
+        !legacyCursorReferences &&
         fingerprint(entries.get(resource.id)?.resource.config) ===
           fingerprint(normalized)
       ) {
@@ -164,7 +183,7 @@ export function planMcp(
     } catch (error) {
       const reason = `${resource.name} → ${target.name}：${errorMessage(error)}`
       warnings.push(reason)
-      skipped[keyOf(resource)] = errorMessage(error)
+      skipped[keyOf(resource)] = `MCP 配置转换失败：${errorMessage(error)}`
     }
   }
   for (const [id, entry] of entries) {

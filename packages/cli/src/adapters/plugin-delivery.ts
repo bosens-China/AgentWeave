@@ -35,6 +35,7 @@ export function describeDelivery(
     warnings: string[]
   },
 ): PluginDelivery {
+  const unsupportedReason = '目标缺少对应的组件适配'
   const key = keyOf(plugin)
   const method = protectedPlugins.has(plugin.id)
     ? 'protected'
@@ -94,9 +95,7 @@ export function describeDelivery(
           result: 'skip',
           reason:
             problem ??
-            (method === 'protected'
-              ? '保留现有安装'
-              : '目标缺少对应的组件适配'),
+            (method === 'protected' ? '保留现有安装' : unsupportedReason),
         }
       if (!selected && notice?.reason === 'pluginConflict')
         return {
@@ -120,12 +119,12 @@ export function describeDelivery(
     items.push({
       key: kind,
       result: intact ? 'package' : 'skip',
-      ...(!intact && { reason: '目标缺少对应的组件适配' }),
+      ...(!intact && { reason: unsupportedReason }),
     })
   const blocked = items.some(
     (i) =>
       i.result === 'conflict' ||
-      i.result === 'skip' ||
+      (i.result === 'skip' && (skipped[key + '/' + i.key] || skipped[i.key])) ||
       (i.result === 'write' && i.reason),
   )
   const planned = changes.filter(
@@ -156,6 +155,8 @@ export function describeDelivery(
           ? 'outdated'
           : planned.length
             ? 'missing'
-            : 'synced',
+            : items.some((i) => i.result === 'skip')
+              ? 'partial'
+              : 'synced',
   }
 }

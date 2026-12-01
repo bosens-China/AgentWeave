@@ -208,8 +208,17 @@ export type Drift = Omit<SyncPlan, 'revision'> & {
   targetId: string
   revision: string | null
 }
-export type ResourceTargetStatus = 'synced' | 'outdated' | 'missing' | 'error'
+export type ResourceTargetStatus =
+  | 'synced'
+  | 'partial'
+  | 'outdated'
+  | 'missing'
+  | 'error'
+export function isPendingStatus(status: ResourceTargetStatus | undefined) {
+  return status === 'missing' || status === 'outdated'
+}
 export type TargetSyncDetail = {
+  componentIssues?: { key: string; name: string; reason: string }[]
   sharedPath?: string
   action?: 'add' | 'overwrite'
   path?: string

@@ -43,14 +43,17 @@ export function AgentDetailPage({
 }) {
   const { profile, setProfile, savingProfile, saveProfile } =
     useAgentProfile(target)
-  const [statusTab, setStatusTab] = useState<StatusTab>('pending')
+  const [statusTab, setStatusTab] = useState<StatusTab>('all')
   const [kindFilter, setKindFilter] = useState<ResourceKind | 'all'>('all')
 
   const {
     items,
+    hasCompleteStatus,
     pendingItems,
     scopedPending,
     syncedCount,
+    partialCount,
+    errorCount,
     extras,
     protectedItems,
     providedMap,
@@ -71,6 +74,25 @@ export function AgentDetailPage({
     )
   }
 
+  if (targetStatus?.error || (!hasCompleteStatus && syncError))
+    return (
+      <PageFailure
+        title="无法检查平台同步状态"
+        error={targetStatus?.error || syncError}
+        onRetry={onRetrySync}
+      />
+    )
+  if (!targetStatus || !hasCompleteStatus)
+    return (
+      <div
+        role="status"
+        className="flex items-center gap-2 py-16 justify-center text-sm"
+      >
+        <Spin spinning={checking} />
+        {checking ? `正在检查 ${target.name} 同步状态…` : '等待平台检查结果'}
+      </div>
+    )
+
   const supportedKindOptions = kindOptions.filter(({ value }) =>
     (target.deliveryKinds ?? target.kinds).includes(value),
   )
@@ -83,8 +105,24 @@ export function AgentDetailPage({
             value={statusTab}
             onChange={setStatusTab}
             options={[
-              { label: `待同步 (${pendingItems.length})`, value: 'pending' },
+              { label: `待处理 (${pendingItems.length})`, value: 'pending' },
+              ...(errorCount
+                ? [
+                    {
+                      label: `无法分发 (${errorCount})`,
+                      value: 'error' as const,
+                    },
+                  ]
+                : []),
               { label: `已同步 (${syncedCount})`, value: 'synced' },
+              ...(partialCount
+                ? [
+                    {
+                      label: `部分交付 (${partialCount})`,
+                      value: 'partial' as const,
+                    },
+                  ]
+                : []),
               { label: `全部 (${items.length})`, value: 'all' },
             ]}
           />
@@ -154,7 +192,11 @@ export function AgentDetailPage({
           >
             {needsReconcile
               ? `对齐到 ${target.name}（${scopedPending.length} 项待同步${extras.length ? ` · ${extras.length} 项多余` : ''}）`
-              : `${target.name} 已全部对齐`}
+              : errorCount
+                ? '存在无法分发的资源'
+                : partialCount
+                  ? '没有待写入的变更'
+                  : `${target.name} 已全部对齐`}
           </Button>
         </div>
       </div>
@@ -222,18 +264,7 @@ export function AgentDetailPage({
         </div>
       )}
 
-      {syncError && !targetStatus ? (
-        <PageFailure
-          title="无法检查平台同步状态"
-          error={syncError}
-          onRetry={onRetrySync}
-        />
-      ) : checking && !targetStatus ? (
-        <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] py-16 flex items-center justify-center gap-2 text-sm text-[var(--aw-text-muted)]">
-          <Spin />
-          <span>正在检查 {target.name} 同步状态…</span>
-        </div>
-      ) : visible.length === 0 ? (
+      {visible.length === 0 ? (
         <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] py-14 px-6">
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -241,7 +272,7 @@ export function AgentDetailPage({
               statusTab === 'pending' && items.length > 0 ? (
                 <span className="inline-flex items-center gap-1.5 text-[#10b981]">
                   <CheckCircleOutlined />
-                  {target.name} 已同步当前分类下的全部中央仓库资源
+                  当前分类没有待处理项
                 </span>
               ) : (
                 '当前筛选条件下暂无资源'
@@ -300,6 +331,23 @@ export function AgentDetailPage({
                         )
                       )}
                     </div>
+                    {resource.kind === 'mcp' &&
+                      status === 'error' &&
+                      targetStatus?.errors?.[key] && (
+                        <div className="mt-1 text-xs text-[var(--aw-text-secondary)] wrap-anywhere">
+                          {targetStatus.errors[key]}
+                        </div>
+                      )}
+                    {targetStatus.details?.[key]?.componentIssues?.map(
+                      (issue) => (
+                        <div
+                          key={issue.key}
+                          className="mt-1 text-xs text-[var(--aw-text-secondary)] wrap-anywhere"
+                        >
+                          {issue.name} · {issue.reason}
+                        </div>
+                      ),
+                    )}
                     {meta?.description && (
                       <div
                         className="text-xs text-[var(--aw-text-muted)] mt-0.5 truncate"
@@ -317,7 +365,7 @@ export function AgentDetailPage({
                     itemKey={key}
                     targetStatus={targetStatus}
                   />
-                  {status !== 'synced' && (
+                  {(status === 'missing' || status === 'outdated') && (
                     <Button
                       icon={<SendOutlined />}
                       onClick={() =>

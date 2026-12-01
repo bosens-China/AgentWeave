@@ -1,12 +1,8 @@
-import { Alert, Button, Collapse, Checkbox, Empty, Modal, Spin } from 'antd'
-import { InfoCircleOutlined, LinkOutlined } from '@ant-design/icons'
+import { Alert, Checkbox, Empty, Modal, Spin } from 'antd'
 import type { Target, TargetSyncStatus } from '@agentweave/protocol'
-import { resourceKinds } from '../../lib/resource-kinds'
-import { Warnings } from '../../components/shared'
 import type { SyncRequest } from './sync-shared'
 import { useSyncDialog } from './use-sync-dialog'
-import { PlanNotices, PlanRisks, ReconcileHint } from './sync-plan-details'
-import { PlanChanges, PluginDeliveries } from './plan-changes'
+import { SyncPreviewTable } from './sync-preview-table'
 import { SyncTargetPicker } from './sync-target-picker'
 
 export function SyncDialog({
@@ -39,11 +35,8 @@ export function SyncDialog({
     collisions,
     hasPreviewError,
     totalDeletes,
-    unregisterCount,
     actionablePreviews,
     reconcile,
-    hintedPreviews,
-    hintCount,
     apply,
   } = useSyncDialog({ scope, targets, syncStatuses, onClose, onDone })
 
@@ -200,149 +193,41 @@ export function SyncDialog({
               title="Pi 存在优先读取的自定义指令"
               description={
                 <div className="flex flex-col gap-2">
-                  Pi 会优先读取
-                  AGENTS.override.md；默认保留该文件，仍将指令分发到 AGENTS.md。
+                  Pi 优先读取 AGENTS.override.md；默认保留。
                   <Checkbox
                     checked={removePiOverride}
                     onChange={(event) =>
                       setRemovePiOverride(event.target.checked)
                     }
                   >
-                    删除 Pi 的 AGENTS.override.md（将在变更列表中预览）
+                    删除 AGENTS.override.md
                   </Checkbox>
                 </div>
               }
             />
           )}
-          {(reconcile || totalDeletes > 0 || hintedPreviews.length > 0) && (
-            <Collapse
-              size="small"
-              items={[
-                {
-                  key: 'hints',
-                  label: (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-[var(--aw-text-secondary)]">
-                      <InfoCircleOutlined className="text-[var(--aw-kind-instructions-fg)]" />
-                      分发提示（{hintCount}
-                      {totalDeletes > 0 ? ` · 含 ${totalDeletes} 项删除` : ''}）
-                    </span>
-                  ),
-                  children: (
-                    <div className="flex flex-col gap-3">
-                      {reconcile && (
-                        <ReconcileHint
-                          kinds={(() => {
-                            const supported = [
-                              ...new Set(
-                                previews.flatMap(({ kinds }) => kinds),
-                              ),
-                            ]
-                            return (
-                              supported.length ? supported : scope.kinds
-                            ).map((kind) => resourceKinds[kind].label)
-                          })()}
-                        />
-                      )}
-                      {totalDeletes > 0 && (
-                        <Alert
-                          type="error"
-                          showIcon
-                          title={`将从目标 Agent 中删除 ${totalDeletes} 项资源`}
-                          description={
-                            unregisterCount > 0
-                              ? `其中 ${unregisterCount} 项仅取消加载注册（不删除本地文件）。请核对下方的变更列表，再确认同步。`
-                              : '请核对下方的变更列表，再确认同步。'
-                          }
-                        />
-                      )}
-                      {hintedPreviews.map(({ targetId, targetName, plan }) =>
-                        plan ? (
-                          <div key={targetId} className="flex flex-col gap-2">
-                            {previews.length > 1 && (
-                              <div className="text-xs font-medium text-[var(--aw-text)]">
-                                {targetName}
-                              </div>
-                            )}
-                            <Warnings warnings={plan.warnings} />
-                            {(plan.affectedTargets?.length ?? 0) > 1 && (
-                              <Alert
-                                title="使用共享配置"
-                                type="info"
-                                showIcon
-                                icon={<LinkOutlined />}
-                                description={plan.affectedTargets
-                                  .map(nameOf)
-                                  .join('、')}
-                              />
-                            )}
-                            <PlanRisks plan={plan} />
-                            <PlanNotices notices={plan.notices} />
-                          </div>
-                        ) : null,
-                      )}
-                    </div>
-                  ),
-                },
-              ]}
+          {totalDeletes > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              title={`预览包含 ${totalDeletes} 项删除或取消注册，请确认表格中的操作`}
             />
           )}
-          {previews.map(({ targetId, targetName, mode, plan, error }) => (
-            <div key={targetId} className="flex flex-col gap-2">
-              {previews.length > 1 && (
-                <div className="flex items-center justify-between gap-2">
-                  <strong className="text-sm">{targetName}</strong>
-                  <span className="text-xs text-muted">
-                    {error
-                      ? '预览失败'
-                      : plan?.changes.length
-                        ? `${plan.changes.length} 项变更`
-                        : plan?.tracking
-                          ? '仅更新分发记录'
-                          : '无文件变更'}
-                  </span>
-                </div>
-              )}
-              {plan && <PluginDeliveries plan={plan} />}
-              {error ? (
-                <Alert
-                  type="error"
-                  showIcon
-                  title={`无法预览 ${targetName} 的同步变更`}
-                  description={error}
-                  action={
-                    <Button
-                      size="small"
-                      onClick={() => setRetryCount((n) => n + 1)}
-                    >
-                      重试
-                    </Button>
-                  }
-                />
-              ) : (
-                plan &&
-                (plan.changes.length > 0 ? (
-                  <PlanChanges plan={plan} targetId={targetId} />
-                ) : (plan.notices?.length ?? 0) > 0 ? (
-                  <div className="px-1 py-2 text-xs text-[var(--aw-text-muted)]">
-                    {plan.tracking ? '应用后将记录组件来源。' : '无文件变更。'}
-                    其他说明见上方「分发提示」。
-                  </div>
-                ) : (
-                  mode === 'reconcile' && (
-                    <Alert
-                      type="success"
-                      showIcon
-                      title={
-                        plan.tracking
-                          ? '应用后将记录组件来源'
-                          : '没有需要写入的文件'
-                      }
-                    />
-                  )
-                ))
-              )}
-            </div>
-          ))}
+          {previews.some(({ plan }) =>
+            plan?.changes.some((change) => change.localRisk),
+          ) && (
+            <Alert
+              type="warning"
+              showIcon
+              title="本地内容可能被覆盖或删除，请核对表格中的风险标记"
+              description="如需保留，请先在本机发现中导入。"
+            />
+          )}
+          <SyncPreviewTable
+            previews={previews}
+            nameOf={nameOf}
+            onRetry={() => setRetryCount((n) => n + 1)}
+          />
         </div>
       )}
     </Modal>

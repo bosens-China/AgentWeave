@@ -139,7 +139,7 @@ export function LocalImportList({
               </Tooltip>
               <Tooltip
                 trigger={['hover', 'focus']}
-                title={`平台内置插件（只读，无需手动修改）：${row.item.reason}`}
+                title={`平台内置资源（只读，无需手动修改）：${row.item.reason}`}
               >
                 <Tag variant="filled" color="default" tabIndex={0}>
                   格式不兼容
