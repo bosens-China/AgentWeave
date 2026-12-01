@@ -20,6 +20,8 @@ import { resourceKey, sourceLabel } from '../../lib/api'
 import { resourceKinds } from '../../lib/resource-kinds'
 import { formatUpdatedAt } from '../import/import-selection'
 import type { SyncRequest } from '../sync/sync-shared'
+import { BundleDialog } from './bundle-dialog'
+import { ResourceJsonDialog } from '../resources/resource-json-dialog'
 import { PlatformDots } from './platform-dots'
 
 type AccessFilter = 'all' | 'unlinked' | 'missing' | 'outdated' | 'synced'
@@ -68,6 +70,7 @@ export function CentralResourceList({
   ) => void
   onGoLocal: () => void
 }) {
+  const [dialog, setDialog] = useState<'bundle' | 'json' | null>(null)
   const [query, setQuery] = useState('')
   const [platformFilter, setPlatformFilter] = useState<string>('all')
   const [accessFilter, setAccessFilter] = useState<AccessFilter>('all')
@@ -80,7 +83,10 @@ export function CentralResourceList({
     [data.targets],
   )
   const supportedTargets = useMemo(
-    () => detectedTargets.filter((t) => t.kinds.includes(kind)),
+    () =>
+      detectedTargets.filter((t) =>
+        (t.deliveryKinds ?? t.kinds).includes(kind),
+      ),
     [detectedTargets, kind],
   )
   const syncByTarget = useMemo(
@@ -235,7 +241,18 @@ export function CentralResourceList({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button onClick={() => setDialog('json')}>导入资源 JSON</Button>
+          <Button onClick={() => setDialog('bundle')}>分发 npm 包</Button>
+          {dialog === 'bundle' && (
+            <BundleDialog
+              targets={detectedTargets}
+              onClose={() => setDialog(null)}
+            />
+          )}
+          {dialog === 'json' && (
+            <ResourceJsonDialog onClose={() => setDialog(null)} />
+          )}
           {visible.length > 0 && (
             <Button
               type={selectMode ? 'primary' : 'default'}
@@ -368,7 +385,7 @@ export function CentralResourceList({
               <div
                 key={key}
                 onClick={() => (selectMode ? toggleKey(key) : onOpen(resource))}
-                className={`flex items-center justify-between gap-4 px-4 py-3.5 cursor-pointer transition-colors hover:bg-[var(--aw-surface-hover)] ${
+                className={`flex flex-col lg:flex-row lg:items-center justify-between gap-2 lg:gap-4 px-4 py-3.5 cursor-pointer transition-colors hover:bg-[var(--aw-surface-hover)] ${
                   index > 0
                     ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
                     : ''
@@ -402,7 +419,7 @@ export function CentralResourceList({
                       )}
                       {pluginConflicts.length > 0 ? (
                         <Tooltip
-                          title={`与插件 ${pluginConflicts.join('、')} 版本不同，分发时默认由插件提供`}
+                          title={`与插件 ${pluginConflicts.join('、')} 版本不同，分发时默认保留现状`}
                         >
                           <Tag
                             variant="filled"
@@ -451,7 +468,7 @@ export function CentralResourceList({
                   </div>
                 </div>
 
-                <div className="flex items-center gap-4 shrink-0">
+                <div className="flex flex-wrap items-center gap-2 lg:gap-4">
                   {updatedAt && (
                     <span className="text-xs text-[var(--aw-text-muted)] tabular-nums whitespace-nowrap">
                       {formatUpdatedAt(updatedAt)}

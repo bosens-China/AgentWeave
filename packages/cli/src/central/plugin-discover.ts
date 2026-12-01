@@ -154,7 +154,10 @@ export async function readPlugin(
     ...(format
       ? format === 'portable' || format === 'pi'
         ? []
-        : nativeManifests[format]
+        : [
+            ...nativeManifests[format],
+            ...(format === 'copilot' ? nativeManifests.claude : []),
+          ]
       : nativeManifestPaths),
   ]
   if (

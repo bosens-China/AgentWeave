@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import type { ComparedCandidate, Resource } from '@agentweave/protocol'
 import {
   candidateLabels,
@@ -10,6 +10,7 @@ import {
   tabSelections,
   toggleLocalSelection,
 } from '../../../../apps/web/src/features/import/import-selection.js'
+import { createCliContext } from '../cli-io.js'
 import { compared } from '../central/resource.js'
 
 function candidate(id: string, name: string, text: string) {
@@ -81,6 +82,20 @@ describe('local import defaults', () => {
     ).toEqual([{ id: 'external' }])
   })
 
+  test('CLI bulk local import uses the same plugin and standalone defaults as the web', async () => {
+    const candidates = compared(
+      [
+        candidate('parent', 'pack', 'one'),
+        { ...candidate('child', 'guide', 'two'), bundledBy: ['parent'] },
+        { ...candidate('builtin', 'internal', 'three'), builtin: true },
+      ],
+      [],
+    ).candidates
+    const ctx = createCliContext({ yes: true }, vi.fn())
+    expect(await ctx.chooseCandidates(candidates, 'local')).toEqual([
+      { id: 'parent' },
+    ])
+  })
   test('uses the first local version as the default and keeps unrelated new items', () => {
     const versions = [
       candidate('first', 'a', 'one'),

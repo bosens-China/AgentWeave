@@ -59,6 +59,12 @@ export async function resolveTargets({ home = homedir() } = {}): Promise<
       ? join(gemini, 'antigravity')
       : join(gemini, 'config')
   const windsurf = join(home, '.codeium/windsurf')
+  const windsurfMcp = join(
+    process.platform === 'win32'
+      ? envDirectory(home, 'APPDATA', 'AppData/Roaming')
+      : envDirectory(home, 'XDG_CONFIG_HOME', '.config'),
+    'devin/mcp_config.json',
+  )
   const cursor = join(home, '.cursor')
   const qwen = join(home, '.qwen')
   const kiro = join(home, '.kiro')
@@ -170,9 +176,11 @@ export async function resolveTargets({ home = homedir() } = {}): Promise<
       id: 'windsurf',
       name: 'Windsurf',
       root: windsurf,
+      sharedSkills: [universal],
       instructions: join(windsurf, 'memories/global_rules.md'),
       instructionsLimit: 6000,
-      mcp: mcp(
+      mcp: mcp(windsurfMcp, 'mcpServers', 'jsonc', 'devin'),
+      legacyMcp: mcp(
         join(windsurf, 'mcp_config.json'),
         'mcpServers',
         'jsonc',
@@ -183,6 +191,7 @@ export async function resolveTargets({ home = homedir() } = {}): Promise<
       id: 'qwen',
       name: 'Qwen Code',
       root: qwen,
+      sharedSkills: [universal],
       instructions: join(qwen, 'QWEN.md'),
       mcp: mcp(join(qwen, 'settings.json'), 'mcpServers', 'jsonc', 'qwen'),
     },
@@ -203,6 +212,7 @@ export async function resolveTargets({ home = homedir() } = {}): Promise<
       id: 'copilot',
       name: 'GitHub Copilot',
       root: copilot,
+      plugin: { kind: 'copilot', root: copilot },
       instructions: join(copilot, 'copilot-instructions.md'),
       mcp: mcp(
         join(copilot, 'mcp-config.json'),

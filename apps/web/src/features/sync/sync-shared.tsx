@@ -67,13 +67,15 @@ export function keyKind(key: string): ResourceKind | null {
 }
 
 export function scopeForTarget(scope: SyncRequest, target: Target) {
-  const kinds = scope.kinds.filter((kind) => target.kinds.includes(kind))
+  const kinds = scope.kinds.filter((kind) =>
+    (target.deliveryKinds ?? target.kinds).includes(kind),
+  )
   const skippedKinds = scope.kinds.filter(
-    (kind) => !target.kinds.includes(kind),
+    (kind) => !(target.deliveryKinds ?? target.kinds).includes(kind),
   )
   const keys = scope.keys?.filter((key) => {
     const kind = keyKind(key)
-    return !kind || target.kinds.includes(kind)
+    return !kind || (target.deliveryKinds ?? target.kinds).includes(kind)
   })
   return { kinds, skippedKinds, keys }
 }
@@ -108,7 +110,7 @@ export function summarizeTargetStatus(
   const keysToCheck = scope.keys
     ? scope.keys.filter((key) => {
         const kind = keyKind(key)
-        return !kind || target.kinds.includes(kind)
+        return !kind || (target.deliveryKinds ?? target.kinds).includes(kind)
       })
     : Object.keys(statusEntry.statuses).filter((key) => {
         const kind = keyKind(key)

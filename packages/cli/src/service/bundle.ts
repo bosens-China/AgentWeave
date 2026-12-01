@@ -6,6 +6,14 @@ import type { createRepository } from '../central/index.js'
 import { readNpmBundle } from '../central/npm-bundle.js'
 import { RequestError, requiredString, stringList } from './helpers.js'
 
+function deliveryChoices(body: Record<string, unknown>) {
+  return {
+    cleanDuplicates: body.cleanDuplicates === true,
+    cleanShared: body.cleanShared === true,
+    preferComponents: stringList(body.preferComponents, '优先组件', true),
+  }
+}
+
 export async function parseSyncArgs(
   home: string,
   body: Record<string, unknown>,
@@ -26,16 +34,33 @@ export async function parseSyncArgs(
   const target = (await listTargets({ home })).find(({ id }) => id === targetId)
   if (!target) throw new RequestError(`未知 Agent ${targetId}。`)
   if (
-    kinds.some((kind) => !target.kinds.some((supported) => supported === kind))
+    kinds.some(
+      (kind) =>
+        !(target.deliveryKinds ?? target.kinds).some(
+          (supported) => supported === kind,
+        ),
+    )
   )
     throw new RequestError('目标不支持所选资源类型。')
   if (!emptyAllowed && !kinds.length)
     throw new RequestError('请选择至少一种资源类型。')
   if (mode === 'selected' && !keys?.length)
     throw new RequestError('请至少选择一项要分发的资源。')
+  if (
+    body.removePiOverride !== undefined &&
+    typeof body.removePiOverride !== 'boolean'
+  )
+    throw new RequestError('Pi 自定义指令删除选项无效。')
+  if (
+    body.removePiOverride &&
+    (targetId !== 'pi' || !kinds.includes('instructions'))
+  )
+    throw new RequestError('只能在同步 Pi 全局指令时删除自定义指令。')
   return {
     home,
     targetId,
+    ...deliveryChoices(body),
+    removePiOverride: body.removePiOverride === true,
     kinds: kinds as ResourceKind[],
     mode: mode as 'selected' | 'reconcile',
     keys,
@@ -64,7 +89,8 @@ export async function buildBundlePlan({
   )
   const warnings = [...bundle.warnings]
   const candidates = bundle.candidates.filter(({ resource }) => {
-    if (target.kinds.includes(resource.kind)) return true
+    if ((target.deliveryKinds ?? target.kinds).includes(resource.kind))
+      return true
     warnings.push(`${target.name} 不支持 ${resource.name}（${resource.kind}）`)
     return false
   })
@@ -90,6 +116,7 @@ export async function buildBundlePlan({
         home,
         targetId,
         resources,
+        ...deliveryChoices(body),
         baselines,
         kinds: [...new Set(resources.map(({ kind }) => kind))],
         keys: resources.map(keyOf),
@@ -100,6 +127,7 @@ export async function buildBundlePlan({
     packageName: bundle.name,
     packageVersion: bundle.version,
     resourceCount: resources.length,
+    ...sync,
     notices: sync?.notices ?? [],
     changes: sync?.changes ?? [],
     warnings: [...new Set([...warnings, ...(sync?.warnings ?? [])])],

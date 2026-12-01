@@ -15,7 +15,7 @@ import {
   pathState,
   validFilePath,
 } from './files.js'
-import { safeNativeId } from './plugin-install.js'
+import { executable, runNative, safeNativeId } from './plugin-install.js'
 import { readPiPlugins } from './pi-plugins.js'
 
 export { convertPlugin, planPlugins } from './plugin-plan.js'
@@ -113,6 +113,7 @@ async function readInventory(target: NativeTarget) {
   if (!target.plugin) throw new Error(`${target.name} 不支持完整插件`)
   const { kind, root } = target.plugin
   const records: InventoryRecord[] = []
+  const builtins = new Set<string>()
   const warnings: string[] = []
   if (kind === 'codex') {
     const contents = await optional(readFile, join(root, 'config.toml'))
@@ -168,6 +169,62 @@ async function readInventory(target: NativeTarget) {
         warnings.push(
           `${target.name} 的插件 ${nativeId}：${errorMessage(error)}`,
         )
+      }
+    }
+  } else if (kind === 'copilot') {
+    const raw = await optional(readFile, join(root, 'config.json'))
+    const errors: ParseError[] = []
+    const config = raw
+      ? parseJsonc(raw.toString(), errors, { allowTrailingComma: true })
+      : {}
+    if (
+      errors.length ||
+      !object(config) ||
+      (config.installedPlugins !== undefined &&
+        !Array.isArray(config.installedPlugins))
+    )
+      throw new Error('Copilot 插件安装记录无法读取')
+    for (const entry of config.installedPlugins ?? []) {
+      if (
+        !object(entry) ||
+        typeof entry.cache_path !== 'string' ||
+        typeof entry.name !== 'string'
+      )
+        throw new Error('Copilot 插件安装记录缺少路径或名称')
+      const base = join(root, 'installed-plugins')
+      if (
+        !isAbsolute(entry.cache_path) ||
+        !validFilePath(relative(base, entry.cache_path).split('\\\\').join('/'))
+      )
+        throw new Error('Copilot 插件缓存位于配置目录之外')
+      await assertParents(target.home, join(entry.cache_path, 'plugin.json'))
+      records.push({
+        nativeId: entry.marketplace
+          ? entry.name + '@' + entry.marketplace
+          : entry.name,
+        path: entry.cache_path,
+        enabled: entry.enabled !== false,
+      })
+    }
+    const bin = await executable(target)
+    if (bin) {
+      const list = await runNative(target, bin, ['list', '--json'])
+      for (const item of list.trim() ? JSON.parse(list) : []) {
+        if (!object(item) || typeof item.name !== 'string') continue
+        if (item.source === 'builtin') {
+          // Built-ins have no filesystem payload exposed by Copilot.
+          builtins.add(item.name)
+        }
+        if (item.source !== 'live' || typeof item.rootPath !== 'string')
+          continue
+        const existing = records.find((entry) => entry.path === item.rootPath)
+        if (existing) existing.enabled = item.enabled !== false
+        else
+          records.push({
+            nativeId: item.name + '@' + item.marketplace,
+            path: item.rootPath,
+            enabled: item.enabled !== false,
+          })
       }
     }
   } else if (kind === 'claude') {
@@ -234,7 +291,7 @@ async function readInventory(target: NativeTarget) {
         records.push({ path: join(root, entry.name), enabled: true })
     }
   }
-  return { records, warnings }
+  return { records, warnings, builtins }
 }
 
 // Some built-in install caches omit the Skills shipped in the desktop bundle.
@@ -301,11 +358,18 @@ export async function readPlugins(
       kind: 'pi' as const,
       warningSources: [] as PluginWarningSource[],
     }
-  const { records, warnings } = await readInventory(target)
+  const { records, warnings, builtins } = await readInventory(target)
   const warningSources: PluginWarningSource[] = []
   const entries: PluginEntry[] = []
-  const unavailable = new Set<string>()
-  const unreadableProtected: SyncNotice[] = []
+  const unavailable = new Set([...builtins].map((id) => id.toLowerCase()))
+  const unreadableProtected: SyncNotice[] = [...builtins].map((name) => ({
+    reason: 'protected',
+    management: 'builtin',
+    kind: 'plugin',
+    name,
+    key: 'plugin:' + name,
+    path: target.plugin!.root,
+  }))
   for (const record of records.sort((a, b) => sorted(a.path, b.path))) {
     try {
       const { resource, path } = await readInstalledPlugin(

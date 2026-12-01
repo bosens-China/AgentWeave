@@ -99,7 +99,8 @@ export function ImportBrowser({
 
   const platforms = scan.targets.map((target) => {
     const entries = kindCandidates.filter(
-      ({ targetId }) => targetId === target.id,
+      (item) =>
+        item.readers?.includes(target.id) || item.targetId === target.id,
     )
     const issuesCount = kindIssues.filter(
       ({ targetId }) => targetId === target.id,
@@ -131,7 +132,10 @@ export function ImportBrowser({
           null)
 
   const scopedCandidates = kindCandidates.filter(
-    ({ targetId }) => !activeTargetId || targetId === activeTargetId,
+    (item) =>
+      !activeTargetId ||
+      item.readers?.includes(activeTargetId) ||
+      item.targetId === activeTargetId,
   )
   const scopedIssues = kindIssues.filter(
     ({ targetId }) => !activeTargetId || targetId === activeTargetId,

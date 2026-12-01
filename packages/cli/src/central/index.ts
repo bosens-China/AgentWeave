@@ -9,6 +9,7 @@ import { errorMessage } from '../errors.js'
 import { fingerprint } from '../adapters/files.js'
 import { workspaceState } from './workspace.js'
 import { inspectGithub, readGithub } from './github.js'
+import { piPackageResource } from '../adapters/pi-plugins.js'
 import { pluginFromFiles } from './plugin.js'
 import { resourceMetadata } from './resource-description.js'
 import { validateImport } from './validation.js'
@@ -254,17 +255,22 @@ export function createRepository(
         revision?: string
       } = {},
     ) {
-      const clean = normalizeResource(resource)
+      let clean = normalizeResource(resource)
       if (fromFile) {
-        if (clean.kind === 'plugin' && clean.format !== 'pi') {
-          const plugin = pluginFromFiles(
-            clean.files ?? {},
-            clean.modes,
-            clean.format,
-            true,
-          )
+        if (clean.kind === 'plugin') {
+          const files = clean.files ?? {}
+          const plugin =
+            clean.format === 'pi'
+              ? piPackageResource({ files, modes: clean.modes ?? {} }, clean.id)
+              : pluginFromFiles(files, clean.modes, clean.format, true)
           if (!plugin) throw new Error('无法识别插件清单')
-          validateImport(plugin)
+          clean = normalizeResource({
+            ...plugin,
+            id: clean.id,
+            name: clean.name,
+            tags: clean.tags,
+            sourceFormat: clean.sourceFormat,
+          })
         }
         validateImport(clean)
       }

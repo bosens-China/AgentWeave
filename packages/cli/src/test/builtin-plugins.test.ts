@@ -101,12 +101,9 @@ test('offers a verified builtin as an explicit read-only import and protects its
   expect(status.protected).toMatchObject([
     { key: 'plugin:browser', management: 'builtin', reason: 'protected' },
   ])
-  expect(status.extras).toMatchObject([
-    { key: 'plugin:notes', action: 'delete' },
-  ])
-  expect(mirror.changes.map((c) => [c.key, c.action])).toEqual([
-    ['plugin:notes', 'delete'],
-  ])
+  expect(status.extras).toEqual([])
+  expect(mirror.changes).toEqual([])
+  expect(mirror.warnings.join(' ')).toContain('notes')
   await service.run('import', { selections: [{ id: builtin.id }] })
   const [copy] = (await service.run('overview')).resources
   expect(copy.tags).toContain('内置')
@@ -149,7 +146,8 @@ test('does not classify a user marketplace with the bundled name as built in', a
     kinds: ['plugin'],
     resources: [],
   })
-  expect(plan.changes.map((c) => c.key)).toContain('plugin:browser')
+  expect(plan.notices?.some((n) => n.reason === 'protected')).toBe(false)
+  expect(plan.changes).toEqual([])
 })
 
 test('preserves unverified installs and refuses to substitute a different shipped version', async () => {
@@ -202,7 +200,8 @@ test('recognizes Claude builtin IDs only in actual local install records', async
     kinds: ['plugin'],
     resources: [],
   })
-  expect(plan.changes.map((c) => c.key)).toEqual(['plugin:helper'])
+  expect(plan.changes).toEqual([])
+  expect(plan.warnings.join(' ')).toContain('helper')
 })
 
 test('recognizes Codex openai-primary-runtime plugins as verified builtins', async () => {

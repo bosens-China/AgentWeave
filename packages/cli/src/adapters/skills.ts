@@ -7,6 +7,7 @@ import type { NativeTarget, ResourceEntry, SectionPlan } from './types.js'
 import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import {
+  actualPath,
   checkName,
   fingerprint,
   keyOf,
@@ -106,7 +107,7 @@ export async function readSkills(
         } else if (kind.isDirectory()) {
           const marker = await optional(lstat, join(full, 'SKILL.md'))
           if (marker) {
-            const id = checkName(child.name)
+            const logicalId = checkName(child.name)
             const contents = await readTree(full)
             if (!Object.hasOwn(contents.files, 'SKILL.md'))
               throw new Error('SKILL.md 不是普通文件')
@@ -114,8 +115,12 @@ export async function readSkills(
               Buffer.from(contents.files['SKILL.md'], 'base64').toString(
                 'utf8',
               ),
-              id,
+              logicalId,
             )
+            const id =
+              child.isSymbolicLink() && name === basename(full)
+                ? checkName(name)
+                : logicalId
             entries.push({
               path: logical,
               expected: await pathState(logical),
@@ -137,6 +142,52 @@ export async function readSkills(
   return { entries, warnings }
 }
 
+export async function sharedSkillWarnings(
+  target: NativeTarget,
+  targets: NativeTarget[],
+  entries: SkillEntry[],
+  desired: Map<string, Resource>,
+) {
+  const warnings: string[] = []
+  const directories = new Map(target.sharedSkills.map((path) => [path, target]))
+  const location = await actualPath(target.skills)
+  for (const other of targets) {
+    if (!other.detected || other.id === target.id) continue
+    try {
+      const shared = await Promise.all(other.sharedSkills.map(actualPath))
+      if (shared.includes(location)) directories.set(other.skills, other)
+    } catch (error) {
+      warnings.push(
+        `无法核对 ${other.name} 的共享技能位置：${errorMessage(error)}`,
+      )
+    }
+  }
+  const plannedByName = new Map(
+    [...desired.values()].map((item) => [item.name, item]),
+  )
+  const localByName = new Map(
+    entries.map((entry) => [entry.resource.name, entry]),
+  )
+  for (const [directory, owner] of directories) {
+    try {
+      const shared = await readSkills(directory, owner)
+      warnings.push(...shared.warnings)
+      for (const entry of shared.entries) {
+        const name = entry.resource.name
+        const local = localByName.get(name)
+        const effective = plannedByName.get(name) ?? local?.resource
+        if (effective && syncHash(effective) !== syncHash(entry.resource))
+          warnings.push(
+            `${target.name} 的 Skill ${name} 在 ${local?.path ?? join(target.skills, effective.id)} 和 ${entry.path} 内容不同，请检查客户端实际加载的版本`,
+          )
+      }
+    } catch (error) {
+      warnings.push(`无法核对技能目录 ${directory}：${errorMessage(error)}`)
+    }
+  }
+  return warnings
+}
+
 function payload(resource: Resource) {
   return { files: resource.files, modes: resource.modes ?? {} }
 }
@@ -150,6 +201,11 @@ export async function planSkills(
 ): Promise<SectionPlan> {
   const changes: SectionPlan['changes'] = []
   const aligned: NonNullable<SectionPlan['aligned']> = []
+  const skipped: Record<string, string> = {}
+  const skip = (resource: Resource, reason: string) => {
+    warnings.push(reason)
+    skipped[keyOf(resource)] = reason
+  }
   const operations: SectionPlan['operations'] = []
   const locations = new Map<string, SkillEntry[]>()
   for (const entry of snapshot.entries) {
@@ -166,7 +222,8 @@ export async function planSkills(
     targetIds.add(id)
     const matches = locations.get(id) ?? []
     if (matches.length > 1) {
-      warnings.push(
+      skip(
+        resource,
         `${target.name} 存在多个同名 Skill ${resource.id}，请选择并整理目标中的重复项`,
       )
       continue
@@ -184,12 +241,12 @@ export async function planSkills(
       continue
     }
     if (!resource.files || !Object.hasOwn(resource.files, 'SKILL.md')) {
-      warnings.push(`${resource.name} 缺少 SKILL.md，无法分发`)
+      skip(resource, `${resource.name} 缺少 SKILL.md，无法分发`)
       continue
     }
     const path = current?.path ?? join(target.skills, checkName(resource.id))
     if (!current && (await pathState(path))) {
-      warnings.push(`${path} 已存在，无法识别为有效 Skill，本次保留`)
+      skip(resource, `${path} 已存在，无法识别为有效 Skill，本次保留`)
       continue
     }
     changes.push({
@@ -248,5 +305,5 @@ export async function planSkills(
       })
     }
   }
-  return { changes, operations, aligned }
+  return { changes, operations, aligned, skipped }
 }

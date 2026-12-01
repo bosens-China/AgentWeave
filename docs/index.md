@@ -7,4 +7,6 @@
 ## 使用与开发
 
 - [Rspress 使用文档](../apps/docs/docs/guide/getting-started.md)
+- [插件分发与共享目录](../apps/docs/docs/guide/sync.md)
+- [平台能力与验证范围](../apps/docs/docs/reference/agents.md)
 - [开发说明](../apps/docs/docs/development.md)

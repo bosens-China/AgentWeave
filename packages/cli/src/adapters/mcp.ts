@@ -18,9 +18,9 @@ import {
 import { syncHash } from './sync-baseline.js'
 import { decodeServer, encodeServer } from './mcp-format.js'
 
-export async function readMcp(target: NativeTarget) {
-  if (!target.mcp) throw new Error(`${target.name} 不支持 MCP 配置`)
-  const { key, path, format, variant } = target.mcp
+export async function readMcp(target: NativeTarget, location = target.mcp) {
+  if (!location) throw new Error(`${target.name} 不支持 MCP 配置`)
+  const { key, path, format, variant } = location
   const expected = await pathState(path)
   const contents = await optional((file) => readFile(file), path)
   let raw: string
@@ -48,9 +48,10 @@ export async function readMcp(target: NativeTarget) {
           (!Object.hasOwn(table, 'servers') &&
             object(table.timeout) &&
             !Object.hasOwn(table.timeout, 'type')))))
-  const nativeTarget = nested
-    ? { ...target, mcp: { ...target.mcp, variant: 'opencode-v2' } }
-    : target
+  const nativeTarget = {
+    ...target,
+    mcp: nested ? { ...location, variant: 'opencode-v2' } : location,
+  }
   const field = nested ? [key, 'servers'] : [key]
   const section =
     (nested ? (object(table) ? table.servers : undefined) : table) ?? {}
@@ -95,6 +96,7 @@ export function planMcp(
   desired: Map<string, Resource>,
   allowDelete: (entry: Pick<ResourceEntry, 'path' | 'resource'>) => boolean,
   warnings: string[],
+  restore = new Map<string, Record<string, unknown>>(),
 ): SectionPlan {
   if (!target.mcp) throw new Error(`${target.name} 不支持 MCP 配置`)
   const {
@@ -116,17 +118,26 @@ export function planMcp(
     const previous = Object.hasOwn(section, resource.id)
       ? section[resource.id]
       : undefined
-    if (previous && !entries.has(resource.id)) {
+    if (Object.hasOwn(section, resource.id) && !entries.has(resource.id)) {
       const reason = `${target.name} 的 MCP ${resource.id} 有无法解析的原配置，本次保留`
       warnings.push(reason)
       skipped[keyOf(resource)] = reason
       continue
     }
     try {
-      const value = encodeServer(resource, nativeTarget, previous, warnings)
+      const value =
+        restore.get(resource.id) ??
+        encodeServer(resource, nativeTarget, previous, warnings)
       const normalized = decodeServer(value, nativeTarget)
+      const legacyRemoteFields =
+        nativeTarget.mcp.variant === 'devin' &&
+        object(previous) &&
+        normalized.url !== undefined &&
+        (previous.url === undefined ||
+          (normalized.type === 'sse' && previous.transport !== 'sse'))
       if (
         previous &&
+        !legacyRemoteFields &&
         fingerprint(entries.get(resource.id)?.resource.config) ===
           fingerprint(normalized)
       ) {

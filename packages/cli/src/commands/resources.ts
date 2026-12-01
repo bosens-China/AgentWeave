@@ -1,3 +1,4 @@
+import { object } from '../adapters/files.js'
 import { readFile } from 'node:fs/promises'
 import { stdin, stdout } from 'node:process'
 import { stripVTControlCharacters } from 'node:util'
@@ -13,6 +14,7 @@ export async function handleLocalCommands(
   const { values, run, print, confirm } = ctx
   if (command === 'scan') {
     const result = await run('scan', {
+      record: true,
       targetIds: args.length ? args : undefined,
     })
     if (values.json) {
@@ -22,16 +24,26 @@ export async function handleLocalCommands(
     print([
       ...result.warnings.map((warning) => `提示  ${warning}`),
       ...result.candidates.map(
-        ({ id, status, targetId, resource, componentConflict, builtin }) =>
-          `${id}  ${targetId}  ${resource.name}  ${status}${builtin ? '  内置' : ''}${componentConflict?.length ? `  组件版本不同：${componentConflict.join('、')}` : ''}`,
+        ({
+          id,
+          status,
+          targetId,
+          readers,
+          physicalPath,
+          localChange,
+          resource,
+          componentConflict,
+          builtin,
+        }) =>
+          `${id}  ${readers?.join('、') || targetId}  ${resource.name}  ${status}${localChange ? '  ' + { added: '本机新增', updated: '本机已修改' }[localChange] : ''}${physicalPath ? '  ' + physicalPath : ''}${builtin ? '  内置' : ''}${componentConflict?.length ? `  组件版本不同：${componentConflict.join('、')}` : ''}`,
       ),
       ...result.issues.map(
         ({ id, targetId, kind, name, reason, editable, builtin }) =>
           `需处理  ${id}  ${targetId}  ${name ?? kind}  ${reason}${builtin ? '  内置' : ''}${editable ? '  可编辑' : ''}`,
       ),
-      ...(result.missing ?? []).map(
-        ({ targetId, kind, key, name }) =>
-          `已移除  ${targetId}  ${kind}  ${key}  ${name}`,
+      ...result.localChanges.removed.map(
+        ({ targetId, kind, key, resourceId, name }) =>
+          `已移除  ${targetId}  ${kind}  ${key ?? resourceId}  ${name}`,
       ),
     ])
     return true
@@ -62,13 +74,17 @@ export async function handleLocalCommands(
   if (command === 'source' && args[0] === 'save') {
     if (!args[1]) throw new Error('请提供扫描资源标识。')
     if (!values.file) throw new Error('请使用 --file 指定要写入的内容文件。')
+    if (!values.revision)
+      throw new Error(
+        '请使用 source read --json 读取文件，并传入该次读取的 --revision。',
+      )
     const content = utf8Text(await readFile(values.file))
     await run('scan')
     const current = await run('read-scan-source', {
       id: args[1],
       path: values.path,
     })
-    if (values.revision && values.revision !== current.revision)
+    if (values.revision !== current.revision)
       throw new Error('文件已被修改，请重新读取后再保存。')
     if (!(await confirm(`保存修改到 ${current.name}（Agent 原始文件）？`)))
       return true
@@ -142,12 +158,17 @@ export async function handleResourceCommands(
       const resource: unknown = JSON.parse(
         utf8Text(await readFile(file)).replace(/^\uFEFF/, ''),
       )
+      const revision =
+        values.revision ?? (object(resource) ? resource.revision : undefined)
+      if (values.overwrite && (typeof revision !== 'string' || !revision))
+        throw new Error('覆盖需要 show --json 导出的版本或 --revision REV。')
       if (values.overwrite && !(await confirm('用该文件覆盖中央资源？')))
         return true
       const result = await run('save-resource', {
         resource,
         replace: values.overwrite,
         fromFile: true,
+        revision: values.overwrite ? revision : undefined,
       })
       print(values.json ? result : '已保存到中央仓库。')
       return true
@@ -215,7 +236,7 @@ export async function handleResourceCommands(
     )
     for (const warning of warnings)
       console.error(stripVTControlCharacters(`提示  ${warning}`))
-    const selections = await chooseCandidates(candidates)
+    const selections = await chooseCandidates(candidates, 'github')
     if (!selections.length) {
       print(values.json ? { added: false, warnings } : '未添加资源。')
       return true

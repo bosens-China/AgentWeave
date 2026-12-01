@@ -12,7 +12,7 @@ import { resourceDescription } from '../central/resource-description.js'
 import type { PluginEntry } from './types.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { fingerprint, keyOf } from './files.js'
+import { actualPath, fingerprint, keyOf } from './files.js'
 import { readInstructions } from './instructions.js'
 import { readMcp } from './mcp.js'
 import { readPlugins } from './plugins.js'
@@ -37,6 +37,7 @@ export async function listTargets({ home = homedir() } = {}): Promise<
       name,
       detected,
       kinds,
+      deliveryKinds: [...new Set<ResourceKind>([...kinds, 'plugin'])],
       mcpTransports,
       instructionsPaths,
     }),
@@ -138,6 +139,7 @@ export async function scanTargets({
         kind: ResourceKind,
         handler: () => Promise<T>,
         consume: (snapshot: T) => void,
+        mcpPath?: string,
       ) {
         const before = warnings.length
         try {
@@ -151,8 +153,7 @@ export async function scanTargets({
             const id = fingerprint([target.id, kind, warning])
             const warningSource = warningRoots.get(warning)
             const pluginRoot = warningSource?.pluginRoot
-            const path =
-              pluginRoot ?? (kind === 'mcp' ? target.mcp?.path : undefined)
+            const path = pluginRoot ?? mcpPath
             const name =
               kind === 'mcp'
                 ? undefined
@@ -206,10 +207,11 @@ export async function scanTargets({
             if (effective) add(effective)
           },
         )
-      if (target.mcp)
+      for (const location of [target.mcp, target.legacyMcp]) {
+        if (!location) continue
         await scan(
           'mcp',
-          () => readMcp(target),
+          () => readMcp(target, location),
           ({ entries, invalidEntries }) => {
             entries.forEach(add)
             for (const { id: mcpId, reason, warning } of invalidEntries) {
@@ -227,12 +229,14 @@ export async function scanTargets({
               sources.push({
                 id,
                 targetId: target.id,
-                path: target.mcp!.path,
+                path: location.path,
                 mcpId,
               })
             }
           },
+          location.path,
         )
+      }
       for (const directory of [target.skills, ...target.sharedSkills]) {
         await scan(
           'skill',
@@ -246,7 +250,42 @@ export async function scanTargets({
       return { candidates, warnings, issues, sources }
     }),
   )
-  const all = sections.flatMap((section) => section.candidates)
+  const all: Candidate[] = []
+  const physical = new Map<string, Candidate>()
+  for (const section of sections) {
+    const sources = new Map(section.sources.map((s) => [s.id, s]))
+    for (const candidate of section.candidates) {
+      const source = sources.get(candidate.id)!
+      const path = await actualPath(source.path)
+      const { tags, ...payload } = candidate.resource
+      // An MCP configuration can contain several services. Different native
+      // interpretations and protected installs retain separate identities.
+      const content =
+        payload.kind === 'skill'
+          ? (source.physicalHash ??
+            fingerprint({ files: payload.files, modes: payload.modes ?? {} }))
+          : [payload, candidate.builtin ?? false]
+      const id = fingerprint([path, content])
+      source.id = id
+      const previous = physical.get(id)
+      if (previous) {
+        if (!previous.readers!.includes(candidate.targetId)) {
+          previous.readers!.push(candidate.targetId)
+          previous.resource.tags = [
+            ...new Set([...(previous.resource.tags ?? []), ...(tags ?? [])]),
+          ]
+        }
+      } else {
+        Object.assign(candidate, {
+          id,
+          physicalPath: path,
+          readers: [candidate.targetId],
+        })
+        physical.set(id, candidate)
+        all.push(candidate)
+      }
+    }
+  }
   const order = { plugin: 0, instructions: 1, mcp: 2, skill: 3 }
   const components = new Map<
     string,

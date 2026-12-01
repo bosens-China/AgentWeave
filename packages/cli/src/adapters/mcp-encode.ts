@@ -29,13 +29,18 @@ export function encodeServer(
   const local = transport === 'stdio'
   const codex = variant === 'codex'
   const opencode = variant.startsWith('opencode')
+  const devin = variant === 'devin'
   if (!mcpTransports(variant).includes(transport))
     throw new Error(
       `该目标无法转换 ${transport === 'sse' ? 'SSE' : transport} 配置`,
     )
-  const disabledKey = ['cline', 'kiro', 'windsurf', 'opencode-v2'].includes(
-    variant,
-  )
+  const disabledKey = [
+    'cline',
+    'kiro',
+    'windsurf',
+    'opencode-v2',
+    'devin',
+  ].includes(variant)
     ? 'disabled'
     : null
   const enabledKey = ['opencode', 'codex', 'pi'].includes(variant)
@@ -57,16 +62,18 @@ export function encodeServer(
     Object.entries({
       ...(object(previous) ? previous : {}),
       ...configOptions,
-    }).filter(([key]) => !managedFields.has(key)),
+    }).filter(
+      ([key]) => !managedFields.has(key) && !(devin && key === 'transport'),
+    ),
   )
   const expand = (value: unknown) => {
     if (typeof value !== 'string')
       throw new Error('需要一条启动命令或一个服务 URL')
     const src = portableVariable(value)
     return src.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => {
-      if (!envFormats[variant])
-        throw new Error('该目标无法表达连接配置中的环境变量引用')
-      return envFormats[variant](name)
+      const format = envFormats[devin ? 'windsurf' : variant]
+      if (!format) throw new Error('该目标无法表达连接配置中的环境变量引用')
+      return format(name)
     })
   }
   const encoded = { ...extras }
@@ -128,7 +135,8 @@ export function encodeServer(
     if (opencode) encoded.type = 'remote'
     if (variant === 'cline')
       encoded.type = transport === 'sse' ? 'sse' : 'streamableHttp'
-    if (
+    if (devin && transport === 'sse') encoded.transport = 'sse'
+    else if (
       ['claude', 'copilot', 'pi', 'kimi'].includes(variant) ||
       (transport === 'sse' && variant !== 'qwen')
     )

@@ -75,6 +75,11 @@ export function resourceMetadata(resource: Resource): ResourceMeta {
           'plugin.json',
         ],
         pi: ['package.json'],
+        copilot: [
+          '.plugin/plugin.json',
+          '.github/plugin/plugin.json',
+          'plugin.json',
+        ],
       }
       const path = (
         resource.format ? paths[resource.format] : Object.values(paths).flat()

@@ -74,23 +74,59 @@ export function readWorkspace<S>(tree: Tree, index: Catalog<S>): State<S> {
         ...payload,
       })
     } else {
+      const editedManifest = Boolean(
+        meta?.generatedManifest &&
+        payload.files[codexManifest] !== meta.generatedManifest,
+      )
+      if (editedManifest && !payload.files[codexManifest])
+        throw new Error(folder + ' 中央 Codex 清单缺失')
       if (
         meta?.generatedManifest &&
         payload.files[codexManifest] === meta.generatedManifest
       )
         delete payload.files[codexManifest]
       const signature = fingerprint(payload)
-      if (meta?.signature === signature) add({ ...meta, ...payload })
-      else {
-        const parsed =
-          meta?.format === 'pi' ||
-          (!meta &&
-            payload.files['package.json'] &&
-            !pluginFromFiles(payload.files, payload.modes))
+      if (meta?.signature === signature) {
+        if (meta.components) add({ ...meta, ...payload })
+        else {
+          // Early catalogs may contain a payload without a component index.
+          try {
+            const parsed =
+              meta.format === 'pi'
+                ? piPackageResource(payload, id)
+                : pluginFromFiles(
+                    payload.files,
+                    payload.modes,
+                    meta.format,
+                    true,
+                  )
+            if (!parsed) throw new Error('缺少插件清单')
+            add({ ...meta, ...parsed, ...payload, id })
+          } catch {
+            add({
+              ...meta,
+              ...payload,
+              unsupported: [...(meta.unsupported ?? []), '旧版组件清单需核对'],
+            })
+          }
+        }
+      } else {
+        const parsed = editedManifest
+          ? pluginFromFiles(payload.files, payload.modes, 'codex', true)
+          : meta?.format === 'pi' ||
+              (!meta &&
+                payload.files['package.json'] &&
+                !pluginFromFiles(payload.files, payload.modes))
             ? piPackageResource(payload, id)
             : pluginFromFiles(payload.files, payload.modes, meta?.format, true)
         if (!parsed) throw new Error(`${folder} 缺少可识别的插件清单`)
-        add({ ...parsed, id, tags: meta?.tags })
+        add({
+          ...parsed,
+          id,
+          tags: meta?.tags,
+          sourceFormat:
+            meta?.sourceFormat ?? (editedManifest ? meta?.format : undefined),
+        })
       }
     }
   }

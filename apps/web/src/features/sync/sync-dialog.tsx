@@ -4,13 +4,13 @@ import {
   App,
   Button,
   Collapse,
+  Checkbox,
   Empty,
   Modal,
   Spin,
-  Table,
-  Tabs,
 } from 'antd'
 import { InfoCircleOutlined, LinkOutlined } from '@ant-design/icons'
+import { conflictingWrites, isSubsetOfConfirmed } from '@agentweave/protocol'
 import type {
   ResourceKind,
   SyncMode,
@@ -25,11 +25,11 @@ import {
   modeOf,
   summarizeTargetStatus,
   syncArgsFor,
-  syncChangeColumns,
   type SyncRequest,
   type TargetStatusSummary,
 } from './sync-shared'
 import { PlanNotices, PlanRisks, ReconcileHint } from './sync-plan-details'
+import { PlanChanges, PluginDeliveries } from './plan-changes'
 import { SyncTargetPicker } from './sync-target-picker'
 
 function hasHints(plan: SyncPlan) {
@@ -38,46 +38,6 @@ function hasHints(plan: SyncPlan) {
     (plan.affectedTargets?.length ?? 0) > 1 ||
     plan.changes.some((change) => change.localRisk) ||
     (plan.notices?.length ?? 0) > 0
-  )
-}
-
-const kindOrder: Record<ResourceKind, number> = {
-  plugin: 0,
-  instructions: 1,
-  mcp: 2,
-  skill: 3,
-}
-
-/** 按资源分类分组展示变更，提示与风险收进上方的折叠区。 */
-function PlanChanges({ plan, targetId }: { plan: SyncPlan; targetId: string }) {
-  const kinds = [...new Set(plan.changes.map((change) => change.kind))].sort(
-    (a, b) => kindOrder[a] - kindOrder[b],
-  )
-  const panel = (kind: ResourceKind) => {
-    const changes = plan.changes.filter((change) => change.kind === kind)
-    return (
-      <Table
-        size="small"
-        dataSource={changes}
-        columns={syncChangeColumns}
-        rowKey={(change) =>
-          `${targetId}:${change.key}:${change.path}:${change.action}`
-        }
-        pagination={false}
-      />
-    )
-  }
-  if (!kinds.length) return null
-  if (kinds.length === 1) return panel(kinds[0])
-  return (
-    <Tabs
-      size="small"
-      items={kinds.map((kind) => ({
-        key: kind,
-        label: `${resourceKinds[kind].label}（${plan.changes.filter((change) => change.kind === kind).length}）`,
-        children: panel(kind),
-      }))}
-    />
   )
 }
 
@@ -112,8 +72,11 @@ export function SyncDialog({
   const eligible = useMemo(
     () =>
       targets.filter(
-        ({ detected, kinds }) =>
-          detected && scope.kinds.some((kind) => kinds.includes(kind)),
+        (target) =>
+          target.detected &&
+          scope.kinds.some((kind) =>
+            (target.deliveryKinds ?? target.kinds).includes(kind),
+          ),
       ),
     [targets, scope.kinds],
   )
@@ -156,6 +119,17 @@ export function SyncDialog({
     return eligible.map(({ id }) => id)
   })
   const [applying, setApplying] = useState(false)
+  const [decisions, setDecisions] = useState<
+    Record<
+      string,
+      {
+        cleanShared?: boolean
+        cleanDuplicates?: boolean
+        preferComponents?: string[]
+      }
+    >
+  >({})
+  const [removePiOverride, setRemovePiOverride] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
   const [previewState, setPreviewState] = useState<{
     requestKey: string
@@ -174,15 +148,19 @@ export function SyncDialog({
       targetKinds: selectedIds.map(
         (id) => targets.find((t) => t.id === id)?.kinds ?? [],
       ),
+      decisions,
       retryCount,
+      removePiOverride,
     })
   }, [
     selectedIds,
     scope.targetId,
     scope.kinds,
     scope.keys,
+    decisions,
     targets,
     retryCount,
+    removePiOverride,
   ])
 
   const previewing =
@@ -208,10 +186,16 @@ export function SyncDialog({
         const plan = await request(
           'preview-sync',
           {
+            ...decisions[targetId],
             targetId,
             kinds: args.kinds,
             mode: args.mode,
             ...(args.keys ? { keys: args.keys } : {}),
+            ...(targetId === 'pi' &&
+            args.kinds.includes('instructions') &&
+            removePiOverride
+              ? { removePiOverride: true }
+              : {}),
           },
           controller.signal,
         )
@@ -244,14 +228,14 @@ export function SyncDialog({
       setPreviewState({ requestKey, generation, rows })
     })
     return () => controller.abort()
-  }, [requestKey, selectedIds, scope, targets])
+  }, [requestKey, selectedIds, scope, targets, removePiOverride, decisions])
 
-  const hasPreviewError = Boolean(previews?.some((item) => Boolean(item.error)))
-  const totalChanges =
-    previews?.reduce(
-      (sum, item) => sum + (item.plan?.changes.length ?? 0),
-      0,
-    ) ?? 0
+  const collisions = conflictingWrites(
+    previews?.flatMap((p) => (p.plan ? [p.plan] : [])) ?? [],
+  )
+  const hasPreviewError =
+    collisions.length > 0 ||
+    Boolean(previews?.some((item) => Boolean(item.error)))
   const totalDeletes =
     previews?.reduce(
       (sum, item) =>
@@ -273,7 +257,8 @@ export function SyncDialog({
   const actionablePreviews =
     previews?.filter(
       (item): item is TargetPreview & { plan: SyncPlan } =>
-        item.plan !== undefined && item.plan.changes.length > 0,
+        item.plan !== undefined &&
+        (item.plan.changes.length > 0 || Boolean(item.plan.tracking)),
     ) ?? []
   const reconcile = modeOf(scope) === 'reconcile'
   const hintedPreviews =
@@ -299,13 +284,28 @@ export function SyncDialog({
         plan,
       } of actionablePreviews) {
         try {
-          await request('apply-sync', {
+          const args = {
+            ...decisions[targetId],
             targetId,
             kinds,
             mode,
             ...(keys ? { keys } : {}),
-            revision: plan.revision,
-          })
+            ...(targetId === 'pi' &&
+            kinds.includes('instructions') &&
+            removePiOverride
+              ? { removePiOverride: true }
+              : {}),
+          }
+          try {
+            await request('apply-sync', { ...args, revision: plan.revision })
+          } catch (error) {
+            if (!done.length || !errorMessage(error).includes('预览已过期'))
+              throw error
+            const fresh = await request('preview-sync', args)
+            if (!isSubsetOfConfirmed(fresh.changes, plan.changes)) throw error
+            if (fresh.changes.length || fresh.tracking)
+              await request('apply-sync', { ...args, revision: fresh.revision })
+          }
           done.push(targetName)
         } catch (error) {
           failed.push(`${targetName}：${errorMessage(error)}`)
@@ -377,13 +377,21 @@ export function SyncDialog({
           !selectedIds.length ||
           hasPreviewError ||
           !previews ||
-          totalChanges === 0,
+          actionablePreviews.length === 0,
       }}
       closable={!applying}
       mask={{ closable: !applying }}
       keyboard={!applying}
       cancelButtonProps={{ disabled: applying }}
     >
+      {collisions.length > 0 && (
+        <Alert
+          type="error"
+          showIcon
+          title="多个目标对同一位置的写入不同"
+          description={collisions.join('、')}
+        />
+      )}
       {!scope.targetId && (
         <SyncTargetPicker
           scope={scope}
@@ -412,6 +420,91 @@ export function SyncDialog({
 
       {!previewing && previews && (
         <div className="flex flex-col gap-4 max-h-[48vh] overflow-y-auto pr-1">
+          {previews.map(({ targetId, targetName, plan }) => {
+            const decision = decisions[targetId] ?? {}
+            const update = (patch: typeof decision) =>
+              setDecisions((old) => ({
+                ...old,
+                [targetId]: { ...old[targetId], ...patch },
+              }))
+            const choices = [
+              ...new Set([
+                ...(plan?.choices ?? []),
+                ...(decision.preferComponents ?? []),
+              ]),
+            ]
+            return (
+              <div key={targetId} className="flex flex-col gap-1">
+                {plan?.sharedCleanupPaths?.length || decision.cleanShared ? (
+                  <Checkbox
+                    checked={!!decision.cleanShared}
+                    onChange={(e) => update({ cleanShared: e.target.checked })}
+                  >
+                    {targetName} · 清理预览中的共享资源
+                  </Checkbox>
+                ) : null}
+                {(plan?.notices?.some(
+                  (n) =>
+                    n.reason === 'providedByPlugin' &&
+                    n.path &&
+                    (!n.retained ||
+                      (n.retained === 'shared' && n.affectedTargets?.length)),
+                ) ||
+                  decision.cleanDuplicates) && (
+                  <Checkbox
+                    checked={!!decision.cleanDuplicates}
+                    onChange={(e) =>
+                      update({ cleanDuplicates: e.target.checked })
+                    }
+                  >
+                    {targetName} · 清理插件已提供的相同独立副本
+                  </Checkbox>
+                )}
+                {choices.map((key) => (
+                  <Checkbox
+                    key={key}
+                    checked={decision.preferComponents?.includes(key) ?? false}
+                    onChange={(e) => {
+                      const leaf = key.includes('/')
+                        ? key.slice(key.lastIndexOf('/'))
+                        : undefined
+                      const next = (decision.preferComponents ?? []).filter(
+                        (k) => (leaf ? !k.endsWith(leaf) : k !== key),
+                      )
+                      update({
+                        preferComponents: e.target.checked
+                          ? [...next, key]
+                          : next,
+                      })
+                    }}
+                  >
+                    {targetName} · 采用 {key} 的版本
+                  </Checkbox>
+                ))}
+              </div>
+            )
+          })}
+          {previews.some(({ plan }) => plan?.piOverridePath) && (
+            <Alert
+              type="warning"
+              showIcon
+              title="Pi 存在优先读取的自定义指令"
+              description={
+                <div className="flex flex-col gap-2">
+                  Pi 会优先读取
+                  AGENTS.override.md；默认保留该文件，仍将指令分发到 AGENTS.md。
+                  <Checkbox
+                    checked={removePiOverride}
+                    onChange={(event) =>
+                      setRemovePiOverride(event.target.checked)
+                    }
+                  >
+                    删除 Pi 的 AGENTS.override.md（将在变更列表中预览）
+                  </Checkbox>
+                </div>
+              }
+            />
+          )}
           {(reconcile || totalDeletes > 0 || hintedPreviews.length > 0) && (
             <Collapse
               size="small"
@@ -494,10 +587,13 @@ export function SyncDialog({
                       ? '预览失败'
                       : plan?.changes.length
                         ? `${plan.changes.length} 项变更`
-                        : '已一致，无需变更'}
+                        : plan?.tracking
+                          ? '仅更新分发记录'
+                          : '无文件变更'}
                   </span>
                 </div>
               )}
+              {plan && <PluginDeliveries plan={plan} />}
               {error ? (
                 <Alert
                   type="error"
@@ -519,14 +615,19 @@ export function SyncDialog({
                   <PlanChanges plan={plan} targetId={targetId} />
                 ) : (plan.notices?.length ?? 0) > 0 ? (
                   <div className="px-1 py-2 text-xs text-[var(--aw-text-muted)]">
-                    无变更，其他说明见上方「分发提示」。
+                    {plan.tracking ? '应用后将记录组件来源。' : '无文件变更。'}
+                    其他说明见上方「分发提示」。
                   </div>
                 ) : (
                   mode === 'reconcile' && (
                     <Alert
                       type="success"
                       showIcon
-                      title="已与中央仓库对齐，无需变更"
+                      title={
+                        plan.tracking
+                          ? '应用后将记录组件来源'
+                          : '没有需要写入的文件'
+                      }
                     />
                   )
                 ))

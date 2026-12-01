@@ -10,9 +10,15 @@ export const MCP_PROTOCOL_BASELINE = '2026-07-28'
 export function mcpTransports(variant: string): McpTransport[] {
   const transports: McpTransport[] = ['stdio', 'streamable-http']
   if (
-    ['claude', 'standard', 'kimi', 'qwen', 'cline', 'windsurf'].includes(
-      variant,
-    )
+    [
+      'claude',
+      'standard',
+      'kimi',
+      'qwen',
+      'cline',
+      'windsurf',
+      'devin',
+    ].includes(variant)
   )
     transports.push('sse')
   return transports
@@ -221,6 +227,8 @@ export function decodeServer(raw: unknown, target: McpTarget) {
     )
   )
     throw new Error('MCP 的 enabled 或 disabled 必须是布尔值')
+  const nativeType =
+    (variant === 'devin' ? raw.transport : undefined) ?? raw.type
   const nativeTypes = command
     ? ['stdio', 'local']
     : [
@@ -232,13 +240,13 @@ export function decodeServer(raw: unknown, target: McpTarget) {
         'streamable_http',
       ]
   if (
-    raw.type !== undefined &&
-    (typeof raw.type !== 'string' || !nativeTypes.includes(raw.type))
+    nativeType !== undefined &&
+    (typeof nativeType !== 'string' || !nativeTypes.includes(nativeType))
   )
     throw new Error('无法转换该 MCP 传输类型')
   const type =
-    raw.type === 'sse' ||
-    (variant === 'qwen' && raw.type === undefined && raw.url)
+    nativeType === 'sse' ||
+    (variant === 'qwen' && nativeType === undefined && raw.url)
       ? 'sse'
       : undefined
   const args = strings(commandArgs, 'args')?.map(portableVariable)
@@ -253,6 +261,7 @@ export function decodeServer(raw: unknown, target: McpTarget) {
     Object.entries(raw).filter(
       ([name, value]) =>
         !managedFields.has(name) &&
+        !(variant === 'devin' && name === 'transport') &&
         !(
           variant === 'copilot' &&
           name === 'tools' &&

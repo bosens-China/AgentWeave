@@ -127,6 +127,36 @@ test('edits a JSONC server without touching adjacent entries or comments', async
   }
 })
 
+test('opens and edits a legacy Windsurf MCP in its original file', async () => {
+  const { home, service } = await fixture()
+  try {
+    await installFixtureAgents(home, 'windsurf')
+    const directory = join(home, '.codeium/windsurf')
+    const path = join(directory, 'mcp_config.json')
+    const raw =
+      '{"mcpServers":{"legacy":{"serverUrl":"https://example.test/old"},"other":{"command":"node"}}}'
+    await mkdir(directory, { recursive: true })
+    await writeFile(path, raw)
+    const scan = await service.run('scan', { targetIds: ['windsurf'] })
+    const candidate = scan.candidates.find(
+      (item) => item.resource.id === 'legacy',
+    )!
+    const source = await service.run('read-scan-source', { id: candidate.id })
+    expect(source.content).toContain('"serverUrl"')
+    expect(source.content).not.toContain('"other"')
+    await service.run('save-scan-source', {
+      id: candidate.id,
+      revision: source.revision,
+      content: source.content.replace('example.test/old', 'example.test/new'),
+    })
+    expect(await readFile(path, 'utf8')).toBe(
+      raw.replace('example.test/old', 'example.test/new'),
+    )
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
 test('repairs an invalid MCP server without exposing or modifying another server', async () => {
   const { home, service } = await fixture()
   try {

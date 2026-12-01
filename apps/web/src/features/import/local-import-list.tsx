@@ -93,6 +93,14 @@ export function LocalImportList({
                 </Tag>
               )}
             </div>
+            {row.type === 'candidate' && row.item.physicalPath && (
+              <div className="text-xs text-muted wrap-anywhere">
+                {row.item.physicalPath} ·{' '}
+                {(row.item.readers ?? [])
+                  .map((id) => names.get(id) ?? id)
+                  .join('、')}
+              </div>
+            )}
             {description && (
               <div
                 className="text-xs text-muted mt-0.5 line-clamp-2"

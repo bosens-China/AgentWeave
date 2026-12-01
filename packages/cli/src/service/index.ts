@@ -381,20 +381,27 @@ export function createService({
           )) {
             const stored = matching(result, item.resource)
             if (stored) {
-              rememberBinding(settings, item, keyOf(stored))
-              const source = scanned.sources.find((s) => s.id === item.id)
-              if (source?.resourcePath)
-                recordBaselines(settings)({
-                  [baselineSlot(
-                    item.targetId,
-                    item.resource.kind,
-                    item.resource.id,
-                    source.resourcePath,
-                  )]: {
-                    local: source.physicalHash ?? syncHash(item.resource),
-                    central: syncHash(stored),
-                  },
-                })
+              for (const source of scanned.sources.filter(
+                (s) => s.id === item.id,
+              )) {
+                rememberBinding(
+                  settings,
+                  { ...item, targetId: source.targetId },
+                  keyOf(stored),
+                )
+                if (source.resourcePath)
+                  recordBaselines(settings)({
+                    [baselineSlot(
+                      source.targetId,
+                      item.resource.kind,
+                      item.resource.id,
+                      source.resourcePath,
+                    )]: {
+                      local: source.physicalHash ?? syncHash(item.resource),
+                      central: syncHash(stored),
+                    },
+                  })
+              }
             }
           }
         }
@@ -415,7 +422,7 @@ export function createService({
           replace: body.replace === true,
           fromFile: body.fromFile === true,
           revision:
-            body.revision === undefined
+            body.revision === undefined && body.replace !== true
               ? undefined
               : requiredString(body.revision, '资源版本'),
         }),
@@ -462,6 +469,7 @@ export function createService({
             targetIds: [args.targetId],
           })
           for (const change of plan.changes) {
+            if (change.detail === 'runtime') continue
             if (change.action === 'delete') {
               settings.bindings = settings.bindings?.filter(
                 (b) =>

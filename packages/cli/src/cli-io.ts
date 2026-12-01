@@ -1,3 +1,4 @@
+import { suggestedLocalSelections } from '@agentweave/protocol'
 import type {
   Api,
   ApiAction,
@@ -20,7 +21,7 @@ export const help = `AgentWeave
   agentweave scan [AGENT ...]            查看可导入资源、异常项与已移除项
   agentweave source files ID             查看扫描到的插件文件列表
   agentweave source read ID [--path FILE]
-  agentweave source save ID --file FILE [--path FILE] [--revision REV] [--yes]
+  agentweave source save ID --file FILE [--path FILE] --revision REV [--yes]
   agentweave import ID ...               导入指定资源（--replace ID 可显式覆盖）
   agentweave list                       列出中央资源
   agentweave show KIND:ID [--file FILE] 查看中央资源详情（--json 可导出完整 JSON）
@@ -28,18 +29,21 @@ export const help = `AgentWeave
   agentweave create mcp ID --command PROGRAM [--arg ARG ...] [--env KEY=VALUE ...] [--tag TAG ...]
   agentweave create mcp ID --url URL [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag TAG ...]
   agentweave create instructions ID --file FILE [--tag TAG ...]
-  agentweave save FILE [--overwrite]     从 JSON 文件保存资源
+  agentweave save FILE [--overwrite]     从 JSON 保存资源，覆盖使用导出版本或 --revision REV
   agentweave remove KIND:ID              删除中央资源
   agentweave targets [AGENT]             查看 Agent 和支持的类型
   agentweave profile [AGENT [KIND ...]]  查看或设置启动时检查的类型（省略类型则清除）
   agentweave sync AGENT [KIND ...]       预览类别同步（--resource KIND:ID 可省略 KIND）
-  agentweave sync --all [--target AGENT ...] [--apply]
+  插件冲突可用 --prefer-component plugin:ID/skill:ID 选择版本；--clean-shared 允许清理共享文件，--clean-duplicates 允许清理插件的相同副本\n  agentweave sync --all [--target AGENT ...] [--apply]
                                          向多个或全部已检测 Agent 分发中央仓库资源
   agentweave github list                 列出已添加的 GitHub 来源
   agentweave github preview URL          预览 GitHub 来源中的可导入资源
   agentweave github add URL [ID ...]     把 GitHub 资源加入中央仓库（--replace ID 覆盖冲突）
   agentweave github check                检查已添加的 GitHub 来源
   agentweave github sync SOURCE_ID [--yes] [--replace-shared]
+  agentweave check-update                检查 AgentWeave 版本更新
+  同步可按平台授权 --clean-shared-on AGENT、--clean-duplicates-on AGENT、--prefer-component-on AGENT=组件键
+  同步 Pi 全局指令可用 --remove-pi-override 清理其覆盖文件
   agentweave status                      查看本机与跨平台同步状态
 
 全局选项  --root PATH  --json  --yes  --help  --version
@@ -60,6 +64,13 @@ export function parseCliArgs() {
       skip: { type: 'boolean' },
       resource: { type: 'string', multiple: true },
       replace: { type: 'string', multiple: true },
+      'clean-shared-on': { type: 'string', multiple: true },
+      'clean-duplicates-on': { type: 'string', multiple: true },
+      'prefer-component-on': { type: 'string', multiple: true },
+      'remove-pi-override': { type: 'boolean' },
+      'clean-shared': { type: 'boolean' },
+      'clean-duplicates': { type: 'boolean' },
+      'prefer-component': { type: 'string', multiple: true },
       'replace-shared': { type: 'boolean' },
       from: { type: 'string' },
       target: { type: 'string', multiple: true },
@@ -93,7 +104,10 @@ export type CliContext = {
   print: (value: unknown) => void
   question: (prompt: string) => Promise<string>
   confirm: (prompt: string) => Promise<boolean>
-  chooseCandidates: (candidates: ComparedCandidate[]) => Promise<Selection[]>
+  chooseCandidates: (
+    candidates: ComparedCandidate[],
+    source: 'local' | 'github',
+  ) => Promise<Selection[]>
   printPlan: (plan: Omit<SyncPlan, 'revision'>) => void
 }
 
@@ -168,34 +182,51 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
 
   async function chooseCandidates(
     candidates: ComparedCandidate[],
+    source: 'local' | 'github',
   ): Promise<Selection[]> {
     if (!candidates.length) return []
     const bulk = candidates.filter((candidate) => !candidate.builtin)
+    function recommended() {
+      return source === 'local'
+        ? suggestedLocalSelections(candidates)
+        : bulk.map(({ id }) => ({ id }))
+    }
     if (values.yes) {
       if (
         bulk.some((c) => c.status === 'conflict' || c.componentConflict?.length)
       ) {
         throw new Error('发现重名冲突，请交互选择要保留的版本。')
       }
-      return bulk.map(({ id }) => ({ id }))
+      return recommended()
     }
     if (!stdin.isTTY || !stdout.isTTY || values.json) {
       throw new Error('请在交互终端选择导入项，或在无冲突时显式传入 --yes。')
     }
     candidates.forEach(
-      ({ resource, status, targetId, componentConflict, builtin }, index) => {
+      (
+        {
+          resource,
+          status,
+          targetId,
+          readers,
+          physicalPath,
+          componentConflict,
+          builtin,
+        },
+        index,
+      ) => {
         const label = componentConflict?.length
           ? '组件冲突：' + componentConflict.join('、')
           : { new: '新增', same: '合并来源', conflict: '重名冲突' }[status]
         print(
-          `${index + 1}. ${resource.name}  ${resource.kind} · ${targetId} · ${label}${builtin ? ' · 内置' : ''}`,
+          `${index + 1}. ${resource.name}  ${resource.kind} · ${readers?.join('、') || targetId} · ${label}${physicalPath ? ' · ' + physicalPath : ''}${builtin ? ' · 内置' : ''}`,
         )
       },
     )
     const answer = await question(
-      candidates.some((c) => c.builtin)
-        ? '输入要导入的序号（all 跳过内置插件，内置插件可单独输入序号，直接回车跳过） '
-        : '输入要导入的序号（逗号分隔，all 选全部，直接回车跳过） ',
+      source === 'local'
+        ? '输入序号逐项导入，all 采用网页默认勾选，回车跳过：'
+        : '输入序号逐项导入，all 选择全部，回车跳过：',
     )
     if (!answer) return []
     if (
@@ -204,11 +235,10 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
     ) {
       throw new Error('有重名冲突，请用序号逐项选择保留的版本。')
     }
-    const selected = /^all$/i.test(answer)
-      ? bulk
-      : [...new Set(answer.split(/[,，\s]+/).map(Number))].map(
-          (index) => candidates[index - 1],
-        )
+    if (/^all$/i.test(answer)) return recommended()
+    const selected = [...new Set(answer.split(/[,，\s]+/).map(Number))].map(
+      (index) => candidates[index - 1],
+    )
     if (selected.some((row) => !row)) throw new Error('导入序号无效。')
     return selected.map(({ id, conflictWithRepository }) => ({
       id,
@@ -221,8 +251,40 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
     notices = [],
     warnings,
     affectedTargets,
+    deliveries,
+    tracking,
+    choices,
+    sharedCleanupPaths,
   }: Omit<SyncPlan, 'revision'>) {
     const labels = { add: '新增', overwrite: '覆盖', delete: '删除' }
+    for (const d of deliveries ?? []) {
+      print(
+        d.name +
+          ' · ' +
+          {
+            package: '整包交付',
+            components: '独立分发组件',
+            protected: '保留原安装',
+          }[d.method],
+      )
+      for (const item of d.items)
+        print(
+          [
+            item.key,
+            {
+              package: '随包提供',
+              write: '写入',
+              reuse: '复用已有',
+              conflict: '冲突，保留现状',
+              skip: '跳过',
+            }[item.result],
+            item.path,
+            item.reason,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+        )
+    }
     warnings.forEach((warning) => print(`提示  ${warning}`))
     if (affectedTargets.length > 1)
       print(`受影响的 Agent  ${affectedTargets.join('、')}`)
@@ -236,7 +298,7 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
       const reason =
         n.reason === 'protected'
           ? '平台保护'
-          : `${n.reason === 'pluginConflict' ? '插件内容冲突，插件优先' : '由插件提供'}  ${n.plugins.join('、')}`
+          : `${n.reason === 'pluginConflict' ? '插件内容冲突，默认保留现状' : '由插件提供'}  ${n.plugins.join('、')}`
       print(
         [
           reason,
@@ -250,7 +312,15 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
           .join('  '),
       )
     }
-    if (!changes.length) print('当前没有待同步的变更。')
+    for (const key of choices ?? [])
+      print('可选择版本  --prefer-component ' + key)
+    for (const path of sharedCleanupPaths ?? []) print('共享清理候选  ' + path)
+    if (!changes.length)
+      print(
+        tracking
+          ? '文件无需改动，应用后将记录组件来源。'
+          : '当前没有待同步的变更。',
+      )
     changes.forEach(({ action, kind, name, path, detail, localRisk }) =>
       print(
         `${detail === 'unregister' ? '取消注册' : labels[action]}  ${name} (${kind})  ${path}${localRisk ? '  ' + risks[localRisk] : ''}`,

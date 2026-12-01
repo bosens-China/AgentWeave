@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { errorMessage } from '../errors.js'
 import { pluginFromFiles } from '../central/plugin.js'
 import { checkName, fingerprint, keyOf, pathState } from './files.js'
+import { relocateServer, runtimeTree } from './plugin-runtime.js'
 import { encodeServer } from './mcp-format.js'
 import { planPiPlugins } from './pi-plugins.js'
 import { executable, nativeName } from './plugin-install.js'
@@ -27,6 +28,7 @@ const jsonFile = (value: unknown) =>
   base64(`${JSON.stringify(value, null, 2)}\n`)
 const manifestPath = {
   codex: 'plugin.json',
+  copilot: 'plugin.json',
   claude: '.claude-plugin/plugin.json',
   cursor: '.cursor-plugin/plugin.json',
   antigravity: '.antigravity-plugin/plugin.json',
@@ -68,20 +70,30 @@ export function convertPlugin(
   const format = target.plugin.kind
   if (
     resource.format === format ||
-    (format === 'codex' &&
-      (resource.format === 'portable' ||
-        !!resource.files?.['.codex-plugin/plugin.json']))
+    ((format === 'codex' || format === 'copilot') &&
+      resource.format === 'portable')
   ) {
     if (
       !resource.files ||
       !pluginFromFiles(resource.files, resource.modes, format)
     )
       throw new Error('原始插件清单无效')
+    const missing = (resource.components ?? []).some((item) => {
+      try {
+        relocateServer(resource, item, 'plugin-root')
+        return false
+      } catch (error) {
+        warnings.push(
+          resource.name + ' / ' + item.name + '：' + errorMessage(error),
+        )
+        return true
+      }
+    })
     if (resource.unsupported?.includes('hooks'))
       warnings.push(
         `${resource.name} 含有原生 hooks，启用后会由 ${target.name} 执行`,
       )
-    return packagePayload(resource)
+    if (!missing) return packagePayload(resource)
   }
   const files: Tree['files'] = {}
   const modes: Record<string, number> = {}
@@ -103,9 +115,20 @@ export function convertPlugin(
         const variant = ['claude', 'antigravity'].includes(format)
           ? format
           : 'standard'
-        const portable = format === 'codex'
-        const config = encodeServer(
+        const portable = format === 'codex' || format === 'copilot'
+        const rootVariable =
+          format === 'claude'
+            ? '${CLAUDE_PLUGIN_ROOT}'
+            : portable
+              ? '${PLUGIN_ROOT}'
+              : undefined
+        const resolved = relocateServer(
+          resource,
           item,
+          rootVariable && rootVariable + '/.agentweave-runtime',
+        )
+        const config = encodeServer(
+          resolved,
           { ...target, mcp: { variant } },
           {},
           warnings,
@@ -114,6 +137,14 @@ export function convertPlugin(
           if (item.config?.type === 'sse')
             throw new Error('便携插件格式无法表达 SSE')
           config.type = item.config?.url ? 'streamable-http' : 'stdio'
+        }
+        if (resolved !== item) {
+          for (const [path, data] of Object.entries(
+            runtimeTree(resource).files,
+          ))
+            files['.agentweave-runtime/' + path] = data
+          for (const [path, mode] of Object.entries(resource.modes ?? {}))
+            modes['.agentweave-runtime/' + path] = mode
         }
         servers.push([checkName(item.id), config])
       } catch (error) {
@@ -141,16 +172,18 @@ export function convertPlugin(
     version: '1.0.0',
     description: readPackageDescription(resource),
   }
-  if (format === 'codex')
+  if (format === 'codex' || format === 'copilot')
     manifest.$schema =
       'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json'
   if (servers.length) {
     const config: { mcpServers: Record<string, unknown>; $schema?: string } = {
       mcpServers: Object.fromEntries(servers),
     }
-    if (format === 'codex')
+    if (format === 'codex' || format === 'copilot')
       config.$schema = 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json'
-    files[format === 'codex' ? 'mcp.json' : '.mcp.json'] = jsonFile(config)
+    files[
+      format === 'codex' || format === 'copilot' ? 'mcp.json' : '.mcp.json'
+    ] = jsonFile(config)
   }
   files[manifestPath[format]] = jsonFile(manifest)
   return { files, modes }
@@ -167,7 +200,7 @@ export async function planPlugins(
   const { kind, root } = target.plugin
   if (snapshot.kind === 'pi')
     return planPiPlugins(target, snapshot, desired, selective, warnings)
-  const native = kind === 'codex' || kind === 'claude'
+  const native = kind === 'codex' || kind === 'claude' || kind === 'copilot'
   const changes: SectionPlan['changes'] = []
   const operations: SectionPlan['operations'] = []
   const pluginOperations: PluginOperation[] = []

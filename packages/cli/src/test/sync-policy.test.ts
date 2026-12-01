@@ -54,7 +54,13 @@ async function saveSkill(body: string) {
     name: 'guide',
     files: { 'SKILL.md': Buffer.from(skillText(body)).toString('base64') },
   }
-  return service.run('save-resource', { resource, replace: true })
+  const revision = (await service.run('overview', { checkDrift: false }))
+    .resourceRevisions['skill:guide']
+  return service.run('save-resource', {
+    resource,
+    replace: !!revision,
+    revision,
+  })
 }
 function cliContext(values: CliValues, run: CliRun = service.run) {
   return {
@@ -166,10 +172,7 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
   }
   const initial = await service.run('preview-sync', scope)
   expect(initial.changes.map((c) => [c.key, c.action])).toEqual(
-    expect.arrayContaining([
-      ['skill:guide', 'delete'],
-      ['mcp:other', 'add'],
-    ]),
+    expect.arrayContaining([['mcp:other', 'add']]),
   )
   expect(initial.changes.map((c) => c.key)).not.toContain('mcp:echo')
   expect(initial.notices).toContainEqual(
@@ -189,6 +192,8 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
   ).rejects.toThrow('过期')
   await saveSkill('central conflict')
   await service.run('save-resource', {
+    revision: (await service.run('overview', { checkDrift: false }))
+      .resourceRevisions['mcp:echo'],
     resource: { ...protectedMcp, config: { command: 'central' } },
     replace: true,
   })
@@ -222,7 +227,12 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
     'skill:guide': ['pack'],
     'mcp:echo': ['pack'],
   })
-  await service.run('save-resource', { resource: protectedMcp, replace: true })
+  await service.run('save-resource', {
+    resource: protectedMcp,
+    replace: true,
+    revision: (await service.run('overview', { checkDrift: false }))
+      .resourceRevisions['mcp:echo'],
+  })
   const reset = (await service.run('sync-status')).find(
     (s) => s.targetId === 'cursor',
   )!
@@ -232,6 +242,7 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
     kinds: ['skill', 'mcp'],
     targetId: 'opencode',
     mode: 'reconcile',
+    preferComponents: ['plugin:pack/skill:guide'],
   })
   expect(
     await readFile(
@@ -267,11 +278,15 @@ test('Pi only suppresses independent skills loaded by the package registration',
       }),
     )
     const plan = await service.run('preview-sync', scope)
-    if (registration.skills?.includes('guide'))
-      expect(plan.changes).toMatchObject([
-        { action: 'delete', path: dirname(standalone) },
-      ])
-    else {
+    if (registration.skills?.includes('guide')) {
+      expect(plan.changes).toEqual([])
+      expect(plan.notices).toContainEqual(
+        expect.objectContaining({
+          reason: 'providedByPlugin',
+          path: dirname(standalone),
+        }),
+      )
+    } else {
       expect(plan.changes).toEqual([])
       expect(plan.notices).toEqual([])
     }
@@ -323,9 +338,8 @@ test('active plugins never suppress global instructions, and shared Skill consum
   await file('.codex/config.toml', '[plugins."pack@custom"]\nenabled=false\n')
   await writeFile(shared, skillText('new edit'))
   const changed = await service.run('preview-sync', scope)
-  expect(changed.changes[0].affectedTargets).toEqual(
-    expect.arrayContaining(['Cursor', 'OpenCode']),
-  )
+  expect(changed.changes).toEqual([])
+  expect(changed.choices).toContain('plugin:pack/skill:guide')
 })
 
 test.each(['before', 'after', 'subset'] as const)(
@@ -339,7 +353,7 @@ test.each(['before', 'after', 'subset'] as const)(
       calls.push(action)
       if (
         action === 'apply-sync' &&
-        calls.filter((a) => a === action).length === 1
+        calls.filter((a) => a === action).length === 2
       ) {
         await rm(dirname(extra), { recursive: true })
         if (difference === 'before')
@@ -351,14 +365,16 @@ test.each(['before', 'after', 'subset'] as const)(
     const exitCode = process.exitCode
     try {
       const ctx = cliContext(
-        { target: ['cursor'], all: true, apply: true, json: true },
+        { target: ['opencode', 'cursor'], all: true, apply: true, json: true },
         run,
       )
       await handleSyncCommand(['skill'], ctx)
-      const result = ctx.print.mock.lastCall?.[0][0]
+      const result = ctx.print.mock.lastCall?.[0].find(
+        (item: SyncRequest) => item.targetId === 'cursor',
+      )
       expect(result.status).toBe(difference === 'subset' ? 'applied' : 'failed')
       expect(calls.filter((a) => a === 'apply-sync')).toHaveLength(
-        difference === 'subset' ? 2 : 1,
+        difference === 'subset' ? 3 : 2,
       )
       if (difference !== 'subset')
         expect(result.error).toContain('重新预览后确认')
@@ -391,4 +407,90 @@ test('CLI --target can clean an empty category and --all unpacks plugins for tar
   }
   await handleSyncCommand([], ctx)
   expect(print.mock.lastCall?.[0][0].changes).toEqual([])
+})
+
+test('CLI scopes cleanup and component choices by target for both preview and apply', async () => {
+  await saveSkill('central')
+  const records: { action: string; body: Partial<SyncRequest> }[] = []
+  const ctx = cliContext(
+    {
+      target: ['cursor', 'opencode'],
+      apply: true,
+      json: true,
+      'clean-shared-on': ['cursor'],
+      'clean-duplicates-on': ['opencode'],
+      'prefer-component-on': ['cursor=plugin:pack/skill:guide'],
+    },
+    async (action, body) => {
+      if (action === 'preview-sync' || action === 'apply-sync')
+        records.push({ action, body: body as SyncRequest })
+      return service.run(action, { ...body })
+    },
+  )
+  await handleSyncCommand(['skill'], ctx)
+  for (const action of ['preview-sync', 'apply-sync']) {
+    expect(
+      records.find((r) => r.action === action && r.body.targetId === 'cursor')
+        ?.body,
+    ).toMatchObject({
+      cleanShared: true,
+      preferComponents: ['plugin:pack/skill:guide'],
+    })
+    const other = records.find(
+      (r) => r.action === action && r.body.targetId === 'opencode',
+    )?.body
+    expect(other).toMatchObject({ cleanDuplicates: true })
+    expect(other?.cleanShared).toBeUndefined()
+    expect(other?.preferComponents).toBeUndefined()
+  }
+  const invalid = cliContext({
+    target: ['cursor'],
+    'clean-shared-on': ['codex'],
+  })
+  await expect(handleSyncCommand([], invalid)).rejects.toThrow('未选中')
+})
+
+test('bare CLI sync previews all kinds supported by the target', async () => {
+  const target = (
+    await service.run('overview', { checkDrift: false })
+  ).targets.find((t) => t.id === 'opencode')!
+  const expected = await service.run('preview-sync', {
+    targetId: target.id,
+    kinds: target.deliveryKinds ?? target.kinds,
+  })
+  const ctx = cliContext({ json: true })
+  await handleSyncCommand([target.id], ctx)
+  expect(ctx.print).toHaveBeenCalledWith(expected)
+})
+
+test('an expired first target needs a fresh confirmation, including explicit revision from a script', async () => {
+  await saveSkill('central')
+  const extra = await file('.cursor/skills/extra/SKILL.md', skillText('extra'))
+  const initial = await service.run('preview-sync', skillScope)
+  const code = process.exitCode
+  try {
+    const run: CliRun = async (action, body) => {
+      if (action === 'apply-sync') await rm(extra, { force: true })
+      return service.run(action, { ...body })
+    }
+    const ctx = cliContext({ target: ['cursor'], apply: true, json: true }, run)
+    await handleSyncCommand(['skill'], ctx)
+    expect(ctx.print.mock.lastCall?.[0]).toMatchObject([
+      {
+        targetId: 'cursor',
+        status: 'failed',
+        error: expect.stringContaining('过期'),
+      },
+    ])
+    const scripted = cliContext({
+      apply: true,
+      json: true,
+      revision: initial.revision,
+    })
+    await expect(
+      handleSyncCommand(['cursor', 'skill'], scripted),
+    ).rejects.toThrow('过期')
+  } finally {
+    process.exitCode = code
+  }
 })

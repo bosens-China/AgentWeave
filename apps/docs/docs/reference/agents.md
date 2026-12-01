@@ -15,12 +15,23 @@
 | Qwen Code          | `qwen`        | 支持   | 支持 | 支持     | —        |
 | OpenClaw           | `openclaw`    | 支持   | —    | —        | —        |
 | Kiro               | `kiro`        | 支持   | 支持 | 支持     | —        |
-| GitHub Copilot CLI | `copilot`     | 支持   | 支持 | 支持     | —        |
+| GitHub Copilot CLI | `copilot`     | 支持   | 支持 | 支持     | 支持     |
 | Kimi Code          | `kimi-code`   | 支持   | 支持 | 支持     | —        |
 
-Codex 和 Claude Code 的完整插件安装与卸载需要各自的 CLI。Pi 由 AgentWeave 管理可读取的本地包，Pi 自己管理 npm 和 Git 包。
+Codex、Claude Code 和 GitHub Copilot CLI 的完整插件安装与卸载需要各自的 CLI。Pi 由 AgentWeave 管理可读取的本地包，Pi 自己管理 npm 和 Git 包。
 
 运行 `agentweave targets` 可查看当前版本的支持情况，指定 Agent（如 `agentweave targets claude`）可查看 MCP 连接方式和本机的全局指令路径。网页的「同步状态」也会显示这些信息。
+
+## 插件分发的验证范围
+
+| 目标                                                  | 已验证的行为                                                                                |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Codex、Claude Code                                    | 在隔离用户目录中调用真实 CLI 安装、更新、卸载插件。客户端安装列表可见，重复分发无额外写入。 |
+| GitHub Copilot CLI                                    | 真实 CLI 完成插件安装、更新和卸载，技能列表能读到包内 Skill。                               |
+| Pi                                                    | 客户端列出转换后的本地包，命令列表能读到包内 Skill，独立补发的示例 MCP 显示已连接。         |
+| OpenCode                                              | 客户端技能列表能读到拆出的 Skill，MCP 列表显示拆出的本地服务已连接。                        |
+| Cursor、Antigravity 桌面版                            | 适配器验证插件目录与目标清单。桌面客户端实际加载仍待验证。                                  |
+| Cline、Windsurf、Qwen Code、OpenClaw、Kiro、Kimi Code | 验证范围为适配器的目标文件或配置。按上表支持的类型拆分，其中 OpenClaw 只接收 Skill。        |
 
 ## MCP 连接方式
 

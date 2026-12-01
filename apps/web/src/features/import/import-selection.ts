@@ -1,7 +1,8 @@
+import { canRecommendLocalImport, resourcesMatch } from '@agentweave/protocol'
+export { suggestedLocalSelections } from '@agentweave/protocol'
 import type {
   ComparedCandidate,
   LocalRemoval,
-  Resource,
   ResourceKind,
   Scan,
   ScanIssue,
@@ -79,43 +80,6 @@ export function tabSelections(
   return platformSelections(entries, candidates, chosen)
 }
 
-export function resourcesMatch(left: Resource, right: Resource) {
-  const normalize = (value: string) => value.normalize('NFC').toLowerCase()
-  return (
-    left.kind === right.kind &&
-    (normalize(left.id) === normalize(right.id) ||
-      normalize(left.name) === normalize(right.name))
-  )
-}
-
-export function suggestedLocalSelections(
-  candidates: ComparedCandidate[],
-): Selection[] {
-  const preferred: ComparedCandidate[] = []
-  for (const candidate of candidates) {
-    if (
-      !canRecommend(candidate) ||
-      preferred.some((item) =>
-        resourcesMatch(item.resource, candidate.resource),
-      )
-    )
-      continue
-    preferred.push(candidate)
-  }
-  return preferred.map(({ id }) => ({ id }))
-}
-
-function canRecommend(candidate: ComparedCandidate) {
-  return (
-    !isInRepository(candidate) &&
-    !candidate.builtin &&
-    !candidate.conflictWithRepository &&
-    !candidate.bundledBy?.length &&
-    !candidate.componentConflict?.length &&
-    !candidate.componentAlternatives?.length
-  )
-}
-
 export function candidateLabels(
   candidate: ComparedCandidate,
   candidates: ComparedCandidate[],
@@ -129,7 +93,7 @@ export function candidateLabels(
   const preferred =
     selected ??
     group.find((item) => isInRepository(item)) ??
-    group.find(canRecommend) ??
+    group.find(canRecommendLocalImport) ??
     group[0]
   const reference = preferred?.id === candidate.id ? undefined : preferred
   const conflict =
@@ -236,7 +200,10 @@ export function buildFlatImportRows({
   }
 
   const allScopedCandidates = scan.candidates.filter(
-    (item) => item.resource.kind === kind && matchesTarget(item.targetId),
+    (item) =>
+      item.resource.kind === kind &&
+      (matchesTarget(item.targetId) ||
+        (targetId && item.readers?.includes(targetId))),
   )
   const labels = new Map(
     allScopedCandidates.map((item) => [

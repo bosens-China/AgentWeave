@@ -155,7 +155,7 @@ function NoticeRow({ notice }: { notice: SyncNotice }) {
     notice.reason === 'protected'
       ? managementInfo[notice.management]
       : notice.reason === 'pluginConflict'
-        ? `与插件 ${notice.plugins.join('、')} 版本不同，默认由插件提供`
+        ? `与插件 ${notice.plugins.join('、')} 版本不同，默认保留现状`
         : `由插件 ${notice.plugins.join('、')} 提供，跳过独立分发`
   return (
     <div className="flex items-start justify-between gap-3 py-1.5">
@@ -206,7 +206,7 @@ export function PlanNotices({
     },
     {
       key: 'pluginConflict',
-      label: '与插件冲突（默认插件优先）',
+      label: '与插件冲突（默认保留现状）',
       items:
         scoped?.filter((notice) => notice.reason === 'pluginConflict') ?? [],
     },

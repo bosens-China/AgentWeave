@@ -8,7 +8,7 @@ import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { WebSocket } from 'ws'
-import type { SocketResponse } from '@agentweave/protocol'
+import type { SocketResponse, Resource } from '@agentweave/protocol'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
@@ -214,6 +214,48 @@ describe('the local workflow', () => {
       )
     }
   }, 30000)
+
+  test('rebuilds plugin components from edited files and rejects stale saves', async () => {
+    const { service } = await fixture()
+    const encode = (text: string) => Buffer.from(text).toString('base64')
+    const plugin: Resource = {
+      kind: 'plugin',
+      format: 'codex',
+      id: 'pack',
+      name: 'pack',
+      files: {
+        '.codex-plugin/plugin.json': encode(
+          '{"name":"pack","skills":"./skills"}',
+        ),
+        'skills/guide/SKILL.md': encode(
+          '---\nname: guide\ndescription: original\n---\nold\n',
+        ),
+      },
+    }
+    const original = await service.run('save-resource', {
+      resource: plugin,
+      fromFile: true,
+    })
+    const { resourceRevisions } = await service.run('overview', {
+      checkDrift: false,
+    })
+    const revision = resourceRevisions['plugin:pack']
+    const file = encode('---\nname: guide\ndescription: edited\n---\nnew\n')
+    const update = {
+      resource: {
+        ...original,
+        files: { ...original.files, 'skills/guide/SKILL.md': file },
+      },
+      fromFile: true,
+      replace: true,
+      revision,
+    }
+    const result = await service.run('save-resource', update)
+    expect(result.components?.[0].files?.['SKILL.md']).toBe(file)
+    await expect(service.run('save-resource', update)).rejects.toThrow(
+      '其他操作更新',
+    )
+  })
 
   test('edits an invalid scanned skill and rescans it without overwriting external changes', async () => {
     const { home, service } = await fixture()
@@ -500,18 +542,19 @@ describe('the local workflow', () => {
     expect(deferred.drift).toEqual([])
     const after = await service.run('overview')
     expect(after.initialized).toBe(true)
-    expect(
-      after.drift[0].changes.map(({ action, key }) => [action, key]).sort(),
-    ).toEqual([
-      ['delete', 'skill:private'],
-      ['delete', 'skill:review'],
+    expect(after.drift[0].changes).toEqual([])
+    expect(after.drift[0].sharedCleanupPaths).toHaveLength(2)
+    const scope = { targetId: 'claude', kinds: ['skill'], cleanShared: true }
+    const confirmed = await service.run('preview-sync', scope)
+    expect(confirmed.changes.map((c) => c.key).sort()).toEqual([
+      'skill:private',
+      'skill:review',
     ])
-    const scope = { targetId: 'claude', kinds: ['skill'] }
     await writeFile(extra, 'Edited after preview\n')
     await expect(
       service.run('apply-sync', {
         ...scope,
-        revision: after.drift[0].revision,
+        revision: confirmed.revision,
       }),
     ).rejects.toThrow()
     expect(await readFile(extra, 'utf8')).toContain('Edited after preview')
@@ -674,10 +717,14 @@ describe('the local workflow', () => {
       ).toBe(true)
       const selection = { targetId, kinds: ['skill'], keys: ['skill:common'] }
       const plan = await service.run('preview-sync', selection)
-      expect(plan.changes, targetId).toHaveLength(1)
+      const provided = plan.sharedSkills?.['skill:common']
+      expect(plan.changes, targetId).toHaveLength(provided ? 0 : 1)
       await service.run('apply-sync', { ...selection, revision: plan.revision })
       expect(
-        await readFile(join(home, directory, 'common', 'SKILL.md'), 'utf8'),
+        await readFile(
+          join(provided ?? join(home, directory, 'common'), 'SKILL.md'),
+          'utf8',
+        ),
       ).toBe(skillText)
       expect(
         (await service.run('preview-sync', selection)).changes,
@@ -773,6 +820,8 @@ describe('the local workflow', () => {
     }
     await expect(
       service.run('save-resource', {
+        revision: (await service.run('overview', { checkDrift: false }))
+          .resourceRevisions['mcp:docs'],
         resource: { ...broken, id: valid.id, name: valid.name },
         replace: true,
       }),
@@ -1308,7 +1357,7 @@ test('sync-status 返回所有已检测平台的资源分布状态（不依赖 p
   const byTarget = new Map(statuses.map((item) => [item.targetId, item]))
   expect(byTarget.get('claude')?.statuses['skill:review']).toBe('synced')
   expect(byTarget.get('codex')?.statuses['skill:review']).toBe('outdated')
-  expect(byTarget.get('cursor')?.statuses['skill:review']).toBe('missing')
+  expect(byTarget.get('cursor')?.statuses['skill:review']).toBe('error')
   expect(byTarget.get('claude')?.drift).toBeUndefined()
 
   await service.run('set-profile', { targetId: 'codex', kinds: ['skill'] })

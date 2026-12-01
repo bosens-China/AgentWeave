@@ -1,5 +1,15 @@
 import { useMemo, useState } from 'react'
-import { Button, Empty, Segmented, Spin, Tag, Tooltip } from 'antd'
+import {
+  App,
+  Button,
+  Checkbox,
+  Modal,
+  Empty,
+  Segmented,
+  Spin,
+  Tag,
+  Tooltip,
+} from 'antd'
 import { CheckCircleOutlined, SendOutlined } from '@ant-design/icons'
 import type {
   Overview,
@@ -9,7 +19,7 @@ import type {
   TargetSyncStatus,
 } from '@agentweave/protocol'
 import { KindIcon, KindTag, PageFailure } from '../../components/shared'
-import { resourceKey } from '../../lib/api'
+import { request, errorMessage, resourceKey } from '../../lib/api'
 import { kindOptions } from '../../lib/resource-kinds'
 import { transportNames, type SyncRequest } from './sync-shared'
 
@@ -54,13 +64,15 @@ function StatusHint({
       ? (targetStatus?.errors?.[itemKey] ?? targetStatus?.error ?? '检查失败')
       : status === 'outdated'
         ? plugins
-          ? `与插件 ${plugins} 版本不同，分发时默认由插件提供`
+          ? `与插件 ${plugins} 版本不同，分发时默认保留现状`
           : '中央仓库与平台内容不一致，分发将覆盖'
         : status === 'missing'
           ? '平台尚未安装该资源，分发将新增'
           : provided
             ? `由插件 ${provided} 提供`
-            : '与中央仓库一致'
+            : detail?.sharedPath
+              ? '已通过共享目录提供 · ' + detail.sharedPath
+              : '与中央仓库一致'
   const path =
     status === 'outdated' || status === 'missing' ? detail?.path : undefined
   return (
@@ -122,12 +134,32 @@ export function AgentDetailPage({
   onRetrySync: () => void
   onPreview: (scope: SyncRequest) => void
 }) {
+  const { message } = App.useApp()
+  const [profile, setProfile] = useState<ResourceKind[] | null>(null)
+  const [savingProfile, setSavingProfile] = useState(false)
+  async function saveProfile() {
+    if (!target || !profile) return
+    setSavingProfile(true)
+    try {
+      await request('set-profile', { targetId: target.id, kinds: profile })
+      setProfile(null)
+      message.success('已保存启动检查范围')
+    } catch (error) {
+      message.error(errorMessage(error))
+    } finally {
+      setSavingProfile(false)
+    }
+  }
   const [statusTab, setStatusTab] = useState<StatusTab>('pending')
   const [kindFilter, setKindFilter] = useState<ResourceKind | 'all'>('all')
 
   const supportedResources = useMemo(
     () =>
-      target ? data.resources.filter((r) => target.kinds.includes(r.kind)) : [],
+      target
+        ? data.resources.filter((r) =>
+            (target.deliveryKinds ?? target.kinds).includes(r.kind),
+          )
+        : [],
     [data.resources, target],
   )
 
@@ -163,7 +195,9 @@ export function AgentDetailPage({
   const providedMap = targetStatus?.providedByPlugin ?? {}
   const conflictMap = targetStatus?.pluginConflicts ?? {}
   const reconcileKinds =
-    kindFilter === 'all' ? (target?.kinds ?? []) : [kindFilter]
+    kindFilter === 'all'
+      ? (target?.deliveryKinds ?? target?.kinds ?? [])
+      : [kindFilter]
   const needsReconcile = scopedPending.length > 0 || extras.length > 0
 
   const visible = useMemo(
@@ -192,7 +226,7 @@ export function AgentDetailPage({
   }
 
   const supportedKindOptions = kindOptions.filter(({ value }) =>
-    target.kinds.includes(value),
+    (target.deliveryKinds ?? target.kinds).includes(value),
   )
 
   return (
@@ -220,22 +254,63 @@ export function AgentDetailPage({
           )}
         </div>
 
-        <Button
-          type="primary"
-          icon={<SendOutlined />}
-          disabled={!needsReconcile}
-          onClick={() =>
-            onPreview({
-              kinds: reconcileKinds,
-              mode: 'reconcile',
-              preselectTargetIds: [target.id],
-            })
-          }
-        >
-          {needsReconcile
-            ? `对齐到 ${target.name}（${scopedPending.length} 项待同步${extras.length ? ` · ${extras.length} 项多余` : ''}）`
-            : `${target.name} 已全部对齐`}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() =>
+              setProfile(
+                data.profiles.find((p) => p.targetId === target.id)?.kinds ??
+                  [],
+              )
+            }
+          >
+            启动检查范围
+          </Button>
+          <Modal
+            open={profile !== null}
+            title={target.name + ' 的启动检查范围'}
+            okText="保存"
+            onOk={saveProfile}
+            confirmLoading={savingProfile}
+            onCancel={() => {
+              if (!savingProfile) setProfile(null)
+            }}
+          >
+            {targetStatus?.drift && (
+              <p>
+                {targetStatus.drift.revision
+                  ? '当前检查范围内有 ' +
+                    targetStatus.drift.changes.length +
+                    ' 项文件变更。'
+                  : targetStatus.drift.warnings.join('、')}
+              </p>
+            )}
+            <p>
+              选择启动时检查的资源类型。取消全部选择即可关闭该平台的启动检查。
+            </p>
+            <Checkbox.Group<ResourceKind>
+              disabled={savingProfile}
+              options={supportedKindOptions}
+              value={profile ?? []}
+              onChange={setProfile}
+            />
+          </Modal>
+          <Button
+            type="primary"
+            icon={<SendOutlined />}
+            disabled={!needsReconcile}
+            onClick={() =>
+              onPreview({
+                kinds: reconcileKinds,
+                mode: 'reconcile',
+                preselectTargetIds: [target.id],
+              })
+            }
+          >
+            {needsReconcile
+              ? `对齐到 ${target.name}（${scopedPending.length} 项待同步${extras.length ? ` · ${extras.length} 项多余` : ''}）`
+              : `${target.name} 已全部对齐`}
+          </Button>
+        </div>
       </div>
 
       {(extras.length > 0 || protectedItems.length > 0) && (
@@ -351,7 +426,7 @@ export function AgentDetailPage({
                       <KindTag kind={resource.kind} />
                       {conflictMap[key]?.length ? (
                         <Tooltip
-                          title={`与插件 ${conflictMap[key].join('、')} 版本不同，分发时默认由插件提供`}
+                          title={`与插件 ${conflictMap[key].join('、')} 版本不同，分发时默认保留现状`}
                         >
                           <Tag
                             variant="filled"

@@ -51,6 +51,19 @@ async function main() {
     return handleOverviewCommand(command, args, ctx)
   }
 
+  if (command === 'check-update') {
+    const info = await run('check-update')
+    ctx.print(
+      values.json
+        ? info
+        : (info.error ??
+            (info.hasUpdate
+              ? '可更新到 ' + info.latestVersion + '  ' + info.releaseUrl
+              : '已是最新版本 ' + info.currentVersion)),
+    )
+    if (info.error) process.exitCode = 1
+    return
+  }
   if (command === 'profile') return handleProfileCommand(args, ctx)
   if (command === 'sync') return handleSyncCommand(args, ctx)
   if (command === 'distribute') return handleDistributeCommand(ctx)

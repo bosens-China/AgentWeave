@@ -123,6 +123,19 @@ describe('cli coverage commands', () => {
     runCli(['save', exportedFile, '--overwrite', '--yes'])
     const updated = JSON.parse(runCli(['show', 'mcp:remote-docs', '--json']))
     expect(updated.tags).toEqual(['edited', 'remote'])
+    expect(() =>
+      runCli(['save', exportedFile, '--overwrite', '--yes']),
+    ).toThrow('其他操作更新')
+    expect(() =>
+      runCli([
+        'save',
+        exportedFile,
+        '--overwrite',
+        '--yes',
+        '--revision',
+        'outdated',
+      ]),
+    ).toThrow('其他操作更新')
   })
 
   test('supports scan issues/missing output and source files/read/save', async () => {

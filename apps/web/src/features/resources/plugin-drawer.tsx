@@ -1,3 +1,4 @@
+import { ExportResourceButton } from './export-resource-button'
 import { useMemo, useState } from 'react'
 import {
   Alert,
@@ -5,6 +6,8 @@ import {
   Button,
   Drawer,
   Empty,
+  Input,
+  Modal,
   Popconfirm,
   Segmented,
   Tag,
@@ -18,7 +21,13 @@ import {
 import type { Resource } from '@agentweave/protocol'
 import { KindIcon, KindTag } from '../../components/shared'
 import { PluginFileTree } from '../../components/plugin-file-tree'
-import { decodeFile, errorMessage, request, resourceKey } from '../../lib/api'
+import {
+  decodeFile,
+  encodeFile,
+  errorMessage,
+  request,
+  resourceKey,
+} from '../../lib/api'
 
 type PluginTab = 'files' | 'components'
 
@@ -35,11 +44,13 @@ function pickInitialFile(paths: string[]) {
 
 export function PluginDrawer({
   resource,
+  revision,
   onClose,
   onChanged,
   onPreview,
 }: {
   resource: Resource
+  revision?: string
   onClose: () => void
   onChanged: () => void | Promise<void>
   onPreview: (resource: Resource, plugin?: Resource) => void
@@ -55,6 +66,42 @@ export function PluginDrawer({
   )
   const [removing, setRemoving] = useState(false)
 
+  const [editor, setEditor] = useState<{ path?: string; text: string } | null>(
+    null,
+  )
+  const [saving, setSaving] = useState(false)
+  const [editError, setEditError] = useState('')
+  function edit(text: string, path?: string) {
+    setEditError('')
+    setEditor({ text, path })
+  }
+  async function saveEdit() {
+    if (!editor || !revision) return
+    setSaving(true)
+    try {
+      const updated = editor.path
+        ? {
+            ...resource,
+            files: { ...files, [editor.path]: encodeFile(editor.text) },
+          }
+        : JSON.parse(editor.text)
+      if (updated?.kind !== 'plugin' || updated.id !== resource.id)
+        throw new Error('请保留此插件的类型和标识。')
+      await request('save-resource', {
+        resource: updated,
+        replace: true,
+        fromFile: true,
+        revision,
+      })
+      message.success('已保存插件')
+      onClose()
+      await onChanged()
+    } catch (error) {
+      setEditError(errorMessage(error))
+    } finally {
+      setSaving(false)
+    }
+  }
   const selectedText =
     selectedFile && files[selectedFile] !== undefined
       ? decodeFile(files[selectedFile])
@@ -138,6 +185,23 @@ export function PluginDrawer({
               删除
             </Button>
           </Popconfirm>
+          {resource && (
+            <ExportResourceButton resource={resource} revision={revision} />
+          )}
+          <Button
+            disabled={!revision}
+            onClick={() => edit(JSON.stringify(resource, null, 2))}
+          >
+            编辑插件 JSON
+          </Button>
+          {selectedFile && selectedText !== null && (
+            <Button
+              disabled={!revision}
+              onClick={() => edit(selectedText, selectedFile)}
+            >
+              编辑当前文件
+            </Button>
+          )}
           <Button
             type="primary"
             icon={<SendOutlined />}
@@ -158,6 +222,28 @@ export function PluginDrawer({
         },
       }}
     >
+      <Modal
+        title={editor?.path ?? '编辑插件 JSON'}
+        open={editor !== null}
+        onCancel={() => {
+          if (!saving) setEditor(null)
+        }}
+        mask={{ closable: false }}
+        confirmLoading={saving}
+        okText="保存到中央仓库"
+        onOk={saveEdit}
+      >
+        {editError && <Alert type="error" showIcon title={editError} />}
+        <Input.TextArea
+          aria-label="插件内容"
+          rows={18}
+          disabled={saving}
+          value={editor?.text}
+          onChange={(e) => {
+            if (editor) setEditor({ ...editor, text: e.target.value })
+          }}
+        />
+      </Modal>
       {components.length > 0 && (
         <div className="flex items-center justify-between gap-2 shrink-0">
           <Segmented<PluginTab>

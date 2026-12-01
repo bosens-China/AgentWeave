@@ -20,7 +20,15 @@ import {
 import { resourceMetadata } from './resource-description.js'
 
 const kinds = ['skill', 'mcp', 'instructions', 'plugin']
-const formats = ['codex', 'portable', 'claude', 'cursor', 'antigravity', 'pi']
+const formats = [
+  'codex',
+  'portable',
+  'claude',
+  'cursor',
+  'antigravity',
+  'pi',
+  'copilot',
+]
 
 export function resourceKey(resource: Pick<Resource, 'kind' | 'id'>) {
   return `${resource.kind}:${resource.id}`
@@ -127,6 +135,11 @@ export function normalizeResource(value: unknown): Resource {
     resource.text = value.text
   }
   if (value.kind === 'plugin') {
+    if (
+      typeof value.sourceFormat === 'string' &&
+      formats.includes(value.sourceFormat)
+    )
+      resource.sourceFormat = value.sourceFormat as PluginFormat
     if (typeof value.format === 'string' && formats.includes(value.format))
       resource.format = value.format as PluginFormat
     if (value.unsupported !== undefined) {

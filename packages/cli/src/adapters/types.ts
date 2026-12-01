@@ -18,6 +18,7 @@ export type NativePluginKind =
   | 'cursor'
   | 'antigravity'
   | 'pi'
+  | 'copilot'
 export type PluginLocation = { kind: NativePluginKind; root: string }
 export type TargetConfig = Pick<Target, 'id' | 'name'> & {
   root: string
@@ -27,6 +28,7 @@ export type TargetConfig = Pick<Target, 'id' | 'name'> & {
   instructions?: string
   instructionsLimit?: number
   mcp?: McpLocation
+  legacyMcp?: McpLocation
   plugin?: PluginLocation
 }
 export type NativeTarget = TargetConfig &

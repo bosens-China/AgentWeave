@@ -35,10 +35,40 @@ agentweave sync claude skill
 agentweave sync claude skill --apply
 ```
 
-运行 `agentweave status` 时，会同时展示跨平台同步状态以及已保存检查范围的漂移信息。多个 Agent 共用同一个位置时，预览会列出可能受影响的 Agent。
+运行 `agentweave status` 时，会同时展示跨平台同步状态以及已保存检查范围的漂移信息。多个 Agent 共用同一个位置时，预览会列出可能受影响的 Agent。每个平台仍写入自己的默认目录；客户端也可能从共享目录读取技能，因此未选择的平台也可能看到共享技能。同名技能内容不一致时，预览会提示检查实际加载的版本。
 
-## 同步完整插件
+Pi 的全局指令始终分发到 `AGENTS.md`。如果同目录存在优先读取的 `AGENTS.override.md`，预览会提示指令可能不生效。该文件默认保留；用户可在网页同步预览中明确勾选删除，并在变更列表核对后应用。
 
-整类同步会保留平台自带的插件。单项分发遇到目标的同名内置插件时，预览会注明保留原因。目标平台的安装来源决定这项保护，中央仓库的自定义标签不影响其他平台上的普通插件。
+Windsurf 的 MCP 同步写入 Devin 的用户配置。旧 Windsurf 配置中的服务仍可在「本机检查」查看和导入，预览也会提醒这些服务可能继续被 Devin 加载。
 
-AgentWeave 按 Codex 插件结构解析资源。分发到其他 Agent 时，会转换可用的插件组件，并在预览中列出无法转换的组件。如果目标加载的插件已提供同一份 Skill 或 MCP，整类同步会在预览中列出需要清理的独立副本。目标仅支持 Skills 或 MCP 时，可以选择相应类别，单独分发插件中的组件。完整插件和独立组件的支持情况见[支持的 Agent](../reference/agents.md)。
+## 分发一个插件
+
+选中插件后，勾选要使用它的平台。在预览中展开每个平台，可以看到哪些组件随包安装、哪些单独写入，以及哪些已复用或跳过。例如，插件带有 Skill `review` 和 MCP `docs` 时，Pi 可以从本地包加载 Skill，并从自己的 MCP 配置加载 `docs`。OpenClaw 只接收 Skill。
+
+```sh
+agentweave sync --target pi --target opencode plugin --resource plugin:review-kit
+```
+
+同名 Skill 会比较整个目录，包括脚本和执行权限。已有内容相同就复用。拆包遇到同名不同内容时，默认保留已有版本并继续分发其他组件。若整包安装会导致同名调用冲突，预览改为独立分发。Claude Code 的插件 Skill 可用 `/review-kit:review` 调用，同时保留单独的 `/review`。
+
+要采用插件中的版本，先在预览里逐项选择，再检查新的覆盖位置。CLI 可以使用下面的命令。加上 `--apply` 后仍需确认。
+
+```sh
+agentweave sync opencode plugin --resource plugin:review-kit --prefer-component plugin:review-kit/skill:review
+```
+
+## 共享目录与卸载
+
+例如，Codex 和 OpenCode 读到同一个 `~/.agents/skills/review` 时，本机检查只列一项，并显示两个来源平台。分发到能读取该目录的平台时，相同的 Skill 可以直接复用。不同位置提供同名异版时，预览列出路径，方便核对实际加载的版本。
+
+共享 Skill 默认保留。确实要清理时，在预览中勾选共享清理，或在 CLI 使用 `--clean-shared`。清理插件已经提供的相同独立副本则使用 `--clean-duplicates`。应用前检查目标路径和受影响的平台。
+
+从中央仓库删除插件后，对目标预览插件整类同步，可以看到哪些文件将移除、保留或恢复。
+
+```sh
+agentweave sync opencode plugin
+```
+
+AgentWeave 记录哪些组件由它新建、复用或覆盖。只有最后一个引用解除，且当前内容与分发记录一致时，才会清理受管组件或恢复覆盖前的版本。平台内置插件和用户后来编辑的文件默认保留。独立 MCP 使用的包内脚本按版本保存在 `~/.agentweave/runtime/`。卸载会保留运行缓存，其他平台仍可引用原版本。
+
+各目标支持的交付方式和客户端验证范围见[支持的 Agent](../reference/agents.md)。

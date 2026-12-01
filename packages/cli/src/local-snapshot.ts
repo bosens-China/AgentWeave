@@ -14,15 +14,17 @@ export function compareLocalSnapshot(
     string,
     { resource: Omit<SnapshotEntry, 'revision'>; ids: string[] }
   >()
-  for (const { id, targetId, resource } of candidates) {
-    const { kind, id: resourceId, name } = resource
-    const key = fingerprint([targetId, kind, resourceId])
-    const entry = snapshots.get(key) ?? {
-      resource: { targetId, kind, resourceId, name },
-      ids: [],
+  for (const { id, targetId: origin, readers, resource } of candidates) {
+    for (const targetId of readers ?? [origin]) {
+      const { kind, id: resourceId, name } = resource
+      const key = fingerprint([targetId, kind, resourceId])
+      const entry = snapshots.get(key) ?? {
+        resource: { targetId, kind, resourceId, name },
+        ids: [],
+      }
+      entry.ids.push(id)
+      snapshots.set(key, entry)
     }
-    entry.ids.push(id)
-    snapshots.set(key, entry)
   }
 
   const snapshot = { ...previous }

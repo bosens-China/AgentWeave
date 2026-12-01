@@ -1,3 +1,4 @@
+import { ExportResourceButton } from './export-resource-button'
 import { useState } from 'react'
 import {
   Alert,
@@ -58,6 +59,7 @@ export function ResourceDrawer({
   if (kind === 'plugin' && resource) {
     return (
       <PluginDrawer
+        revision={revision}
         resource={resource}
         onClose={onClose}
         onChanged={onChanged}
@@ -150,6 +152,9 @@ export function ResourceDrawer({
             )}
           </div>
           <div className="flex gap-2 flex-wrap">
+            {resource && (
+              <ExportResourceButton resource={resource} revision={revision} />
+            )}
             {resource && (
               <Button
                 onClick={() => onPreview(resource)}

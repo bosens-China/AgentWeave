@@ -24,6 +24,7 @@ export type PluginFormat =
   | 'cursor'
   | 'antigravity'
   | 'pi'
+  | 'copilot'
 export type Resource = {
   kind: ResourceKind
   id: string
@@ -33,6 +34,7 @@ export type Resource = {
   modes?: Record<string, number>
   config?: Record<string, unknown>
   text?: string
+  sourceFormat?: PluginFormat
   format?: PluginFormat
   components?: Resource[]
   unsupported?: string[]
@@ -44,10 +46,13 @@ export type Target = {
   name: string
   detected: boolean
   kinds: ResourceKind[]
+  deliveryKinds?: ResourceKind[]
   mcpTransports?: McpTransport[]
   instructionsPaths?: string[]
 }
 export type Candidate = {
+  readers?: string[]
+  physicalPath?: string
   id: string
   targetId: string
   resource: Resource
@@ -108,7 +113,14 @@ export type Scope = {
 }
 export type Profile = { targetId: string; kinds: ResourceKind[] }
 export type SyncMode = 'reconcile' | 'selected'
-export type SyncRequest = Profile & { mode?: SyncMode; keys?: string[] }
+export type SyncRequest = Profile & {
+  mode?: SyncMode
+  keys?: string[]
+  cleanDuplicates?: boolean
+  cleanShared?: boolean
+  preferComponents?: string[]
+  removePiOverride?: boolean
+}
 export type LocalRisk =
   | 'local-only'
   | 'local-modified'
@@ -136,16 +148,35 @@ export type SyncChange = {
   key: string
   name: string
   path: string
-  detail?: 'unregister'
+  physicalPath?: string
+  detail?: 'unregister' | 'runtime'
   localRisk?: LocalRisk
   affectedTargets?: string[]
   contentHash?: string
 }
+export type PluginDelivery = {
+  key: string
+  name: string
+  method: 'package' | 'components' | 'protected'
+  status: ResourceTargetStatus
+  items: {
+    key: string
+    result: 'package' | 'write' | 'reuse' | 'conflict' | 'skip'
+    path?: string
+    reason?: string
+  }[]
+}
 export type SyncPlan = {
+  deliveries?: PluginDelivery[]
   notices?: SyncNotice[]
   changes: SyncChange[]
   warnings: string[]
   affectedTargets: string[]
+  sharedSkills?: Record<string, string>
+  tracking?: boolean
+  sharedCleanupPaths?: string[]
+  choices?: string[]
+  piOverridePath?: string
   revision: string
 }
 export type Capabilities = {
@@ -160,7 +191,10 @@ export type UpdateCheckResult = {
   releaseUrl: string
   error?: string
 }
-export type BundleRequest = {
+export type BundleRequest = Pick<
+  SyncRequest,
+  'preferComponents' | 'cleanShared' | 'cleanDuplicates'
+> & {
   from: string
   targetId: string
   overwrite?: boolean
@@ -176,6 +210,7 @@ export type Drift = Omit<SyncPlan, 'revision'> & {
 }
 export type ResourceTargetStatus = 'synced' | 'outdated' | 'missing' | 'error'
 export type TargetSyncDetail = {
+  sharedPath?: string
   action?: 'add' | 'overwrite'
   path?: string
   plugins?: string[]
@@ -310,7 +345,6 @@ export interface Api {
 }
 
 export type ApiAction = keyof Api
-
 export type SocketRequest = {
   id: string
   action: ApiAction
@@ -320,3 +354,95 @@ export type SocketResponse =
   | { id: string; result: unknown }
   | { id: string; error: string }
   | { event: 'workspace-changed' }
+
+export function resourcesMatch(left: Resource, right: Resource) {
+  const normalize = (value: string) => value.normalize('NFC').toLowerCase()
+  return (
+    left.kind === right.kind &&
+    (normalize(left.id) === normalize(right.id) ||
+      normalize(left.name) === normalize(right.name))
+  )
+}
+
+export function suggestedLocalSelections(
+  candidates: ComparedCandidate[],
+): Selection[] {
+  const preferred: ComparedCandidate[] = []
+  for (const candidate of candidates) {
+    if (
+      !canRecommendLocalImport(candidate) ||
+      preferred.some((item) =>
+        resourcesMatch(item.resource, candidate.resource),
+      )
+    )
+      continue
+    preferred.push(candidate)
+  }
+  return preferred.map(({ id }) => ({ id }))
+}
+
+export function canRecommendLocalImport(candidate: ComparedCandidate) {
+  return (
+    candidate.status !== 'same' &&
+    !candidate.builtin &&
+    !candidate.conflictWithRepository &&
+    !candidate.bundledBy?.length &&
+    !candidate.componentConflict?.length &&
+    !candidate.componentAlternatives?.length
+  )
+}
+
+function changeSignature(change: SyncChange): string {
+  return JSON.stringify([
+    change.action,
+    change.kind,
+    change.key,
+    change.name,
+    change.path,
+    change.physicalPath,
+    change.contentHash,
+    change.detail,
+    change.localRisk,
+    change.affectedTargets,
+  ])
+}
+
+export function isSubsetOfConfirmed(
+  fresh: SyncChange[],
+  confirmed: SyncChange[],
+): boolean {
+  const allowed = new Map<string, number>()
+  for (const change of confirmed) {
+    const signature = changeSignature(change)
+    allowed.set(signature, (allowed.get(signature) ?? 0) + 1)
+  }
+  return fresh.every((change) => {
+    const signature = changeSignature(change)
+    const count = allowed.get(signature) ?? 0
+    if (!change.contentHash || !count) return false
+    allowed.set(signature, count - 1)
+    return true
+  })
+}
+
+// Two different MCP server entries can share one configuration file. Skills
+// and instructions occupy a complete path, regardless of their logical key.
+export function conflictingWrites(plans: SyncPlan[]) {
+  const writes = new Map<string, string>()
+  const conflicts = new Set<string>()
+  for (const plan of plans) {
+    for (const change of plan.changes) {
+      const path = change.physicalPath ?? change.path
+      const slot = JSON.stringify([
+        path,
+        ...(change.kind === 'plugin' || change.kind === 'mcp'
+          ? [change.key]
+          : []),
+      ])
+      const content = JSON.stringify([change.action, change.contentHash])
+      if (writes.has(slot) && writes.get(slot) !== content) conflicts.add(path)
+      writes.set(slot, content)
+    }
+  }
+  return [...conflicts]
+}

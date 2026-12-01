@@ -94,7 +94,7 @@ export function createScanHelpers({
         !issues.some((i) => i.targetId === b.targetId && i.kind === b.kind) &&
         !candidates.some(
           (c) =>
-            c.targetId === b.targetId &&
+            (c.readers?.includes(b.targetId) || c.targetId === b.targetId) &&
             c.resource.kind === b.kind &&
             c.resource.id === b.id,
         ),
@@ -140,7 +140,12 @@ export function createScanHelpers({
       for (const [id, source] of scanSources)
         if (targetIds.includes(source.targetId)) scanSources.delete(id)
     }
-    for (const source of sources) scanSources.set(source.id, source)
+    const primarySources = new Map<string, ScanSource>()
+    for (const source of sources) {
+      if (!primarySources.has(source.id)) primarySources.set(source.id, source)
+    }
+    for (const source of primarySources.values())
+      scanSources.set(source.id, source)
     const updated =
       edited &&
       sources.find(
@@ -203,12 +208,15 @@ export function createScanHelpers({
     } catch {
       binary = true
     }
-    const snapshot =
-      source.mcpId !== undefined
-        ? await readMcp(
-            targetFor(await resolveTargets({ home }), source.targetId),
-          )
-        : undefined
+    let snapshot: Awaited<ReturnType<typeof readMcp>> | undefined
+    if (source.mcpId !== undefined) {
+      const target = targetFor(await resolveTargets({ home }), source.targetId)
+      const location = [target.mcp, target.legacyMcp].find(
+        (item) => item?.path === path,
+      )
+      if (!location) throw new RequestError('MCP 配置位置已变化，请重新扫描。')
+      snapshot = await readMcp(target, location)
+    }
     if (
       snapshot &&
       (snapshot.raw !== content || snapshot.expected !== expected)

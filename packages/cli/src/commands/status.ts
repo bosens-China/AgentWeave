@@ -20,7 +20,7 @@ export async function handleOverviewCommand(
   ) {
     const { candidates, warnings } = await run('scan')
     if (!values.json) warnings.forEach((warning) => print(`提示  ${warning}`))
-    const selections = await chooseCandidates(candidates)
+    const selections = await chooseCandidates(candidates, 'local')
     const imported = await run('import', { selections })
     return print(
       values.json
@@ -63,7 +63,8 @@ export async function handleOverviewCommand(
         })
       return print(decoded ?? '此文件为二进制内容，无法以文本查看。')
     }
-    if (values.json) return print(resource)
+    if (values.json)
+      return print({ ...resource, revision: overview.resourceRevisions[key] })
     const lines = [`${resource.kind}:${resource.id}  ${resource.name}`]
     if (resource.tags?.length) lines.push(`标签  ${resource.tags.join('、')}`)
     if (resource.format) lines.push(`格式  ${resource.format}`)
@@ -90,7 +91,7 @@ export async function handleOverviewCommand(
         values.json
           ? target
           : [
-              `${target.name}  ${target.kinds.join('、')}`,
+              `${target.name}  ${(target.deliveryKinds ?? target.kinds).join('、')}（可分发）`,
               ...(target.mcpTransports
                 ? [
                     `MCP（中央基准 ${overview.mcpProtocolBaseline}）  ${target.mcpTransports.join('、')}`,
@@ -104,8 +105,8 @@ export async function handleOverviewCommand(
       values.json
         ? overview.targets
         : overview.targets.map(
-            ({ id, name, detected, kinds }) =>
-              `${id}  ${name}  ${detected ? '已检测到' : '未检测到'}  ${kinds.join('、')}`,
+            ({ id, name, detected, kinds, deliveryKinds }) =>
+              `${id}  ${name}  ${detected ? '已检测到' : '未检测到'}  ${(deliveryKinds ?? kinds).join('、')}`,
           ),
     )
   }
@@ -171,7 +172,8 @@ export async function handleOverviewCommand(
       const missing: string[] = []
       const errors: string[] = []
       for (const target of detected) {
-        if (!target.kinds.includes(resource.kind)) continue
+        if (!(target.deliveryKinds ?? target.kinds).includes(resource.kind))
+          continue
         const state = statusByTarget.get(target.id)?.statuses[key]
         if (state === 'synced') synced.push(target.id)
         else if (state === 'outdated') outdated.push(target.id)

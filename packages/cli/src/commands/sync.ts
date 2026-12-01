@@ -1,3 +1,4 @@
+import { conflictingWrites, isSubsetOfConfirmed } from '@agentweave/protocol'
 import type { ResourceKind, SyncChange, SyncPlan } from '@agentweave/protocol'
 import { resolve } from 'node:path'
 import type { CliContext } from '../cli-io.js'
@@ -18,38 +19,6 @@ function parseKinds(raw: string[]): ResourceKind[] {
       `未知的资源类型：${invalid.join('、')}（可选：skill、mcp、instructions、plugin）。`,
     )
   return unique as ResourceKind[]
-}
-
-function changeSignature(change: SyncChange): string {
-  return JSON.stringify([
-    change.action,
-    change.kind,
-    change.key,
-    change.name,
-    change.path,
-    change.contentHash,
-    change.detail,
-    change.localRisk,
-    change.affectedTargets,
-  ])
-}
-
-function isSubsetOfConfirmed(
-  fresh: SyncChange[],
-  confirmed: SyncChange[],
-): boolean {
-  const allowed = new Map<string, number>()
-  for (const change of confirmed) {
-    const signature = changeSignature(change)
-    allowed.set(signature, (allowed.get(signature) ?? 0) + 1)
-  }
-  return fresh.every((change) => {
-    const signature = changeSignature(change)
-    const count = allowed.get(signature) ?? 0
-    if (!change.contentHash || !count) return false
-    allowed.set(signature, count - 1)
-    return true
-  })
 }
 
 function kindFromKey(key: string): ResourceKind | null {
@@ -93,6 +62,47 @@ export async function handleProfileCommand(args: string[], ctx: CliContext) {
 
 export async function handleSyncCommand(args: string[], ctx: CliContext) {
   const { values, run, print, confirm, printPlan } = ctx
+  const preferences = (values['prefer-component-on'] ?? []).map((entry) => {
+    const split = entry.indexOf('=')
+    if (split < 1 || split === entry.length - 1)
+      throw new Error('--prefer-component-on 需要 AGENT=组件键。')
+    return { id: entry.slice(0, split), key: entry.slice(split + 1) }
+  })
+  const shared = values['clean-shared-on'] ?? []
+  const duplicates = values['clean-duplicates-on'] ?? []
+  function validateTargets(ids: string[]) {
+    for (const id of [
+      ...shared,
+      ...duplicates,
+      ...preferences.map((p) => p.id),
+      ...(values['remove-pi-override'] ? ['pi'] : []),
+    ])
+      if (!ids.includes(id))
+        throw new Error('同步选项指定了未选中的目标：' + id)
+  }
+  function decisions(id: string, kinds: ResourceKind[]) {
+    const preferred = [
+      ...(values['prefer-component'] ?? []),
+      ...preferences.filter((p) => p.id === id).map((p) => p.key),
+    ]
+    if (
+      id === 'pi' &&
+      values['remove-pi-override'] &&
+      !kinds.includes('instructions')
+    )
+      throw new Error('清理 Pi 覆盖文件需要选中全局指令。')
+    return {
+      ...((values['clean-shared'] || shared.includes(id)) && {
+        cleanShared: true,
+      }),
+      ...((values['clean-duplicates'] || duplicates.includes(id)) && {
+        cleanDuplicates: true,
+      }),
+      ...(preferred.length && { preferComponents: preferred }),
+      ...(id === 'pi' &&
+        values['remove-pi-override'] && { removePiOverride: true }),
+    }
+  }
   const targetFlags = values.target ?? []
   const multiMode = Boolean(values.all) || targetFlags.length > 0
 
@@ -109,6 +119,9 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       : detected
     if (!selectedTargets.length) throw new Error('未检测到可分发的本机 Agent。')
 
+    validateTargets(selectedTargets.map((t) => t.id))
+    if (values.revision && selectedTargets.length !== 1)
+      throw new Error('--revision 只适用于单个目标的预览。')
     const explicitKeys = values.resource?.length
       ? [...new Set(values.resource)]
       : undefined
@@ -136,9 +149,11 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     }[] = []
 
     for (const target of selectedTargets) {
-      const kinds = requestedKinds.filter((kind) => target.kinds.includes(kind))
+      const kinds = requestedKinds.filter((kind) =>
+        (target.deliveryKinds ?? target.kinds).includes(kind),
+      )
       const skippedKinds = requestedKinds.filter(
-        (kind) => !target.kinds.includes(kind),
+        (kind) => !(target.deliveryKinds ?? target.kinds).includes(kind),
       )
       const targetKeys = explicitKeys?.filter((key) => {
         const kind = kindFromKey(key)
@@ -149,11 +164,14 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
         continue
       }
       const plan = await run('preview-sync', {
+        ...decisions(target.id, kinds),
         targetId: target.id,
         kinds,
         mode,
         keys: targetKeys,
       })
+      if (values.revision && plan.revision !== values.revision)
+        throw new Error('同步预览已过期，请重新预览。')
       previews.push({
         targetId: target.id,
         kinds,
@@ -163,7 +181,14 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       })
     }
 
-    const actionable = previews.filter(({ plan }) => plan.changes.length > 0)
+    const collisions = conflictingWrites(previews.map((p) => p.plan))
+    if (collisions.length)
+      throw new Error(
+        '多个目标对同一位置的写入不同，请先处理冲突：' + collisions.join('、'),
+      )
+    const actionable = previews.filter(
+      ({ plan }) => plan.changes.length > 0 || plan.tracking,
+    )
     if (!values.json) {
       for (const { targetId, skippedKinds } of unsupportedTargets) {
         print(`\n${targetId}`)
@@ -195,7 +220,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       error?: string
     }> = []
     for (const { targetId, plan } of previews) {
-      if (!plan.changes.length) {
+      if (!plan.changes.length && !plan.tracking) {
         results.push({
           targetId,
           status: 'unchanged',
@@ -207,6 +232,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     for (const { targetId, kinds, keys: targetKeys, plan } of actionable) {
       try {
         const applied = await run('apply-sync', {
+          ...decisions(targetId, kinds),
           targetId,
           kinds,
           mode,
@@ -216,15 +242,19 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
         results.push({ targetId, status: 'applied', ...applied })
       } catch (error) {
         const message = errorMessage(error)
-        if (message.includes('预览已过期')) {
+        if (
+          message.includes('预览已过期') &&
+          results.some((r) => r.status === 'applied')
+        ) {
           try {
             const refreshed = await run('preview-sync', {
+              ...decisions(targetId, kinds),
               targetId,
               kinds,
               mode,
               keys: targetKeys,
             })
-            if (!refreshed.changes.length) {
+            if (!refreshed.changes.length && !refreshed.tracking) {
               results.push({
                 targetId,
                 status: 'unchanged',
@@ -235,6 +265,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
             }
             if (isSubsetOfConfirmed(refreshed.changes, plan.changes)) {
               const applied = await run('apply-sync', {
+                ...decisions(targetId, kinds),
                 targetId,
                 kinds,
                 mode,
@@ -282,23 +313,38 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
   }
 
   const targetId = args[0]
+  if (!targetId) throw new Error('请选择目标 Agent。')
+  validateTargets([targetId])
   const rawKinds = args.length > 1 ? parseKinds(args.slice(1)) : []
-  const inferredKinds =
+  let inferredKinds =
     !rawKinds.length && values.resource?.length
       ? inferKindsFromKeys(values.resource)
       : rawKinds
+  if (!inferredKinds.length && !values.resource?.length) {
+    const { targets } = await run('overview', { checkDrift: false })
+    const target = targets.find((t) => t.id === targetId && t.detected)
+    if (!target) throw new Error('未检测到或未知的 Agent：' + targetId)
+    inferredKinds = target.deliveryKinds ?? target.kinds
+  }
   const request = {
+    ...decisions(targetId, inferredKinds),
     targetId,
     kinds: inferredKinds,
     mode: values.resource ? 'selected' : 'reconcile',
     keys: values.resource,
   }
   const plan = await run('preview-sync', request)
-  if (values.json && (!values.apply || !plan.changes.length)) return print(plan)
+  if (values.revision && plan.revision !== values.revision)
+    throw new Error('同步预览已过期，请重新预览。')
+  if (
+    values.json &&
+    (!values.apply || (!plan.changes.length && !plan.tracking))
+  )
+    return print(plan)
   if (!values.json) printPlan(plan)
   if (
     !values.apply ||
-    !plan.changes.length ||
+    (!plan.changes.length && !plan.tracking) ||
     !(await confirm('应用列出的同步变更？'))
   )
     return
@@ -320,6 +366,9 @@ export async function handleDistributeCommand(ctx: CliContext) {
     from: resolve(values.from),
     targetId,
     overwrite: values.overwrite,
+    preferComponents: values['prefer-component'],
+    cleanDuplicates: values['clean-duplicates'],
+    cleanShared: values['clean-shared'],
   }
   const plan = await run('preview-bundle', request)
   if (!values.json) {

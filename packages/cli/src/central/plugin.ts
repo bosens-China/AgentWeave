@@ -10,6 +10,7 @@ export { discoverResources, readPlugin } from './plugin-discover.js'
 
 export const nativeManifests = {
   codex: ['.codex-plugin/plugin.json'],
+  copilot: ['.plugin/plugin.json', '.github/plugin/plugin.json'],
   claude: ['.claude-plugin/plugin.json'],
   cursor: ['.cursor-plugin/plugin.json'],
   antigravity: [
@@ -180,8 +181,17 @@ function readManifest(
       if (manifest) return { manifest, format }
     }
   }
-  if (preferredFormat === 'antigravity' && root && validResourceId(root.name))
-    return { manifest: root, format: 'antigravity' }
+  if (preferredFormat === 'copilot' && files['.claude-plugin/plugin.json'])
+    return {
+      manifest: jsonAt(files, '.claude-plugin/plugin.json')!,
+      format: 'claude',
+    }
+  if (
+    (preferredFormat === 'copilot' || preferredFormat === 'antigravity') &&
+    root &&
+    validResourceId(root.name)
+  )
+    return { manifest: root, format: preferredFormat }
   return null
 }
 

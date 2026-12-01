@@ -43,7 +43,9 @@ export function PlatformDots({
   hasSyncStatuses: boolean
   onPickTarget: (targetId?: string) => void
 }) {
-  const supported = targets.filter((t) => t.kinds.includes(resource.kind))
+  const supported = targets.filter((t) =>
+    (t.deliveryKinds ?? t.kinds).includes(resource.kind),
+  )
   if (!supported.length) return null
   if (syncChecking && !hasSyncStatuses)
     return <Spin size="small" className="opacity-60" />
@@ -60,7 +62,9 @@ export function PlatformDots({
       ? `与插件 ${conflict.join('、')} 版本不同`
       : provided?.length && status === 'synced'
         ? `由插件 ${provided.join('、')} 提供`
-        : statusText[status]
+        : entry?.details?.[key]?.sharedPath
+          ? '已通过共享目录提供 · ' + entry.details[key].sharedPath
+          : statusText[status]
     return { target, status, reason, label }
   })
   const sorted =

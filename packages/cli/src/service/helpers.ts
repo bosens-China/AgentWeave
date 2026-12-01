@@ -212,17 +212,18 @@ export async function computeSyncStatuses({
     detected.map(async (target): Promise<TargetSyncStatus> => {
       const profile = profiles.find((p) => p.targetId === target.id)
       const supportedResources = resources.filter((r) =>
-        target.kinds.includes(r.kind),
+        (target.deliveryKinds ?? target.kinds).includes(r.kind),
       )
       try {
         const opts = { home, targetId: target.id, baselines, resources }
         const { plan, skipped } = await inspectSyncPlan({
           ...opts,
-          kinds: target.kinds,
+          kinds: target.deliveryKinds ?? target.kinds,
         })
         const drift =
           profile &&
-          (profile.kinds.length === target.kinds.length
+          (profile.kinds.length ===
+          (target.deliveryKinds ?? target.kinds).length
             ? plan
             : (await inspectSyncPlan({ ...opts, kinds: profile.kinds })).plan)
         const changesByKey = new Map<
@@ -254,6 +255,9 @@ export async function computeSyncStatuses({
           const overwritten = changesByKey.get(key)?.overwrite
           const plugins = pluginConflicts[key] ?? providedByPlugin[key] ?? []
           const detail: TargetSyncDetail = {
+            ...(plan.sharedSkills?.[key] && {
+              sharedPath: plan.sharedSkills[key],
+            }),
             ...(overwritten
               ? { action: 'overwrite', path: overwritten }
               : added
@@ -262,6 +266,16 @@ export async function computeSyncStatuses({
             ...(plugins.length > 0 && { plugins }),
           }
           if (Object.keys(detail).length > 0) details[key] = detail
+          if (resource.kind === 'plugin') {
+            const delivery = plan.deliveries?.find((d) => d.key === key)
+            statuses[key] = delivery?.status ?? 'error'
+            if (statuses[key] === 'error')
+              errors[key] =
+                skipped[key] ??
+                delivery?.items.find((i) => i.reason)?.reason ??
+                '无法交付此插件'
+            continue
+          }
           if (Object.hasOwn(skipped, key)) {
             statuses[key] = 'error'
             errors[key] = skipped[key]
