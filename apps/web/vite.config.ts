@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import UnoCSS from 'unocss/vite'
@@ -9,6 +10,11 @@ const muted = 'var(--ant-color-text-secondary)'
 
 export default defineConfig({
   plugins: [
+    tanstackRouter({
+      target: 'react',
+      autoCodeSplitting: true,
+      enableRouteTreeFormatting: false,
+    }),
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     UnoCSS({

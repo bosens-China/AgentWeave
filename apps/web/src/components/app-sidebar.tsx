@@ -12,7 +12,7 @@ import type {
   ResourceKind,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import type { AppRoute } from '../hooks/use-app-route'
+import type { AppRoute, NavDestination } from '../hooks/use-app-route'
 import { kindOptions, resourceKinds } from '../lib/resource-kinds'
 import { resourceKey } from '../lib/api'
 import { BrandLogo } from './brand-logo'
@@ -66,7 +66,7 @@ export function AppSidebar({
   data: Overview | null
   syncStatuses: TargetSyncStatus[]
   githubStatus: GithubStatus[]
-  onNavigate: (to: string) => void
+  onNavigate: (destination: NavDestination) => void
 }) {
   const kindCounts = new Map<ResourceKind, number>()
   for (const resource of data?.resources ?? [])
@@ -86,7 +86,9 @@ export function AppSidebar({
       <div className="h-14 px-4 flex items-center gap-2.5 shrink-0">
         <button
           type="button"
-          onClick={() => onNavigate('/resources?kind=skill')}
+          onClick={() =>
+            onNavigate({ to: '/resources', search: { kind: 'skill' } })
+          }
           className="inline-flex items-center gap-2.5 border-0 bg-transparent p-0 cursor-pointer"
         >
           <BrandLogo size={24} />
@@ -117,7 +119,9 @@ export function AppSidebar({
                     </span>
                   ) : null
                 }
-                onClick={() => onNavigate(`/resources?kind=${value}`)}
+                onClick={() =>
+                  onNavigate({ to: '/resources', search: { kind: value } })
+                }
               />
             )
           })}
@@ -173,9 +177,7 @@ export function AppSidebar({
                     ) : null
                   }
                   onClick={() =>
-                    onNavigate(
-                      `/agents?target=${encodeURIComponent(target.id)}`,
-                    )
+                    onNavigate({ to: '/agents', search: { target: target.id } })
                   }
                 />
               )
@@ -196,7 +198,7 @@ export function AppSidebar({
                 <span className="inline-block size-2 rounded-full bg-[#4f46e5]" />
               ) : null
             }
-            onClick={() => onNavigate('/local')}
+            onClick={() => onNavigate({ to: '/local' })}
           />
           <NavButton
             active={route.section === 'github'}
@@ -211,7 +213,7 @@ export function AppSidebar({
                 </span>
               ) : null
             }
-            onClick={() => onNavigate('/github')}
+            onClick={() => onNavigate({ to: '/github' })}
           />
         </div>
       </nav>
@@ -221,7 +223,7 @@ export function AppSidebar({
           active={route.section === 'settings'}
           icon={<SettingOutlined />}
           label="设置"
-          onClick={() => onNavigate('/settings')}
+          onClick={() => onNavigate({ to: '/settings' })}
         />
         {shortWorkspace && (
           <Tooltip title={`中央仓库目录：${data?.workspacePath}`}>

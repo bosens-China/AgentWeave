@@ -64,7 +64,7 @@ test('an undeliverable resource is separate from pending changes', () => {
   const sidebar = renderToStaticMarkup(
     <AppSidebar
       data={data}
-      route={{ section: 'agent', targetId: 'pi', explicit: true }}
+      route={{ section: 'agent', targetId: 'pi' }}
       syncStatuses={[status]}
       githubStatus={[]}
       onNavigate={noop}

@@ -22,7 +22,7 @@
     "typecheck": "tsc --noEmit && pnpm -r run typecheck",
     "lint": "eslint .",
     "test": "vitest run",
-    "format": "prettier --write apps packages scripts docs README.md package.json pnpm-workspace.yaml tsconfig.json vitest.config.ts --ignore-path .gitignore",
+    "format": "prettier --write apps packages scripts docs README.md package.json pnpm-workspace.yaml tsconfig.json vitest.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
     "pack:cli": "pnpm --filter agentweave-cli pack --pack-destination dist"
   },
   "devDependencies": {
@@ -32,6 +32,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.14.0",
+    "jsdom": "^31.0.1",
     "lint-staged": "16.4.0",
     "prettier": "3.8.2",
     "tsx": "^4.23.15",
@@ -42,7 +43,7 @@
   "lint-staged": {
     "*.{js,mjs,ts,tsx}": [
       "prettier --write",
-      "eslint --max-warnings 0"
+      "eslint --max-warnings 0 --no-warn-ignored"
     ],
     "*.{css,html,json,md}": "prettier --write"
   },

@@ -11,6 +11,7 @@ export default tseslint.config(
       '**/node_modules/**',
       'docs/.vitepress/cache/**',
       'docs/.vitepress/dist/**',
+      'apps/web/src/routeTree.gen.ts',
     ],
   },
   js.configs.recommended,
@@ -34,6 +35,12 @@ export default tseslint.config(
         'warn',
         { allowConstantExport: true },
       ],
+    },
+  },
+  {
+    files: ['apps/web/src/routes/**/*.{ts,tsx}'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
     },
   },
   {

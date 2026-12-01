@@ -1,124 +1,72 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type {
-  ApiAction,
-  GithubStatus,
-  Overview,
-  TargetSyncStatus,
-} from '@agentweave/protocol'
+import { useCallback, useEffect, useRef } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { Overview } from '@agentweave/protocol'
 import { errorMessage, request, onWorkspaceChange } from '../lib/api'
-
-function useDependentQuery<T>(
-  action: ApiAction,
-  dep: Overview | null,
-  enabled: boolean,
-) {
-  const [refresh, setRefresh] = useState(0)
-  const [state, setState] = useState<{
-    dep: Overview | null
-    refresh: number
-    rows: T[]
-    error: string
-  }>({ dep: null, refresh: -1, rows: [], error: '' })
-
-  useEffect(() => {
-    if (!enabled || !dep) return undefined
-    const controller = new AbortController()
-    request(action, {}, controller.signal)
-      .then((rows) => {
-        if (!controller.signal.aborted)
-          setState({ dep, refresh, rows: rows as T[], error: '' })
-      })
-      .catch((issue) => {
-        if (!controller.signal.aborted)
-          setState((previous) => ({
-            dep,
-            refresh,
-            rows: previous.rows,
-            error: errorMessage(issue),
-          }))
-      })
-    return () => controller.abort()
-  }, [action, dep, enabled, refresh])
-
-  const checking = enabled && (state.dep !== dep || state.refresh !== refresh)
-  return {
-    rows: enabled ? state.rows : [],
-    checking,
-    error: enabled && !checking ? state.error : '',
-    reload: useCallback(() => setRefresh((n) => n + 1), []),
-  }
-}
 
 export function useWorkspaceData(
   onInitialLoaded?: (snapshot: Overview) => void,
 ) {
-  const [data, setData] = useState<Overview | null>(null)
-  const [error, setError] = useState('')
-  const [checking, setChecking] = useState(true)
-  const overviewRevision = useRef(0)
-  const initialCallbackRef = useRef(onInitialLoaded)
+  const client = useQueryClient()
+  const overview = useQuery({
+    queryKey: ['overview'],
+    queryFn: ({ signal }) => request('overview', { checkDrift: false }, signal),
+  })
+  const data = overview.data ?? null
+  const hasSources = Boolean(data?.sources.length)
+  const hasTargets = Boolean(data?.targets.some((target) => target.detected))
+  const github = useQuery({
+    queryKey: ['check-github'],
+    queryFn: ({ signal }) => request('check-github', {}, signal),
+    enabled: hasSources,
+  })
+  const sync = useQuery({
+    queryKey: ['sync-status'],
+    queryFn: ({ signal }) => request('sync-status', {}, signal),
+    enabled: hasTargets,
+  })
+  const callbackRef = useRef(onInitialLoaded)
   useEffect(() => {
-    initialCallbackRef.current = onInitialLoaded
+    callbackRef.current = onInitialLoaded
   }, [onInitialLoaded])
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    const revision = ++overviewRevision.current
-    setChecking(true)
-    setError('')
-    try {
-      const snapshot = await request('overview', { checkDrift: false }, signal)
-      if (!signal?.aborted && revision === overviewRevision.current) {
-        setData(snapshot)
-        initialCallbackRef.current?.(snapshot)
-      }
-    } catch (issue) {
-      if (
-        !(issue instanceof Error && issue.name === 'AbortError') &&
-        revision === overviewRevision.current
-      )
-        setError(errorMessage(issue))
-    } finally {
-      if (!signal?.aborted && revision === overviewRevision.current)
-        setChecking(false)
-    }
-  }, [])
-
   useEffect(() => {
-    const controller = new AbortController()
-    const reload = () => {
-      void load(controller.signal)
-    }
-    const unsubscribe = onWorkspaceChange(reload)
-    reload()
-    return () => {
-      unsubscribe()
-      controller.abort()
-    }
-  }, [load])
+    if (data) callbackRef.current?.(data)
+  }, [data])
 
-  const github = useDependentQuery<GithubStatus>(
-    'check-github',
-    data,
-    Boolean(data?.sources.length),
-  )
-  const syncStatus = useDependentQuery<TargetSyncStatus>(
-    'sync-status',
-    data,
-    Boolean(data?.targets.some((t) => t.detected)),
+  const refreshOverview = overview.refetch
+  const load = useCallback(async () => {
+    await client.cancelQueries({ queryKey: ['overview'], exact: true })
+    const result = await refreshOverview({ cancelRefetch: true })
+    if (result.isSuccess) {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['check-github'] }),
+        client.invalidateQueries({ queryKey: ['sync-status'] }),
+      ])
+    }
+  }, [client, refreshOverview])
+  useEffect(
+    () =>
+      onWorkspaceChange(() => {
+        void load()
+      }),
+    [load],
   )
 
   return {
     data,
-    error,
-    checking,
+    error: overview.error ? errorMessage(overview.error) : '',
+    checking: overview.isFetching,
     load,
-    githubStatus: github.rows,
-    githubChecking: github.checking,
-    githubError: github.error,
-    checkGithub: github.reload,
-    syncStatuses: syncStatus.rows,
-    syncChecking: syncStatus.checking,
-    syncError: syncStatus.error,
-    checkSync: syncStatus.reload,
+    githubStatus: hasSources ? (github.data ?? []) : [],
+    githubChecking: hasSources && github.isFetching,
+    githubError: hasSources && github.error ? errorMessage(github.error) : '',
+    checkGithub: () => {
+      void github.refetch()
+    },
+    syncStatuses: hasTargets ? (sync.data ?? []) : [],
+    syncChecking: hasTargets && sync.isFetching,
+    syncError: hasTargets && sync.error ? errorMessage(sync.error) : '',
+    checkSync: () => {
+      void sync.refetch()
+    },
   }
 }

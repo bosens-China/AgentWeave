@@ -98,7 +98,7 @@ export function AgentDetailPage({
   )
 
   return (
-    <div className="w-full flex flex-col gap-5">
+    <div className="w-full flex flex-col gap-5 lg:flex-1 lg:min-h-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <Segmented<StatusTab>
@@ -281,7 +281,7 @@ export function AgentDetailPage({
           />
         </div>
       ) : (
-        <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] max-h-[calc(100vh-250px)] overflow-y-auto">
+        <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
           {visible.map(({ resource, key, status }, index) => {
             const meta = data.resourceMeta[key]
             return (

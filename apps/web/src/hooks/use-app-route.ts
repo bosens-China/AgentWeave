@@ -1,132 +1,74 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
+import {
+  useBlocker,
+  useMatch,
+  useNavigate,
+  useRouter,
+} from '@tanstack/react-router'
 import type { ResourceKind } from '@agentweave/protocol'
-import { resourceKinds } from '../lib/resource-kinds'
 
 export type AppRoute =
-  | { section: 'resources'; kind: ResourceKind; explicit: boolean }
-  | { section: 'agent'; targetId: string | null; explicit: boolean }
-  | { section: 'local'; explicit: boolean }
-  | { section: 'github'; explicit: boolean }
-  | { section: 'settings'; explicit: boolean }
+  | { section: 'resources'; kind: ResourceKind }
+  | { section: 'agent'; targetId: string | null }
+  | { section: 'local' | 'github' | 'settings' }
 
-function validKind(value: string | null): ResourceKind {
-  if (value && Object.hasOwn(resourceKinds, value)) return value as ResourceKind
-  return 'skill'
-}
-
-export function parseRoute(pathname: string, search: string): AppRoute {
-  const segment = pathname.replace(/^\/+|\/+$/g, '')
-  const params = new URLSearchParams(search)
-  const explicit = segment !== ''
-  if (segment === 'local') return { section: 'local', explicit }
-  if (segment === 'github') return { section: 'github', explicit }
-  if (segment === 'settings') return { section: 'settings', explicit }
-  if (segment === 'agents')
-    return { section: 'agent', targetId: params.get('target'), explicit }
-  return {
-    section: 'resources',
-    kind: validKind(params.get('kind')),
-    explicit,
-  }
-}
-
-function readView() {
-  return parseRoute(window.location.pathname, window.location.search)
-}
-
-function currentPath() {
-  return `${window.location.pathname}${window.location.search}`
-}
+export type NavDestination =
+  | { to: '/resources'; search: { kind: ResourceKind } }
+  | { to: '/agents'; search: { target: string } }
+  | { to: '/local' | '/github' | '/settings' }
 
 export function useAppRoute(confirmDiscard: () => Promise<boolean>) {
-  const [route, setRoute] = useState<AppRoute>(readView)
-  const localDirty = useRef(false)
-  const activeRoute = useRef(currentPath())
-  const historyIndex = useRef(0)
+  const router = useRouter()
+  const navigateRouter = useNavigate()
+  const agent = useMatch({ from: '/agents', shouldThrow: false })
+  const resources = useMatch({ from: '/resources', shouldThrow: false })
+  const index = useMatch({ from: '/', shouldThrow: false })
+  const local = useMatch({ from: '/local', shouldThrow: false })
+  const github = useMatch({ from: '/github', shouldThrow: false })
+  const settings = useMatch({ from: '/settings', shouldThrow: false })
+  const route: AppRoute = agent
+    ? { section: 'agent', targetId: agent.search.target ?? null }
+    : local
+      ? { section: 'local' }
+      : github
+        ? { section: 'github' }
+        : settings
+          ? { section: 'settings' }
+          : {
+              section: 'resources',
+              kind: resources?.search.kind ?? index?.search.kind ?? 'skill',
+            }
+  const [localDirty, setLocalDirty] = useState(false)
   const onboardingChecked = useRef(false)
 
+  useBlocker({
+    shouldBlockFn: async ({ next }) => {
+      if (!localDirty || next.pathname.replace(/\/+$/, '') === '/local')
+        return false
+      const confirmed = await confirmDiscard()
+      if (confirmed) setLocalDirty(false)
+      return !confirmed
+    },
+    enableBeforeUnload: localDirty,
+  })
   const handleInitialLoaded = useCallback(
     (snapshot: { initialized: boolean }) => {
       if (onboardingChecked.current) return
       onboardingChecked.current = true
-      const current = readView()
-      if (!current.explicit && !snapshot.initialized) {
-        window.history.replaceState(
-          { ...window.history.state, awIndex: historyIndex.current },
-          '',
-          '/local',
-        )
-        activeRoute.current = '/local'
-        setRoute(parseRoute('/local', ''))
-      }
+      if (router.state.location.pathname === '/' && !snapshot.initialized)
+        void navigateRouter({ to: '/local', replace: true })
     },
-    [],
+    [router, navigateRouter],
   )
-
   const navigate = useCallback(
-    async (to: string) => {
-      const url = new URL(to, window.location.origin)
-      const destination = `${url.pathname}${url.search}`
-      if (destination === activeRoute.current) return
-      const next = parseRoute(url.pathname, url.search)
-      if (localDirty.current && next.section !== 'local') {
-        if (!(await confirmDiscard())) return
-        localDirty.current = false
-      }
-      historyIndex.current += 1
-      window.history.pushState(
-        { ...window.history.state, awIndex: historyIndex.current },
-        '',
-        destination,
-      )
-      activeRoute.current = destination
-      setRoute(next)
+    (destination: NavDestination) => {
+      if (destination.to === '/resources')
+        return navigateRouter({ to: '/resources', search: destination.search })
+      if (destination.to === '/agents')
+        return navigateRouter({ to: '/agents', search: destination.search })
+      return navigateRouter({ to: destination.to })
     },
-    [confirmDiscard],
+    [navigateRouter],
   )
-
-  useEffect(() => {
-    window.history.replaceState(
-      { ...window.history.state, awIndex: historyIndex.current },
-      '',
-    )
-    async function updateView(event: PopStateEvent) {
-      const destination = currentPath()
-      if (destination === activeRoute.current) return
-      const targetIndex =
-        typeof event.state?.awIndex === 'number'
-          ? event.state.awIndex
-          : historyIndex.current
-      const delta = targetIndex - historyIndex.current
-      const next = readView()
-      if (localDirty.current && next.section !== 'local') {
-        if (!(await confirmDiscard())) {
-          if (delta !== 0) window.history.go(-delta)
-          return
-        }
-        localDirty.current = false
-      }
-      historyIndex.current = targetIndex
-      activeRoute.current = destination
-      setRoute(next)
-    }
-    function preventUnload(event: BeforeUnloadEvent) {
-      if (localDirty.current) event.preventDefault()
-    }
-    window.addEventListener('popstate', updateView)
-    window.addEventListener('beforeunload', preventUnload)
-    return () => {
-      window.removeEventListener('popstate', updateView)
-      window.removeEventListener('beforeunload', preventUnload)
-    }
-  }, [confirmDiscard])
-
-  return {
-    route,
-    setLocalDirty: useCallback((dirty: boolean) => {
-      localDirty.current = dirty
-    }, []),
-    handleInitialLoaded,
-    navigate,
-  }
+  return { route, setLocalDirty, handleInitialLoaded, navigate }
 }
