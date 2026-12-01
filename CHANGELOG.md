@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/bosens-China/AgentWeave/compare/v0.3.0...v0.4.0) (2026-12-01)
+
+
+### Features
+
+* 完善 MCP 适配与同步状态预览 ([df233a8](https://github.com/bosens-China/AgentWeave/commit/df233a84158a9a1b57659145744b2c3941a26c56))
+
 ## [0.3.0](https://github.com/bosens-China/AgentWeave/compare/v0.2.0...v0.3.0) (2026-12-01)
 
 
