@@ -310,3 +310,13 @@ export interface Api {
 }
 
 export type ApiAction = keyof Api
+
+export type SocketRequest = {
+  id: string
+  action: ApiAction
+  payload: Api[ApiAction]['request']
+}
+export type SocketResponse =
+  | { id: string; result: unknown }
+  | { id: string; error: string }
+  | { event: 'workspace-changed' }

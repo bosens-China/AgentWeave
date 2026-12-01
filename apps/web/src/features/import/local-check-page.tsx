@@ -42,7 +42,9 @@ export function LocalCheckPage({
   const [selectedKind, setSelectedKind] = useState<ResourceKind | null>(null)
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
-  const { scan, error, loading, refresh, setScan } = useLocalScan()
+  const { scan, error, loading, refresh, setScan } = useLocalScan(
+    dirty || saving,
+  )
   const candidates = scan?.candidates ?? []
   const defaultKind =
     kindOptions.find(

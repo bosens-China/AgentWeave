@@ -1,6 +1,8 @@
 import type { HttpBindings } from '@hono/node-server'
-import type { Context } from 'hono'
-import { errorCode } from './errors.js'
+import { WebSocketServer, WebSocket } from 'ws'
+import type { SocketResponse } from '@agentweave/protocol'
+import { object } from './adapters/files.js'
+import { errorMessage, errorCode } from './errors.js'
 import { once } from 'node:events'
 import { extname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -10,7 +12,6 @@ import { Hono } from 'hono'
 import { RequestError } from './service/index.js'
 
 type ServerEnv = { Bindings: HttpBindings }
-type ServerContext = Context<ServerEnv>
 
 const hostname = '127.0.0.1'
 const devUiUrl = `http://${hostname}:5173`
@@ -41,35 +42,15 @@ const securityHeaders = {
   ].join('; '),
 }
 
-function localHosts(c: ServerContext) {
-  const port = c.env.incoming.socket.localPort
+function localHosts(port: number | undefined) {
   return [`${hostname}:${port}`, `localhost:${port}`]
 }
 
-async function readJson(c: ServerContext, limit: number): Promise<unknown> {
-  const tooLarge = `请求过大，最大允许 ${limit / (1024 * 1024)} MiB。`
-  if (Number(c.req.header('content-length')) > limit)
-    throw new RequestError(tooLarge, 413)
-  const chunks: Uint8Array[] = []
-  let size = 0
-  const body = c.req.raw.body
-  if (body) {
-    // 超限时先返回 413，再由 Node 适配器清理未读的请求体。
-    for await (const chunk of body.values({ preventCancel: true })) {
-      size += chunk.byteLength
-      if (size > limit) throw new RequestError(tooLarge, 413)
-      chunks.push(chunk)
-    }
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
-  } catch {
-    throw new RequestError('请求的 JSON 格式有误。')
-  }
-}
-
 export async function startServer(
-  service: { run: (action: string, body: unknown) => Promise<unknown> },
+  service: {
+    run: (action: string, body: unknown) => Promise<unknown>
+    watchChanges: (changed: () => void) => Promise<() => void>
+  },
   { port = 10107, dev = false, uiRoot = defaultUiRoot } = {},
 ) {
   const app = new Hono<ServerEnv>()
@@ -78,56 +59,23 @@ export async function startServer(
     c.header('Cache-Control', 'no-store')
     if (error instanceof RequestError)
       return c.json({ error: error.message }, error.status)
-    if (errorCode(error) === 'ELOCKED')
-      return c.json(
-        { error: '另一个 AgentWeave 操作正在进行，请稍后重试。' },
-        409,
-      )
     return c.json({ error: error.message }, 400)
   })
 
   app.use('*', (c, next) => {
     for (const [name, value] of Object.entries(securityHeaders))
       c.header(name, value)
-    if (!localHosts(c).includes(c.req.header('host') ?? ''))
+    const hosts = localHosts(c.env.incoming.socket.localPort)
+    if (!hosts.includes(c.req.header('host') ?? ''))
       throw new RequestError('只接受本机请求。', 403)
+    const connections = hosts.map((host) => 'ws://' + host).join(' ')
+    c.header(
+      'Content-Security-Policy',
+      securityHeaders['Content-Security-Policy'] +
+        "; connect-src 'self' " +
+        connections,
+    )
     return next()
-  })
-
-  app.use('/api/*', (c, next) => {
-    if (!new URL(c.req.url).pathname.startsWith('/api/')) return next()
-    c.header('Cache-Control', 'no-store')
-    if (c.req.method !== 'POST')
-      throw new RequestError('此接口需要 POST 请求。', 405)
-    const origins = localHosts(c).map((host) => `http://${host}`)
-    if (dev) origins.push(devUiUrl, 'http://localhost:5173')
-    if (
-      !origins.includes(c.req.header('origin') ?? '') ||
-      c.req.header('sec-fetch-site') === 'cross-site'
-    )
-      throw new RequestError('请从 AgentWeave 本地界面操作。', 403)
-    if (
-      c.req.header('content-type')?.split(';')[0].trim() !== 'application/json'
-    )
-      throw new RequestError('请求需要使用 JSON 格式。', 415)
-    return next()
-  })
-
-  app.post('/api/*', async (c) => {
-    const { pathname } = new URL(c.req.url)
-    if (!pathname.startsWith('/api/'))
-      throw new RequestError('请求方法不受支持。', 405)
-    const action = pathname.slice('/api/'.length)
-    const body = await readJson(
-      c,
-      ['save-resource', 'save-scan-source'].includes(action)
-        ? maxSaveBodyBytes
-        : maxBodyBytes,
-    )
-    const value = await service.run(action, body)
-    return c.body(JSON.stringify(value ?? null), 200, {
-      'Content-Type': 'application/json; charset=UTF-8',
-    })
   })
 
   const serveUi = dev ? undefined : serveStatic({ root: uiRoot })
@@ -164,13 +112,91 @@ export async function startServer(
     throw new RequestError('请求方法不受支持。', 405)
   })
 
+  const sockets = new WebSocketServer({
+    noServer: true,
+    maxPayload: maxSaveBodyBytes,
+    perMessageDeflate: false,
+  })
+  const stopWatching = await service.watchChanges(() => {
+    for (const ws of sockets.clients) send(ws, { event: 'workspace-changed' })
+  })
+  function send(ws: WebSocket, message: SocketResponse) {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message))
+  }
   const server = serve({
     fetch: app.fetch,
     port,
     hostname,
     overrideGlobalObjects: false,
   })
-  await once(server, 'listening')
+  server.on('upgrade', (request, socket, head) => {
+    const hosts = localHosts(request.socket.localPort)
+    const origins = hosts.map((host) => 'http://' + host)
+    if (dev) origins.push(devUiUrl, 'http://localhost:5173')
+    if (
+      request.url !== '/ws' ||
+      !hosts.includes(request.headers.host ?? '') ||
+      !origins.includes(request.headers.origin ?? '') ||
+      request.headers['sec-fetch-site'] === 'cross-site'
+    ) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    sockets.handleUpgrade(request, socket, head, (ws) => {
+      ws.on('error', () => ws.terminate())
+      ws.on('message', async (data, binary) => {
+        let id: string | undefined
+        try {
+          if (binary || !Buffer.isBuffer(data)) {
+            ws.close(1003, 'Text messages required')
+            return
+          }
+          const msg: unknown = JSON.parse(data.toString('utf8'))
+          if (
+            !object(msg) ||
+            typeof msg.id !== 'string' ||
+            !msg.id ||
+            msg.id.length > 128 ||
+            typeof msg.action !== 'string'
+          ) {
+            ws.close(1007, 'Invalid request')
+            return
+          }
+          id = msg.id
+          if (
+            data.length > maxBodyBytes &&
+            !['save-resource', 'save-scan-source'].includes(msg.action)
+          )
+            throw new RequestError('请求超过 32 MiB', 413)
+          const result = await service.run(msg.action, msg.payload)
+          send(ws, { id, result })
+        } catch (error) {
+          if (id === undefined) {
+            ws.close(1007, 'Invalid JSON')
+            return
+          }
+          send(ws, {
+            id,
+            error:
+              errorCode(error) === 'ELOCKED'
+                ? '另一个 AgentWeave 操作正在进行，请稍后重试。'
+                : errorMessage(error),
+          })
+        }
+      })
+    })
+  })
+  server.once('close', () => {
+    stopWatching()
+    sockets.close()
+  })
+  try {
+    await once(server, 'listening')
+  } catch (error) {
+    stopWatching()
+    sockets.close()
+    throw error
+  }
   const address = server.address()
   if (!address || typeof address === 'string')
     throw new Error('无法读取本机监听端口。')

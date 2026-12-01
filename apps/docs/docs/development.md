@@ -10,12 +10,12 @@ npm run setup
 
 ## Workspace 结构
 
-| 目录                | 内容                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------ |
-| `packages/cli`      | TypeScript CLI、Hono 本地 API 和 Agent 适配。开发时由 `tsx` 运行，发布时由 `tsdown` 构建。 |
-| `apps/web`          | React TSX 管理界面，由 Vite 构建，使用 UnoCSS 和 Ant Design 默认主题。                     |
-| `packages/protocol` | CLI 和网页共用的 API 类型。                                                                |
-| `apps/docs`         | 使用 Rspress 构建的文档站。Markdown 源文件位于 `apps/docs/docs`。                          |
+| 目录                | 内容                                                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `packages/cli`      | TypeScript CLI、本机 WebSocket 接口、静态网页服务和 Agent 适配。开发时由 `tsx` 运行，发布时由 `tsdown` 构建。 |
+| `apps/web`          | React TSX 管理界面，由 Vite 构建，使用 UnoCSS 和 Ant Design 默认主题。                                        |
+| `packages/protocol` | CLI 和网页共用的 API 类型。                                                                                   |
+| `apps/docs`         | 使用 Rspress 构建的文档站。Markdown 源文件位于 `apps/docs/docs`。                                             |
 
 ## 本地开发
 
@@ -26,11 +26,11 @@ pnpm install
 pnpm dev
 ```
 
-打开 [本地网页](http://127.0.0.1:5173)。Vite 在 `127.0.0.1:5173` 提供网页，并把 `/api` 请求转发给 `127.0.0.1:10107` 的 Hono。按 `Ctrl+C` 停止开发服务。需要分别启动时，可用 `pnpm dev:web` 和 `pnpm dev:api`。
+打开 [本地网页](http://127.0.0.1:5173)。Vite 在 `127.0.0.1:5173` 提供网页，并将 `/ws` WebSocket 连接转发到 `127.0.0.1:10107`。按 `Ctrl+C` 停止开发服务。需要分别启动时，可用 `pnpm dev:web` 和 `pnpm dev:api`。
 
 ### CLI 和网页
 
-CLI 与 Hono 共用 `packages/cli/src/service.ts` 的业务入口。CLI 解析命令参数并显示结果，Hono 解析 HTTP 请求并返回 JSON。资源校验、仓库存取、导入和分发规则都由共享业务层处理。
+CLI 直接调用 `packages/cli/src/service/index.ts`。网页在同源的 `/ws` 上调用同一组操作，按请求 ID 匹配结果或错误。HTTP 提供页面和静态文件。同一仓库发生 CLI 或网页操作后，服务通过连接推送 `workspace-changed`，已打开的网页重新读取状态。连接恢复时网页也会刷新。中断时未收到结果的写操作需要核对后手动重试。
 
 ```sh
 pnpm cli --help

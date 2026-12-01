@@ -5,7 +5,7 @@ import type {
   Overview,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import { errorMessage, request } from '../lib/api'
+import { errorMessage, request, onWorkspaceChange } from '../lib/api'
 
 function useDependentQuery<T>(
   action: ApiAction,
@@ -69,6 +69,7 @@ export function useWorkspaceData(
       const snapshot = await request('overview', { checkDrift: false }, signal)
       if (!signal?.aborted && revision === overviewRevision.current) {
         setData(snapshot)
+        initialCallbackRef.current?.(snapshot)
       }
     } catch (issue) {
       if (
@@ -84,30 +85,16 @@ export function useWorkspaceData(
 
   useEffect(() => {
     const controller = new AbortController()
-    const revision = ++overviewRevision.current
-    request('overview', { checkDrift: false }, controller.signal)
-      .then((snapshot) => {
-        if (
-          !controller.signal.aborted &&
-          revision === overviewRevision.current
-        ) {
-          setData(snapshot)
-          initialCallbackRef.current?.(snapshot)
-        }
-      })
-      .catch((issue) => {
-        if (
-          !(issue instanceof Error && issue.name === 'AbortError') &&
-          revision === overviewRevision.current
-        )
-          setError(errorMessage(issue))
-      })
-      .finally(() => {
-        if (!controller.signal.aborted && revision === overviewRevision.current)
-          setChecking(false)
-      })
-    return () => controller.abort()
-  }, [])
+    const reload = () => {
+      void load(controller.signal)
+    }
+    const unsubscribe = onWorkspaceChange(reload)
+    reload()
+    return () => {
+      unsubscribe()
+      controller.abort()
+    }
+  }, [load])
 
   const github = useDependentQuery<GithubStatus>(
     'check-github',

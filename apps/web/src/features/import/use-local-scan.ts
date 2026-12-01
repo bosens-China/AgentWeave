@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ResourceKind, Scan } from '@agentweave/protocol'
-import { errorMessage, request } from '../../lib/api'
+import { errorMessage, request, onWorkspaceChange } from '../../lib/api'
 
 function localKey(targetId: string, kind: ResourceKind, resourceId: string) {
   return JSON.stringify([targetId, kind, resourceId])
@@ -53,7 +53,7 @@ function keepRecentChanges(previous: Scan | null, next: Scan): Scan {
   }
 }
 
-export function useLocalScan() {
+export function useLocalScan(dirty: boolean) {
   const [scan, setScan] = useState<Scan | null>(null)
   const [error, setError] = useState('')
   const [check, setCheck] = useState({ record: true })
@@ -64,8 +64,6 @@ export function useLocalScan() {
     request('scan', check, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return
-        if (!result.localChanges || !Array.isArray(result.targets))
-          throw new Error('本机服务版本过旧，请重启开发服务后重试。')
         setScan((previous) =>
           check.record ? result : keepRecentChanges(previous, result),
         )
@@ -80,6 +78,24 @@ export function useLocalScan() {
     return () => controller.abort()
   }, [check])
 
+  const refreshPending = useRef(false)
+  useEffect(
+    () =>
+      onWorkspaceChange(() => {
+        refreshPending.current = true
+        if (!dirty && settled === check) {
+          refreshPending.current = false
+          setCheck({ record: false })
+        }
+      }),
+    [dirty, settled, check],
+  )
+  useEffect(() => {
+    if (!dirty && settled === check && refreshPending.current) {
+      refreshPending.current = false
+      setCheck({ record: false })
+    }
+  }, [dirty, settled, check])
   const loading = settled !== check
   return {
     scan,

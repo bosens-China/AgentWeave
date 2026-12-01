@@ -5,7 +5,10 @@ import {
 import { installFixtureAgents } from './installed-fixture.js'
 import { execFileSync } from 'node:child_process'
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { request as httpRequest } from 'node:http'
+import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
+import { WebSocket } from 'ws'
+import type { SocketResponse } from '@agentweave/protocol'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
@@ -14,6 +17,54 @@ import { readNpmBundle } from '../central/npm-bundle.js'
 import { previewSync } from '../adapters/index.js'
 import { startServer } from '../server.js'
 import { createService } from '../service/index.js'
+
+async function connectSocket(
+  url: string,
+  origin: string | undefined = url,
+  path = '/ws',
+) {
+  const socket = new WebSocket(url.replace('http:', 'ws:') + path, { origin })
+  await once(socket, 'open')
+  return socket
+}
+
+function nextFrame(
+  socket: WebSocket,
+  matches: (frame: SocketResponse) => boolean,
+) {
+  return new Promise<SocketResponse>((resolve, reject) => {
+    function cleanup() {
+      socket.off('message', receive)
+      socket.off('close', closed)
+    }
+    function closed() {
+      cleanup()
+      reject(new Error('connection closed'))
+    }
+    function receive(data: Buffer) {
+      const frame = JSON.parse(data.toString()) as SocketResponse
+      if (matches(frame)) {
+        cleanup()
+        resolve(frame)
+      }
+    }
+    socket.on('message', receive)
+    socket.once('close', closed)
+  })
+}
+function rpc(
+  socket: WebSocket,
+  id: string,
+  action: string,
+  payload: unknown = {},
+) {
+  const response = nextFrame(
+    socket,
+    (frame) => 'id' in frame && frame.id === id,
+  )
+  socket.send(JSON.stringify({ id, action, payload }))
+  return response
+}
 
 const fixtureDirectories: string[] = []
 
@@ -145,15 +196,19 @@ describe('the local workflow', () => {
       Buffer.from(imported[0].files!['large.bin'], 'base64').byteLength,
     ).toBe(33 * 1024 * 1024)
     const { server, url } = await startServer(service, { port: 0 })
+    const socket = await connectSocket(url)
     try {
-      const response = await fetch(`${url}/api/save-resource`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', origin: url },
-        body: JSON.stringify({ resource: imported[0], replace: true }),
+      const { resourceRevisions } = await service.run('overview', {
+        checkDrift: false,
       })
-      expect(response.status).toBe(200)
-      await response.body?.cancel()
+      const response = await rpc(socket, 'save', 'save-resource', {
+        resource: imported[0],
+        replace: true,
+        revision: resourceRevisions['plugin:large'],
+      })
+      expect(response).toMatchObject({ result: { id: 'large' } })
     } finally {
+      socket.terminate()
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       )
@@ -525,98 +580,55 @@ describe('the local workflow', () => {
     }
   })
 
-  test('serves the JSON API only for local UI requests', async () => {
-    const { service } = await fixture()
+  test('uses a local WebSocket for concurrent commands and CLI change notifications', async () => {
+    const { service, home } = await fixture()
     const { server, url } = await startServer(service, { port: 0 })
+    const socket = await connectSocket(url)
     try {
-      const command = (
-        origin?: string,
-        contentType = 'application/json',
-        options: RequestInit & { duplex?: 'half' } = {},
-      ) =>
-        fetch(`${url}/api/import`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': contentType,
-            ...(origin && { Origin: origin }),
-          },
-          body: '{"selections":[]}',
-          ...options,
-        })
-      expect((await command('https://example.com')).status).toBe(403)
-      expect((await command(undefined)).status).toBe(403)
-      expect((await command(url, 'text/plain')).status).toBe(415)
-      for (const action of ['save-resource', 'save-scan-source']) {
-        const status = await new Promise<number | undefined>(
-          (resolve, reject) => {
-            const req = httpRequest(
-              `${url}/api/${action}`,
-              {
-                agent: false,
-                method: 'POST',
-                headers: {
-                  Origin: url,
-                  'Content-Type': 'application/json',
-                  'Content-Length': 128 * 1024 * 1024 + 1,
-                },
-              },
-              (response) => {
-                response.resume()
-                resolve(response.statusCode)
-              },
-            )
-            req.on('error', reject)
-            req.end()
-          },
-        )
-        expect(status).toBe(413)
-      }
-      const invalid = await command(url, 'application/json', { body: '{' })
-      expect(invalid.status).toBe(400)
-      expect(invalid.headers.get('cache-control')).toBe('no-store')
-      expect(await invalid.json()).toEqual({ error: '请求的 JSON 格式有误。' })
-      expect((await fetch(`${url}/api/import`)).status).toBe(405)
-      expect((await service.run('overview')).initialized).toBe(false)
-      const streamed = await command(url, 'application/json', {
-        duplex: 'half',
-        body: new ReadableStream({
-          start(controller) {
-            controller.enqueue(Buffer.from('{"selections":'))
-            controller.enqueue(Buffer.from('[]}'))
-            controller.close()
-          },
-        }),
-      })
-      expect(streamed.status).toBe(200)
-      expect((await service.run('overview')).initialized).toBe(true)
-
-      const fileImport = {
-        fromFile: true,
-        resource: {
-          kind: 'skill',
-          id: 'broken',
-          name: 'broken',
-          files: {
-            'SKILL.md': Buffer.from('---\nname: broken\n---\n').toString(
-              'base64',
-            ),
-          },
-        },
-      }
-      await expect(service.run('save-resource', fileImport)).rejects.toThrow(
-        'description',
+      await expect(connectSocket(url, '')).rejects.toThrow('403')
+      await expect(connectSocket(url, 'https://example.com')).rejects.toThrow(
+        '403',
       )
-      const rejected = await fetch(`${url}/api/save-resource`, {
-        method: 'POST',
-        headers: { Origin: url, 'Content-Type': 'application/json' },
-        body: JSON.stringify(fileImport),
+      await expect(connectSocket(url, url, '/other')).rejects.toThrow('403')
+      expect(
+        (await fetch(url + '/api/import', { method: 'POST' })).status,
+      ).toBe(405)
+      const [ok, failed] = await Promise.all([
+        rpc(socket, 'one', 'capabilities'),
+        rpc(socket, 'two', 'unknown'),
+      ])
+      expect(ok).toMatchObject({
+        id: 'one',
+        result: { version: expect.any(String) },
       })
-      expect(rejected.status).toBe(400)
-      expect(await rejected.json()).toMatchObject({
-        error: expect.stringContaining('description'),
-      })
-      expect((await service.run('overview')).resources).toEqual([])
+      expect(failed).toMatchObject({ id: 'two', error: expect.any(String) })
+      // The CLI is a separate process with no connection to this server.
+      const changed = nextFrame(
+        socket,
+        (frame) => 'event' in frame && frame.event === 'workspace-changed',
+      )
+      execFileSync(
+        fileURLToPath(
+          new URL('../../../../node_modules/.bin/tsx', import.meta.url),
+        ),
+        [
+          fileURLToPath(new URL('../cli.ts', import.meta.url)),
+          '--root',
+          join(home, 'AgentWeave'),
+          'init',
+          '--skip',
+        ],
+        { env: { ...process.env, HOME: home, USERPROFILE: home } },
+      )
+      await changed
+      expect(
+        await rpc(socket, 'three', 'overview', { checkDrift: false }),
+      ).toMatchObject({ result: { initialized: true } })
+      const closed = once(socket, 'close')
+      socket.send('{')
+      expect((await closed)[0]).toBe(1007)
     } finally {
+      socket.terminate()
       await new Promise((done) => server.close(done))
     }
   })

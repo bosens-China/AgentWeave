@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { stripVTControlCharacters } from 'node:util'
 import { errorMessage } from './errors.js'
-import { startServer } from './server.js'
 import { createService } from './service/index.js'
 import { createCliContext, help, openBrowser, parseCliArgs } from './cli-io.js'
 import { handleOverviewCommand } from './commands/status.js'
@@ -19,7 +18,8 @@ const { values, positionals } = parseCliArgs()
 
 async function main() {
   const [command, ...args] = positionals
-  const { run } = createService({ root: values.root })
+  const service = createService({ root: values.root })
+  const { run } = service
   const ctx = createCliContext(values, run)
 
   if (values.help || command === 'help') return ctx.print(help)
@@ -30,10 +30,11 @@ async function main() {
     const port = values.port === undefined ? 10107 : Number(values.port)
     if (!Number.isInteger(port) || port < 0 || port > 65535)
       throw new Error('端口必须是 0–65535 内的整数。')
-    const { url } = await startServer(
-      { run },
-      { port, dev: values.dev === true },
-    )
+    const { startServer } = await import('./server.js')
+    const { url } = await startServer(service, {
+      port,
+      dev: values.dev === true,
+    })
     ctx.print(url)
     if (command === 'ui' && !values['no-open']) openBrowser(url, ctx.print)
     return
