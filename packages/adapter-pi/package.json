@@ -1,0 +1,42 @@
+{
+  "name": "@agentweave/adapter-pi",
+  "version": "1.0.0",
+  "description": "Official AgentWeave platform adapter for Pi",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "peerDependencies": {
+    "@agentweave/core": "^0.1.0"
+  },
+  "devDependencies": {
+    "@agentweave/core": "workspace:*"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bosens-China/AgentWeave.git",
+    "directory": "packages/adapter-pi"
+  },
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "agentweave": {
+    "adapterApi": 1,
+    "platformVersion": ">=0.1.0"
+  },
+  "files": [
+    "index.ts",
+    "runtime.ts",
+    "shared.ts",
+    "README.md"
+  ]
+}

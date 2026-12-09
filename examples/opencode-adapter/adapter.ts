@@ -1,6 +1,7 @@
-import { defineAdapter } from '@agentweave/core'
+import { ADAPTER_API_VERSION, defineAdapter } from '@agentweave/core'
 
 export default defineAdapter({
+  apiVersion: ADAPTER_API_VERSION,
   id: 'opencode',
   name: 'OpenCode',
   root: '~/.config/opencode',

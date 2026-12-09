@@ -13,7 +13,8 @@ import {
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
-const testedVersion = '0.1.0'
+const cliPackages = ['@agentweave/cli', 'agentweave-cli']
+const testedPackage = 'agentweave-cli@0.1.0'
 const feature = 'distribute-npm-bundle'
 const bundle = fileURLToPath(new URL('../', import.meta.url))
 const { values, positionals } = parseArgs({
@@ -49,13 +50,15 @@ function compatible(candidate) {
 }
 
 function localInstallation() {
-  try {
-    const require = createRequire(join(process.cwd(), 'package.json'))
-    const pkg = require.resolve('agentweave-cli/package.json')
-    return [process.execPath, join(dirname(pkg), 'dist/cli.mjs')]
-  } catch {
-    return undefined
-  }
+  const require = createRequire(join(process.cwd(), 'package.json'))
+  return cliPackages.flatMap((name) => {
+    try {
+      const pkg = require.resolve(`${name}/package.json`)
+      return [[process.execPath, join(dirname(pkg), 'dist/cli.mjs')]]
+    } catch {
+      return []
+    }
+  })
 }
 
 function findAgentWeave() {
@@ -66,18 +69,18 @@ function findAgentWeave() {
       throw new Error('指定的 AgentWeave 不支持 npm 包分发接口 v1。')
     return command
   }
-  const candidates = [localInstallation()]
+  const candidates = localInstallation()
   for (const path of (process.env.PATH ?? '')
     .split(delimiter)
     .filter(isAbsolute)) {
-    const command =
+    const commands =
       process.platform === 'win32'
-        ? [
+        ? cliPackages.map((name) => [
             process.execPath,
-            join(path, 'node_modules', 'agentweave-cli', 'dist', 'cli.mjs'),
-          ]
-        : [join(path, 'agentweave')]
-    if (existsSync(command.at(-1))) candidates.push(command)
+            join(path, 'node_modules', name, 'dist', 'cli.mjs'),
+          ])
+        : [[join(path, 'agentweave')]]
+    candidates.push(...commands.filter((command) => existsSync(command.at(-1))))
   }
   const installed = candidates.find(
     (candidate) => candidate && compatible(candidate),
@@ -85,7 +88,7 @@ function findAgentWeave() {
   if (installed) return installed
   if (!values['with-npx'])
     throw new Error(
-      `未找到兼容的 AgentWeave。可安装 agentweave-cli@${testedVersion} 后重试，或加 --with-npx 允许 npm 下载这个版本。`,
+      `未找到兼容的 AgentWeave。可安装 ${testedPackage} 后重试，或加 --with-npx 允许 npm 下载这个版本。`,
     )
   const npm =
     basename(process.env.npm_execpath ?? '') === 'npm-cli.js'
@@ -95,14 +98,12 @@ function findAgentWeave() {
   const fallback = [
     ...command,
     '--yes',
-    `--package=agentweave-cli@${testedVersion}`,
+    `--package=${testedPackage}`,
     '--',
     'agentweave',
   ]
   if (!compatible(fallback))
-    throw new Error(
-      `agentweave-cli@${testedVersion} 无法运行或未通过兼容性检查。`,
-    )
+    throw new Error(`${testedPackage} 无法运行或未通过兼容性检查。`)
   return fallback
 }
 
