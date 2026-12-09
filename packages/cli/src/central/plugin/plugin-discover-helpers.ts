@@ -1,0 +1,249 @@
+import {
+  AGENTWEAVE_CONFIG_FILES,
+  AGENTWEAVE_SOURCE_DIR,
+  BUILD_MANIFEST_FILE,
+} from '@agentweave/core'
+import type {
+  BuildManifest,
+  ExternalAdapterConfig,
+  PluginFormat,
+  Resource,
+} from '@agentweave/protocol'
+import { posix } from 'node:path'
+import type { ExternalPluginDriver, Tree } from '../../adapters/types.js'
+import { jsonAt } from './plugin.js'
+
+export type ExternalDiscoverAdapter = {
+  config: ExternalAdapterConfig
+  pluginDriver?: ExternalPluginDriver
+}
+
+const CANONICAL_BUILD_ORDER = ['codex', 'claude', 'cursor', 'antigravity']
+
+export function isAgentWeaveSourceDir(directory: string): boolean {
+  if (directory === AGENTWEAVE_SOURCE_DIR) return true
+  if (directory.startsWith(`${AGENTWEAVE_SOURCE_DIR}/`)) {
+    // agentweave/<pluginName>
+    return directory.split('/').length === 2
+  }
+  // <pkg>/agentweave
+  return directory.endsWith(`/${AGENTWEAVE_SOURCE_DIR}`)
+}
+
+function hasAgentWeaveSource(files: Tree['files']): boolean {
+  return Object.keys(files).some((path) => {
+    if (posix.basename(path) !== 'plugin.json') return false
+    const dir = posix.dirname(path)
+    return dir !== '.' && isAgentWeaveSourceDir(dir)
+  })
+}
+
+export function ignoredBuildDirectories(files: Tree['files']): Set<string> {
+  const ignored = new Set<string>()
+  const buildManifestPaths = Object.keys(files).filter(
+    (path) =>
+      path === BUILD_MANIFEST_FILE || path.endsWith(`/${BUILD_MANIFEST_FILE}`),
+  )
+  if (!buildManifestPaths.length) return ignored
+
+  const hasCanonicalSource =
+    hasAgentWeaveSource(files) ||
+    Object.hasOwn(files, 'plugin.json') ||
+    AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file))
+
+  for (const manifestPath of buildManifestPaths) {
+    const buildDir =
+      manifestPath === BUILD_MANIFEST_FILE ? '' : posix.dirname(manifestPath)
+    const parsed = jsonAt(files, manifestPath) as Partial<BuildManifest> | null
+    if (!parsed || !Array.isArray(parsed.targets) || !parsed.targets.length)
+      continue
+    const targetDirs = parsed.targets
+      .filter(
+        (
+          item,
+        ): item is {
+          targetId: string
+          pluginName?: string
+          dir: string
+          files: number
+          warnings: string[]
+        } =>
+          Boolean(
+            item &&
+            typeof item.dir === 'string' &&
+            typeof item.targetId === 'string',
+          ),
+      )
+      .map((item) => ({
+        targetId: item.targetId,
+        pluginName: item.pluginName ?? parsed.pluginName ?? '',
+        dir: buildDir ? posix.join(buildDir, item.dir) : item.dir,
+      }))
+    if (!targetDirs.length) continue
+    if (hasCanonicalSource) {
+      if (buildDir) {
+        // Source repo already contains canonical source; skip the entire CI output dir.
+        ignored.add(buildDir)
+      } else {
+        // Root build output alongside canonical agentweave/ source: ignore every built target dir.
+        for (const entry of targetDirs) ignored.add(entry.dir)
+      }
+    } else {
+      // Output-only repo: per plugin, keep a single canonical target and ignore other compiled copies.
+      const byPlugin = new Map<string, typeof targetDirs>()
+      for (const entry of targetDirs) {
+        const list = byPlugin.get(entry.pluginName) ?? []
+        list.push(entry)
+        byPlugin.set(entry.pluginName, list)
+      }
+      for (const entries of byPlugin.values()) {
+        const preferred =
+          CANONICAL_BUILD_ORDER.map((id) =>
+            entries.find((entry) => entry.targetId === id),
+          ).find(Boolean) ?? entries[0]
+        for (const entry of entries) {
+          if (entry.dir !== preferred.dir) ignored.add(entry.dir)
+        }
+      }
+    }
+  }
+  return ignored
+}
+
+export function insideAnyFolder(
+  path: string,
+  folders: Iterable<string>,
+): boolean {
+  for (const folder of folders) {
+    if (!folder || folder === path || path.startsWith(`${folder}/`)) return true
+  }
+  return false
+}
+
+export function collectExternalPrivateDirs(
+  externalAdapters: ExternalDiscoverAdapter[],
+): Set<string> {
+  const dirs = new Set<string>()
+  for (const { config, pluginDriver } of externalAdapters) {
+    const dir =
+      pluginDriver?.privateDir ??
+      config.pluginSpec?.privateDir ??
+      config.privateDir ??
+      `.${config.id}`
+    dirs.add(dir)
+  }
+  return dirs
+}
+
+export function isStandardRootPlugin(
+  files: Tree['files'],
+  extraPrivateDirs: ReadonlySet<string>,
+): boolean {
+  if (!Object.hasOwn(files, 'plugin.json')) return false
+  if (
+    Object.hasOwn(files, '.codex-plugin/plugin.json') ||
+    Object.hasOwn(files, '.claude-plugin/plugin.json') ||
+    Object.hasOwn(files, '.cursor-plugin/plugin.json') ||
+    Object.hasOwn(files, 'mcp_config.json')
+  ) {
+    return false
+  }
+  if (AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file))) {
+    return true
+  }
+  const rootManifest = jsonAt(files, 'plugin.json')
+  if (
+    typeof rootManifest?.$schema === 'string' &&
+    /^https:\/\/agent-plugins\.org\/schemas\/[^/]+\/plugin\.schema\.json$/.test(
+      rootManifest.$schema,
+    )
+  ) {
+    return true
+  }
+  return Object.keys(files).some((path) => {
+    if (
+      path === 'mcp.json' ||
+      path.startsWith('agents/') ||
+      (path.startsWith('rules/') && path !== 'rules/AGENTS.md') ||
+      /^\.(codex|claude|cursor|antigravity)\//.test(path)
+    ) {
+      return true
+    }
+    if (extraPrivateDirs.size && path.includes('/')) {
+      return extraPrivateDirs.has(path.split('/')[0])
+    }
+    return false
+  })
+}
+
+const FORMAT_PRIORITY: Record<string, number> = {
+  portable: 0,
+  codex: 1,
+  claude: 2,
+  cursor: 3,
+  antigravity: 4,
+}
+
+export const NATIVE_DOT_MANIFEST_FORMAT: Record<string, PluginFormat> = {
+  '.codex-plugin': 'codex',
+  '.claude-plugin': 'claude',
+  '.cursor-plugin': 'cursor',
+}
+
+export function sortLayer2Plugins(
+  items: { resource: Resource; sourcePath: string; path: string }[],
+) {
+  const groups = new Map<
+    string,
+    { resource: Resource; sourcePath: string; path: string }[]
+  >()
+  for (const item of items) {
+    const key = item.resource.id.toLowerCase()
+    const bucket = groups.get(key) ?? []
+    if (
+      !bucket.some(
+        (existing) =>
+          existing.sourcePath === item.sourcePath &&
+          existing.resource.format === item.resource.format,
+      )
+    ) {
+      bucket.push(item)
+    }
+    groups.set(key, bucket)
+  }
+  const ordered: { resource: Resource; sourcePath: string; path: string }[] = []
+  for (const bucket of groups.values()) {
+    bucket.sort((a, b) => {
+      const compDiff =
+        (b.resource.components?.length ?? 0) -
+        (a.resource.components?.length ?? 0)
+      if (compDiff !== 0) return compDiff
+      const rankA = FORMAT_PRIORITY[a.resource.format ?? ''] ?? 5
+      const rankB = FORMAT_PRIORITY[b.resource.format ?? ''] ?? 5
+      return rankA - rankB || a.sourcePath.localeCompare(b.sourcePath)
+    })
+    ordered.push(...bucket)
+  }
+  return ordered
+}
+
+export function claimedByExternalSpec(
+  dirFiles: Tree['files'],
+  externalAdapters: ExternalDiscoverAdapter[],
+): boolean {
+  return externalAdapters.some(({ config }) => {
+    const spec = config.pluginSpec
+    if (!spec) return false
+    const manifestPath = spec.manifestPath ?? 'plugin.json'
+    if (!Object.hasOwn(dirFiles, manifestPath)) return false
+    if (manifestPath !== 'plugin.json') return true
+    if (
+      spec.mcpPath &&
+      !['mcp.json', '.mcp.json', 'mcp_config.json'].includes(spec.mcpPath) &&
+      Object.hasOwn(dirFiles, spec.mcpPath)
+    ) {
+      return true
+    }
+    return false
+  })
+}

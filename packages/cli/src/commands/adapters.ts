@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { isValidNpmAdapterPackageName } from '../adapters/npm-adapters.js'
+import { isValidNpmAdapterPackageName } from '../adapters/external/npm-adapters.js'
 import type { CliContext } from '../cli-io.js'
 
 const pluginLabels = {
@@ -46,10 +46,7 @@ export async function handleAdapterCommand(args: string[], ctx: CliContext) {
       )
     return print(
       items.map((item) => {
-        const tag =
-          item.source === 'official' || item.name.startsWith('@agentweave/')
-            ? '[内置]'
-            : '[外部]'
+        const tag = item.source === 'official' ? '[官方]' : '[社区]'
         return `${tag}  ${item.name}@${item.version}${item.installed ? '  [已安装]' : ''}${item.description ? `  ${item.description}` : ''}`
       }),
     )

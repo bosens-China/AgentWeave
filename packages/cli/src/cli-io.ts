@@ -16,15 +16,16 @@ export const help = `AgentWeave
   agentweave                           首次导入或查看状态
   agentweave ui [--no-open]             打开本地网页
   agentweave capabilities --json        查询 CLI 兼容版本和接入能力
-  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--marketplace]
+  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace]
                                         将跨平台插件源码构建为各平台静态产物
   agentweave distribute --from DIR --target AGENT [--apply]
   agentweave init [--skip]              扫描并选择导入资源（--skip 跳过首次导入）
-  agentweave scan [AGENT ...] [--all]    查看待导入资源、异常项与已移除项（--all 含已导入/内置项）
-  agentweave source files ID             查看扫描到的插件文件列表
+  agentweave scan [AGENT ...] [--kind KIND ...] [--all]
+                                         查看待导入资源、异常项与已移除项（--all 含已导入/内置项）
+  agentweave source files ID             查看扫描到的插件文件列表（支持 8 位短 ID 前缀）
   agentweave source read ID [--path FILE]
   agentweave source save ID --file FILE [--path FILE] --revision REV [--yes]
-  agentweave import ID ...               导入指定资源（--replace ID 可显式覆盖）
+  agentweave import ID ...               导入指定资源（支持 8 位短 ID 前缀，--replace ID 显式覆盖）
   agentweave list [KIND]                 列出中央资源（可按 skill/mcp/plugin/instructions 过滤）
   agentweave show KIND:ID [--file FILE]  查看中央资源详情（--json 可导出完整 JSON）
   agentweave rules show                  查看中央仓库全局规则（store/AGENTS.md）
@@ -84,8 +85,11 @@ export function parseCliArgs() {
       'replace-shared': { type: 'boolean' },
       from: { type: 'string' },
       out: { type: 'string' },
+      'plugin-version': { type: 'string' },
       marketplace: { type: 'boolean' },
+      'no-marketplace': { type: 'boolean' },
       target: { type: 'string', multiple: true },
+      kind: { type: 'string', multiple: true },
       revision: { type: 'string' },
       overwrite: { type: 'boolean' },
       description: { type: 'string' },
@@ -352,11 +356,17 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
           ? '文件无需改动，应用后将记录组件来源。'
           : '当前没有待同步的变更。',
       )
-    changes.forEach(({ action, kind, name, path, detail, localRisk }) =>
+    changes.forEach(({ action, kind, name, path, detail, localRisk }) => {
+      const actionLabel =
+        detail === 'unregister'
+          ? '取消注册'
+          : detail === 'update-block'
+            ? '更新受管块（保留原内容）'
+            : labels[action]
       print(
-        `${detail === 'unregister' ? '取消注册' : labels[action]}  ${name} (${kind})  ${path}${localRisk ? '  ' + risks[localRisk] : ''}`,
-      ),
-    )
+        `${actionLabel}  ${name} (${kind})  ${path}${localRisk ? '  ' + risks[localRisk] : ''}`,
+      )
+    })
   }
 
   return {

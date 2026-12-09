@@ -2,7 +2,10 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import { planInstructions, readInstructions } from '../instructions.js'
+import {
+  planInstructions,
+  readInstructions,
+} from '../instructions/instructions.js'
 import { resolveTargets, targetFor } from '../targets.js'
 import {
   extractManagedBlock,
@@ -10,7 +13,7 @@ import {
   INSTRUCTION_BLOCK_START,
   removeManagedBlock,
   upsertManagedBlock,
-} from '../instruction-block.js'
+} from '../instructions/instruction-block.js'
 
 it('creates a fenced block for new or empty files', () => {
   expect(upsertManagedBlock(null, 'Line 1\nLine 2\n')).toEqual({

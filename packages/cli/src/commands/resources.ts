@@ -6,6 +6,47 @@ import { errorMessage } from '../errors.js'
 import { utf8Text } from '../central/validation.js'
 import { parseKeyValuePairs, type CliContext } from '../cli-io.js'
 
+const VALID_SCAN_KINDS = new Set(['skill', 'mcp', 'plugin', 'instructions'])
+
+function formatConflictDetail(item: {
+  status: string
+  conflictWithRepository?: boolean
+  componentConflict?: string[]
+  version?: string
+  mcpTransport?: string
+  mcpEndpoint?: string
+  resource: {
+    kind: string
+    files?: Record<string, string>
+  }
+}): string {
+  const parts: string[] = []
+  if (item.conflictWithRepository) parts.push('与中央仓库内容不同')
+  if (item.componentConflict?.length) {
+    parts.push(`组件版本不同：${item.componentConflict.join('、')}`)
+  }
+  if (item.status === 'conflict') {
+    if (item.resource.kind === 'plugin') {
+      const fileKeys = Object.keys(item.resource.files ?? {})
+      const meta: string[] = []
+      if (item.version) meta.push(`v${item.version}`)
+      if (fileKeys.length) meta.push(`${fileKeys.length}文件`)
+      if (fileKeys.some((k) => k.startsWith('rules/'))) meta.push('含rules')
+      if (fileKeys.some((k) => k === 'hooks.json' || k.startsWith('hooks/'))) {
+        meta.push('含hooks')
+      }
+      if (meta.length) parts.push(`多版本差异（${meta.join(' · ')}）`)
+    } else if (item.resource.kind === 'mcp') {
+      const meta = [item.mcpTransport, item.mcpEndpoint].filter(Boolean)
+      if (meta.length) parts.push(`配置不同（${meta.join(' · ')}）`)
+    } else if (item.resource.kind === 'skill') {
+      const count = Object.keys(item.resource.files ?? {}).length
+      if (count) parts.push(`多版本差异（${count}文件）`)
+    }
+  }
+  return parts.join('；')
+}
+
 export async function handleLocalCommands(
   command: string,
   args: string[],
@@ -13,15 +54,39 @@ export async function handleLocalCommands(
 ): Promise<boolean> {
   const { values, run, print, confirm } = ctx
   if (command === 'scan') {
+    const kindFilters = values.kind?.length
+      ? values.kind
+          .flatMap((entry) => entry.split(/[,，]/u))
+          .map((entry) => entry.trim().toLowerCase())
+          .filter(Boolean)
+      : []
+    for (const kind of kindFilters) {
+      if (!VALID_SCAN_KINDS.has(kind)) {
+        throw new Error(
+          `未知的资源类型：${kind}（可选：skill、mcp、instructions、plugin）。`,
+        )
+      }
+    }
+    const kindSet = kindFilters.length ? new Set(kindFilters) : null
     const result = await run('scan', {
       record: true,
       targetIds: args.length ? args : undefined,
     })
     if (values.json) {
-      print(result)
+      print(
+        kindSet
+          ? {
+              ...result,
+              candidates: result.candidates.filter((item) =>
+                kindSet.has(item.resource.kind),
+              ),
+              issues: result.issues.filter((item) => kindSet.has(item.kind)),
+            }
+          : result,
+      )
       return true
     }
-    const visibleCandidates = values.all
+    const baseCandidates = values.all
       ? result.candidates
       : result.candidates.filter(
           (item) =>
@@ -29,15 +94,31 @@ export async function handleLocalCommands(
             !item.builtin &&
             item.status !== 'same',
         )
-    const visibleIssues = values.all
+    const visibleCandidates = kindSet
+      ? baseCandidates.filter((item) => kindSet.has(item.resource.kind))
+      : baseCandidates
+    const baseIssues = values.all
       ? result.issues
       : result.issues.filter(
           (item) => item.kind !== 'instructions' && !item.builtin,
         )
-    print([
+    const visibleIssues = kindSet
+      ? baseIssues.filter((item) => kindSet.has(item.kind))
+      : baseIssues
+    const duplicateKeyCounts = new Map<string, number>()
+    for (const item of visibleCandidates) {
+      const k = `${item.resource.kind}:${item.resource.id.toLowerCase()}`
+      duplicateKeyCounts.set(k, (duplicateKeyCounts.get(k) ?? 0) + 1)
+    }
+    const statusLabels: Record<string, string> = {
+      new: '新增',
+      conflict: '冲突',
+      same: '已导入',
+    }
+    const lines = [
       ...result.warnings.map((warning) => `提示  ${warning}`),
-      ...visibleCandidates.map(
-        ({
+      ...visibleCandidates.map((item) => {
+        const {
           id,
           status,
           targetId,
@@ -45,20 +126,48 @@ export async function handleLocalCommands(
           physicalPath,
           localChange,
           resource,
-          componentConflict,
           builtin,
-        }) =>
-          `${id}  ${readers?.join('、') || targetId}  ${resource.name}  ${status}${localChange ? '  ' + { added: '本机新增', updated: '本机已修改' }[localChange] : ''}${physicalPath ? '  ' + physicalPath : ''}${builtin ? '  内置' : ''}${componentConflict?.length ? `  组件版本不同：${componentConflict.join('、')}` : ''}`,
-      ),
+        } = item
+        const shortId = id.slice(0, 8)
+        const conflictDetail = formatConflictDetail(item)
+        const dupKey = `${resource.kind}:${resource.id.toLowerCase()}`
+        const duplicateHint =
+          status === 'new' && (duplicateKeyCounts.get(dupKey) ?? 0) > 1
+            ? '重复副本（内容相同）'
+            : undefined
+        const localTag =
+          localChange && status !== 'new'
+            ? { added: '本机新增', updated: '本机已修改' }[localChange]
+            : undefined
+        return [
+          shortId,
+          resource.kind,
+          resource.name,
+          statusLabels[status] ?? status,
+          readers?.join('、') || targetId,
+          localTag,
+          builtin ? '内置' : undefined,
+          conflictDetail || duplicateHint,
+          physicalPath,
+        ]
+          .filter(Boolean)
+          .join('  ')
+      }),
       ...visibleIssues.map(
         ({ id, targetId, kind, name, reason, editable, builtin }) =>
-          `需处理  ${id}  ${targetId}  ${name ?? kind}  ${reason}${builtin ? '  内置' : ''}${editable ? '  可编辑' : ''}`,
+          `需处理  ${id.slice(0, 8)}  ${kind}  ${targetId}  ${name ?? kind}  ${reason}${builtin ? '  内置' : ''}${editable ? '  可编辑' : ''}`,
       ),
       ...result.localChanges.removed.map(
         ({ targetId, kind, key, resourceId, name }) =>
           `已移除  ${targetId}  ${kind}  ${key ?? resourceId}  ${name}`,
       ),
-    ])
+    ]
+    if (visibleCandidates.length) {
+      lines.push(
+        `提示  可用前 8 位 ID 导入：agentweave import <ID>...（支持 --kind skill|mcp|plugin 过滤，--all 查看全部）`,
+      )
+    }
+    print(lines)
     return true
   }
   if (command === 'source' && args[0] === 'files') {

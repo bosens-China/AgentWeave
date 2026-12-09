@@ -13,7 +13,7 @@ import {
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import lockfile from 'proper-lockfile'
-import { loadExternalAdapters } from '../adapters/external.js'
+import { loadExternalAdapters } from '../adapters/external/external.js'
 import { optional, readTree } from '../adapters/files.js'
 import type { Tree } from '../adapters/types.js'
 import { normalizeResource } from './resource.js'

@@ -127,8 +127,14 @@ export async function handleOverviewCommand(
     overview.sources.length ? run('check-github') : [],
     overview.targets.some((t) => t.detected) ? run('sync-status') : [],
   ])
+  const visibleLocalCandidates = local.candidates.filter(
+    (c) => !c.builtin && c.resource.kind !== 'instructions',
+  )
+  const visibleLocalIssues = local.issues.filter(
+    (item) => !item.builtin && item.kind !== 'instructions',
+  )
   const added = new Set(
-    local.candidates
+    visibleLocalCandidates
       .filter(
         (c) =>
           c.status === 'new' &&
@@ -138,7 +144,7 @@ export async function handleOverviewCommand(
       .map((c) => c.resource.kind + ':' + c.resource.id),
   ).size
   const conflicts = new Set(
-    local.candidates
+    visibleLocalCandidates
       .filter((c) => c.status === 'conflict' || c.componentConflict?.length)
       .map((c) => c.resource.kind + ':' + c.resource.id),
   ).size
@@ -149,13 +155,13 @@ export async function handleOverviewCommand(
         added,
         conflicts,
         missing: local.missing,
-        issues: local.issues,
+        issues: visibleLocalIssues,
       },
       github,
       syncStatus,
     })
   print(
-    `本机新增 ${added} 项，冲突 ${conflicts} 项，需处理 ${local.issues.length} 项，已移除 ${local.missing?.length ?? 0} 项。`,
+    `本机新增 ${added} 项，冲突 ${conflicts} 项，需处理 ${visibleLocalIssues.length} 项，已移除 ${local.missing?.length ?? 0} 项。`,
   )
   for (const item of local.missing ?? [])
     print(

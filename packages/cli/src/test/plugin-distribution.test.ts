@@ -11,8 +11,8 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createService } from '../service/index.js'
-import { convertPlugin } from '../adapters/plugin-plan.js'
-import { pluginFromFiles } from '../central/plugin.js'
+import { convertPlugin } from '../adapters/plugin/plugin-plan.js'
+import { pluginFromFiles } from '../central/plugin/plugin.js'
 import { installFixtureAgents } from './installed-fixture.js'
 import type { SyncRequest } from '@agentweave/protocol'
 

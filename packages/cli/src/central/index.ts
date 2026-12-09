@@ -6,11 +6,11 @@ import type {
   Selection,
 } from '@agentweave/protocol'
 import { errorMessage } from '../errors.js'
-import { loadExternalAdapters } from '../adapters/external.js'
+import { loadExternalAdapters } from '../adapters/external/external.js'
 import { fingerprint } from '../adapters/files.js'
 import { workspaceState } from './workspace.js'
-import { inspectGithub, readGithub } from './github.js'
-import { parsePluginWithAdapters } from './plugin-discover.js'
+import { inspectGithub, readGithub } from './github/github.js'
+import { parsePluginWithAdapters } from './plugin/plugin-discover.js'
 import { resourceMetadata } from './resource-description.js'
 import { validateImport } from './validation.js'
 import {
@@ -31,7 +31,7 @@ import {
   sourceSummary,
   type RepositoryState,
   type TrackedSource,
-} from './repository-github.js'
+} from './github/repository-github.js'
 
 export function createRepository(
   root: string,

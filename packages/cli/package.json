@@ -1,7 +1,7 @@
 {
-  "name": "agentweave-cli",
+  "name": "@agentweave/cli",
   "version": "0.4.0",
-  "description": "A local source of truth for coding agent resources",
+  "description": "AgentWeave management CLI and built-in local Web UI for global coding agent resources",
   "author": "yliu",
   "license": "MIT",
   "type": "module",

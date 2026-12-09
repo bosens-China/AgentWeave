@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createRepository } from '../index.js'
-import { parseGithubUrl } from '../github.js'
+import { parseGithubUrl } from '../github/github.js'
 
 function skill(id: string, name = id, body = 'Shared text'): Resource {
   return {

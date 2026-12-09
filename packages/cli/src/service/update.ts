@@ -61,12 +61,21 @@ export async function capabilities() {
   }
 }
 
+function parseCliReleaseVersion(tag?: string): string | undefined {
+  if (!tag) return undefined
+  const trimmed = tag.trim()
+  const match = /^(?:cli-v|v)(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/i.exec(
+    trimmed,
+  )
+  return match?.[1]
+}
+
 export async function checkUpdate() {
   const currentVersion = await readPackageVersion()
   const errors: string[] = []
   try {
     const gh = await fetch(
-      'https://api.github.com/repos/bosens-China/AgentWeave/releases/latest',
+      'https://api.github.com/repos/bosens-China/AgentWeave/releases?per_page=20',
       {
         headers: {
           Accept: 'application/vnd.github+json',
@@ -76,17 +85,25 @@ export async function checkUpdate() {
       },
     )
     if (gh.ok) {
-      const release = (await gh.json()) as {
+      const releases = (await gh.json()) as Array<{
         tag_name?: string
         html_url?: string
-      }
-      const latestVersion = release.tag_name?.replace(/^v/i, '').trim()
+        draft?: boolean
+        prerelease?: boolean
+      }>
+      const release = releases.find(
+        (item) =>
+          !item.draft &&
+          !item.prerelease &&
+          parseCliReleaseVersion(item.tag_name),
+      )
+      const latestVersion = parseCliReleaseVersion(release?.tag_name)
       if (latestVersion) {
         return {
           currentVersion,
           latestVersion,
           hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
-          releaseUrl: safeReleaseUrl(release.html_url),
+          releaseUrl: safeReleaseUrl(release?.html_url),
         }
       }
     } else {
@@ -98,7 +115,7 @@ export async function checkUpdate() {
 
   try {
     const npm = await fetch(
-      'https://registry.npmjs.org/agentweave-cli/latest',
+      'https://registry.npmjs.org/@agentweave%2Fcli/latest',
       { signal: AbortSignal.timeout(5000) },
     )
     if (npm.ok) {

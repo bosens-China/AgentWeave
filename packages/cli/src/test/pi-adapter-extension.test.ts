@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
-import { pluginFromFiles } from '../central/plugin.js'
-import { installExternalAdapter } from '../adapters/external.js'
+import { pluginFromFiles } from '../central/plugin/plugin.js'
+import { installExternalAdapter } from '../adapters/external/external.js'
 import { applySync, previewSync } from '../adapters/index.js'
 import { handleAdapterCommand } from '../commands/adapters.js'
 import type { CliContext, CliValues } from '../cli-io.js'
@@ -14,7 +14,7 @@ import { installFixtureAgents } from './installed-fixture.js'
 const repoRoot = resolve(
   fileURLToPath(new URL('../../../../', import.meta.url)),
 )
-const piAdapterDir = join(repoRoot, 'examples', 'pi-adapter')
+const piAdapterDir = join(repoRoot, 'packages', 'adapter-pi')
 const encode = (text: string) => Buffer.from(text).toString('base64')
 const temps: string[] = []
 
@@ -24,7 +24,7 @@ afterEach(async () => {
   )
 })
 
-it('installs examples/pi-adapter as a partial-plugin external extension and verifies all 3 plugin tiers', async () => {
+it('loads the official Pi adapter as an opt-in partial-plugin extension', async () => {
   const home = await mkdtemp(join(tmpdir(), 'aw-pi-ext-'))
   temps.push(home)
   const root = join(home, 'AgentWeave')
@@ -34,6 +34,8 @@ it('installs examples/pi-adapter as a partial-plugin external extension and veri
   await installFixtureAgents(home, 'cursor', 'pi')
   await mkdir(join(home, '.pi/agent'), { recursive: true })
   await mkdir(join(home, '.config/opencode'), { recursive: true })
+  const before = await service.run('overview', { checkDrift: false })
+  expect(before.targets.some((target) => target.id === 'pi')).toBe(false)
 
   const makeCtx = (values: CliValues = { json: true }): CliContext => ({
     values,
@@ -53,6 +55,7 @@ it('installs examples/pi-adapter as a partial-plugin external extension and veri
       id: 'pi',
       name: 'Pi',
       pluginSupport: 'partial',
+      npmPackage: '@agentweave/adapter-pi',
       entry: './index.ts',
     }),
   )
@@ -76,7 +79,10 @@ it('installs examples/pi-adapter as a partial-plugin external extension and veri
   const overview = await service.run('overview', { checkDrift: false })
   const byId = new Map(overview.targets.map((t) => [t.id, t]))
   expect(byId.get('cursor')?.pluginSupport).toBe('full')
-  expect(byId.get('pi')?.pluginSupport).toBe('partial')
+  expect(byId.get('pi')).toMatchObject({
+    builtin: false,
+    pluginSupport: 'partial',
+  })
   expect(byId.get('opencode')?.pluginSupport).toBe('none')
 
   // 2) Distribute a Codex plugin (Skill + MCP + unsupported hooks) to Pi (partial plugin)

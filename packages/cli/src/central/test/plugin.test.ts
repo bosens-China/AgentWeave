@@ -7,13 +7,13 @@ import {
   mcpResources,
   pluginFromFiles,
   readPlugin,
-} from '../plugin.js'
-import { decodeServer } from '../../adapters/mcp-format.js'
+} from '../plugin/plugin.js'
+import { decodeServer } from '../../adapters/mcp/mcp-format.js'
 import {
   parseGithubUrl,
   resolveGithubRevision,
   selectedEntries,
-} from '../github.js'
+} from '../github/github.js'
 
 function encode(text: unknown) {
   return Buffer.from(

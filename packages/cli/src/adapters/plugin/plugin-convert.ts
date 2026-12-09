@@ -1,0 +1,265 @@
+import {
+  AGENTWEAVE_CONFIG_FILES,
+  BUILTIN_COMPILE_SPECS,
+  RESERVED_DOT_DIRS,
+  compilePlugin,
+  compileSpecFromExternal,
+  extractPluginSource,
+  type PluginSource,
+  type TargetCompileSpec,
+} from '@agentweave/core'
+import type { ExternalPluginSpec, Resource } from '@agentweave/protocol'
+import { errorMessage } from '../../errors.js'
+import { pluginFromFiles } from '../../central/plugin/plugin.js'
+import { checkName } from '../files.js'
+import { relocateServer, runtimeTree } from './plugin-runtime.js'
+import { encodeServer } from '../mcp/mcp-format.js'
+import type { NativePluginKind, NativeTarget, Tree } from '../types.js'
+
+type ConvertPluginLocation =
+  | { kind: NativePluginKind }
+  | { kind: 'custom'; spec: ExternalPluginSpec }
+
+export function packagePayload(resource: Resource): Tree {
+  return { files: resource.files ?? {}, modes: resource.modes ?? {} }
+}
+
+function isCoreMultiPlatformSource(
+  files: Tree['files'] | undefined,
+  privateDir?: string,
+): boolean {
+  if (!files) return false
+  if (AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file)))
+    return true
+  return Object.keys(files).some((path) => {
+    if (path.startsWith('rules/')) return true
+    const top = path.split('/')[0]
+    if (privateDir && path.includes('/') && top === privateDir) return true
+    return (
+      path.includes('/') &&
+      !RESERVED_DOT_DIRS.has(top) &&
+      /^\.[a-z0-9][a-z0-9_-]{0,63}$/.test(top)
+    )
+  })
+}
+
+function targetCompileSpecFor(
+  target: Pick<NativeTarget, 'id' | 'name'> & { plugin: ConvertPluginLocation },
+): TargetCompileSpec {
+  if (target.plugin.kind === 'custom') {
+    return compileSpecFromExternal({
+      id: target.id,
+      name: target.name,
+      pluginSpec: target.plugin.spec,
+    })
+  }
+  return BUILTIN_COMPILE_SPECS[target.plugin.kind]
+}
+
+function buildFallbackSource(resource: Resource): PluginSource {
+  const skills = (resource.components ?? [])
+    .filter(
+      (item) =>
+        item.kind === 'skill' &&
+        item.files &&
+        Object.hasOwn(item.files, 'SKILL.md'),
+    )
+    .map((item) => ({
+      id: checkName(item.id),
+      files: item.files!,
+      ...(item.modes && { modes: item.modes }),
+    }))
+  const mcps = (resource.components ?? [])
+    .filter((item) => item.kind === 'mcp' && item.config)
+    .map((item) => ({
+      id: checkName(item.id),
+      config: item.config!,
+    }))
+  return {
+    config: {
+      outDir: '.',
+      targets: ['codex', 'claude', 'cursor', 'antigravity'],
+      explicitTargets: false,
+      marketplace: { enabled: true },
+      explicitMarketplace: false,
+      copy: [],
+      exclude: [],
+      adapters: [],
+    },
+    meta: {
+      id: checkName(resource.id),
+      name: checkName(resource.id),
+      description: resource.name,
+    },
+    skills,
+    mcps,
+    agents: [],
+    rules: [],
+    platforms: {},
+  }
+}
+
+export function convertPlugin(
+  resource: Resource,
+  target: Pick<NativeTarget, 'id' | 'name'> & {
+    plugin?: ConvertPluginLocation
+  },
+  warnings: string[],
+): Tree {
+  if (!target.plugin) throw new Error(`${target.name} 不支持此插件格式`)
+  const pluginLocation = target.plugin
+  const format = pluginLocation.kind
+  const targetPrivateDir =
+    pluginLocation.kind === 'custom'
+      ? pluginLocation.spec.privateDir
+      : undefined
+  const multiPlatformSource = isCoreMultiPlatformSource(
+    resource.files,
+    targetPrivateDir,
+  )
+  if (
+    format !== 'custom' &&
+    !multiPlatformSource &&
+    (resource.format === format ||
+      (format === 'codex' && resource.format === 'portable'))
+  ) {
+    if (
+      !resource.files ||
+      !pluginFromFiles(resource.files, resource.modes, format)
+    )
+      throw new Error('原始插件清单无效')
+    const missing = (resource.components ?? []).some((item) => {
+      try {
+        relocateServer(resource, item, 'plugin-root')
+        return false
+      } catch (error) {
+        warnings.push(
+          resource.name + ' / ' + item.name + '：' + errorMessage(error),
+        )
+        return true
+      }
+    })
+    if (resource.unsupported?.includes('hooks'))
+      warnings.push(
+        `${resource.name} 含有原生 hooks，启用后会由 ${target.name} 执行`,
+      )
+    if (!missing) return packagePayload(resource)
+  }
+
+  const targetSpec = targetCompileSpecFor({
+    id: target.id,
+    name: target.name,
+    plugin: pluginLocation,
+  })
+  const sourcePlatform =
+    resource.format && resource.format !== 'portable'
+      ? resource.format
+      : 'codex'
+
+  let source: PluginSource
+  const privateDirMap = targetPrivateDir
+    ? { [targetPrivateDir]: target.id }
+    : undefined
+  if (resource.files && Object.keys(resource.files).length) {
+    try {
+      source = extractPluginSource(
+        { files: resource.files, modes: resource.modes },
+        sourcePlatform,
+        undefined,
+        privateDirMap ? { privateDirMap } : undefined,
+      )
+      source.meta.id = checkName(resource.id)
+      source.meta.name = checkName(resource.id)
+    } catch {
+      source = buildFallbackSource(resource)
+    }
+  } else {
+    source = buildFallbackSource(resource)
+  }
+
+  // Keep decoded MCP components authoritative when available on the resource.
+  const componentMap = new Map<string, Resource>()
+  for (const item of resource.components ?? []) {
+    if (item.kind === 'mcp') componentMap.set(item.id, item)
+  }
+  if (componentMap.size) {
+    source.mcps = [...componentMap.values()].map((item) => ({
+      id: checkName(item.id),
+      config: item.config ?? {},
+    }))
+  }
+
+  // Check unsupported components that are NOT handled by agents/rules/target overlay.
+  const unsupported = new Set(resource.unsupported ?? [])
+  if (source.agents.length && targetSpec.supportsAgents)
+    unsupported.delete('agents')
+  if (source.rules.length && targetSpec.rulesFormat !== 'none')
+    unsupported.delete('rules')
+  const hasTargetHooks = Boolean(
+    source.platforms[targetSpec.id] &&
+    Object.keys(source.platforms[targetSpec.id].files).some(
+      (p) => p === 'hooks.json' || p.startsWith('hooks/'),
+    ),
+  )
+  if (hasTargetHooks) unsupported.delete('hooks')
+  for (const item of resource.components ?? []) {
+    if (item.kind !== 'skill' && item.kind !== 'mcp') {
+      unsupported.add(item.kind === 'instructions' ? 'AGENTS.md' : item.kind)
+    }
+  }
+
+  const compiled = compilePlugin(source, targetSpec, {
+    encodeServer: ({ id, config, target: spec, warnings: compileWarnings }) => {
+      const item: Resource = componentMap.get(id) ?? {
+        kind: 'mcp',
+        id,
+        name: id,
+        config,
+      }
+      const variant = ['claude', 'antigravity'].includes(spec.mcpVariant)
+        ? spec.mcpVariant
+        : spec.mcpVariant === 'codex'
+          ? 'standard'
+          : spec.mcpVariant
+      const resolved = relocateServer(
+        resource,
+        item,
+        spec.rootVariable && `${spec.rootVariable}/.agentweave-runtime`,
+      )
+      const encoded = encodeServer(
+        resolved,
+        { id: target.id, name: target.name, mcp: { variant } },
+        {},
+        compileWarnings,
+      )
+      if (spec.portableMcpTypes) {
+        if (item.config?.type === 'sse')
+          throw new Error('便携插件格式无法表达 SSE')
+        encoded.type = item.config?.url ? 'streamable-http' : 'stdio'
+      }
+      if (resolved !== item) {
+        const runtime = runtimeTree(resource)
+        return {
+          config: encoded,
+          runtimeFiles: {
+            files: runtime.files,
+            modes: resource.modes,
+          },
+        }
+      }
+      return { config: encoded }
+    },
+  })
+
+  warnings.push(...compiled.warnings)
+  if (unsupported.size && !multiPlatformSource) {
+    warnings.push(
+      `${resource.name} → ${target.name}：无法随插件转换 ${[...unsupported].join('、')}`,
+    )
+  }
+
+  return {
+    files: compiled.tree.files,
+    modes: compiled.tree.modes ?? {},
+  }
+}

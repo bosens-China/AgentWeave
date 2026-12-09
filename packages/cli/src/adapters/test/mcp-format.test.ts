@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Resource } from '@agentweave/protocol'
-import { decodeServer, encodeServer } from '../mcp-format.js'
+import { decodeServer, encodeServer } from '../mcp/mcp-format.js'
 import { compared, sameContent } from '../../central/resource.js'
 
 const variants = [

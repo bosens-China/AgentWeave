@@ -1,6 +1,6 @@
 import type { Resource, ResourceMeta } from '@agentweave/protocol'
 import { isMap } from 'yaml'
-import { mcpTransport } from '../adapters/mcp-format.js'
+import { mcpTransport } from '../adapters/mcp/mcp-format.js'
 import { skillFrontmatter } from './validation.js'
 
 function cleanText(value: unknown): string | undefined {

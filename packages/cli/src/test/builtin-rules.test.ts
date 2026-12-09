@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import { compareVersions, type Resource } from '@agentweave/protocol'
-import { matchBuiltinMcpRule } from '../adapters/builtin-rules.js'
+import { matchBuiltinMcpRule } from '../adapters/builtin/builtin-rules.js'
 import { compared } from '../central/resource.js'
 
 describe('内置规则表与智能版本对比', () => {

@@ -18,7 +18,7 @@ import {
 import {
   comparableMcpConfig,
   normalizeMcpConfig,
-} from '../adapters/mcp-format.js'
+} from '../adapters/mcp/mcp-format.js'
 import { resourceMetadata } from './resource-description.js'
 
 const kinds = ['skill', 'mcp', 'instructions', 'plugin']
@@ -366,6 +366,25 @@ export function upsert(
   return stored
 }
 
+export function resolveCandidateById<T extends { id: string }>(
+  items: Iterable<T>,
+  rawId: unknown,
+): T {
+  const id = typeof rawId === 'string' ? rawId.trim() : ''
+  if (!id) throw new Error('所选资源已失效，请重新扫描')
+  const list = [...items]
+  const exact = list.find((item) => item.id === id)
+  if (exact) return exact
+  if (id.length >= 6) {
+    const matches = list.filter((item) => item.id.startsWith(id))
+    if (matches.length === 1) return matches[0]
+    if (matches.length > 1) {
+      throw new Error(`标识前缀「${id}」匹配到多个资源，请提供更长前缀`)
+    }
+  }
+  throw new Error('所选资源已失效，请重新扫描')
+}
+
 export function importSelected(
   resources: Resource[],
   candidates: Candidate[],
@@ -374,8 +393,7 @@ export function importSelected(
   if (!Array.isArray(selections)) throw new Error('请选择要导入的资源')
   const selected: { id: string; resource: Resource; replace: boolean }[] = []
   for (const choice of selections) {
-    const item = candidates.find((candidate) => candidate.id === choice?.id)
-    if (!item) throw new Error('所选资源已失效，请重新扫描')
+    const item = resolveCandidateById(candidates, choice?.id)
     const resource = { ...item.resource }
     if (item.targetId)
       resource.tags = [

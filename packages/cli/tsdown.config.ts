@@ -1,11 +1,18 @@
 import { defineConfig } from 'tsdown'
 
 export default defineConfig({
-  entry: ['src/cli.ts'],
+  entry: {
+    cli: 'src/cli.ts',
+    // Provides the bundled Core SDK to adapters loaded from outside node_modules.
+    index: '../core/src/index.ts',
+  },
   format: 'esm',
   platform: 'node',
   target: 'node22.13',
   fixedExtension: true,
-  clean: ['dist/cli.mjs'],
+  clean: ['dist/*.mjs'],
+  deps: {
+    alwaysBundle: ['@agentweave/core', '@agentweave/protocol'],
+  },
   dts: false,
 })

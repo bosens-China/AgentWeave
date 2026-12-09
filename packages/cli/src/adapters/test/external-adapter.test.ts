@@ -15,7 +15,10 @@ import type { CliContext, CliValues } from '../../cli-io.js'
 import { createService } from '../../service/index.js'
 import { watchRepository } from '../../service/watch.js'
 import { applySync, previewSync } from '../index.js'
-import { installExternalAdapter, validateExternalAdapter } from '../external.js'
+import {
+  installExternalAdapter,
+  validateExternalAdapter,
+} from '../external/external.js'
 
 const temps: string[] = []
 afterEach(async () => {
@@ -248,5 +251,107 @@ export default defineAdapter({
   })
   expect(await readFile(overridePath, 'utf8')).toBe(
     'Personal notes\n<!-- my-team:start -->\nTeam rule\n<!-- my-team:end -->\n',
+  )
+})
+
+it('supports compiled JS/MJS community adapter packages and enforces adapterApi and @agentweave/core peerDependencies', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-ext-version-'))
+  temps.push(home)
+  const root = join(home, 'AgentWeave')
+
+  // 1) Valid compiled .mjs community package with types export, peerDependencies, and agentweave metadata
+  const kimiPkgDir = join(home, 'agentweave-adapter-kimi')
+  await mkdir(join(kimiPkgDir, 'dist'), { recursive: true })
+  await writeFile(
+    join(kimiPkgDir, 'package.json'),
+    JSON.stringify({
+      name: 'agentweave-adapter-kimi',
+      version: '1.2.0',
+      homepage: 'https://example.test/agentweave-adapter-kimi',
+      type: 'module',
+      exports: {
+        '.': {
+          types: './dist/index.d.ts',
+          import: './dist/index.mjs',
+        },
+      },
+      peerDependencies: {
+        '@agentweave/core': '^0.1.0',
+      },
+      agentweave: {
+        adapterApi: 1,
+        platformVersion: '>=0.5.0',
+      },
+    }),
+  )
+  await writeFile(
+    join(kimiPkgDir, 'dist/index.d.ts'),
+    'export default {} as any\n',
+  )
+  await writeFile(
+    join(kimiPkgDir, 'dist/index.mjs'),
+    `export default {
+  apiVersion: 1,
+  id: 'kimi',
+  name: 'Kimi CLI',
+  root: '~/.kimi',
+  skills: '~/.kimi/skills',
+  detectCommands: ['kimi'],
+}\n`,
+  )
+
+  const installed = await installExternalAdapter(root, kimiPkgDir)
+  expect(installed).toMatchObject({
+    apiVersion: 1,
+    id: 'kimi',
+    name: 'Kimi CLI',
+    root: '~/.kimi',
+    npmPackage: 'agentweave-adapter-kimi',
+    npmVersion: '1.2.0',
+    platformVersion: '>=0.5.0',
+    homepage: 'https://example.test/agentweave-adapter-kimi',
+  })
+
+  // 2) Rejects incompatible agentweave.adapterApi in package.json before executing code
+  const futureApiDir = join(home, 'agentweave-adapter-future')
+  await mkdir(futureApiDir, { recursive: true })
+  await writeFile(
+    join(futureApiDir, 'package.json'),
+    JSON.stringify({
+      name: 'agentweave-adapter-future',
+      version: '2.0.0',
+      type: 'module',
+      main: './index.mjs',
+      agentweave: { adapterApi: 2 },
+    }),
+  )
+  await writeFile(
+    join(futureApiDir, 'index.mjs'),
+    `throw new Error('must not be executed when adapterApi is incompatible')\n`,
+  )
+  await expect(installExternalAdapter(root, futureApiDir)).rejects.toThrow(
+    '适配器协议 v2',
+  )
+
+  // 3) Rejects incompatible @agentweave/core peerDependencies range
+  const badPeerDir = join(home, 'agentweave-adapter-badpeer')
+  await mkdir(badPeerDir, { recursive: true })
+  await writeFile(
+    join(badPeerDir, 'package.json'),
+    JSON.stringify({
+      name: 'agentweave-adapter-badpeer',
+      version: '3.0.0',
+      type: 'module',
+      main: './index.mjs',
+      peerDependencies: { '@agentweave/core': '^9.0.0' },
+      agentweave: { adapterApi: 1 },
+    }),
+  )
+  await writeFile(
+    join(badPeerDir, 'index.mjs'),
+    `export default { apiVersion: 1, id: 'badpeer', name: 'BadPeer', root: '~/.badpeer' }\n`,
+  )
+  await expect(installExternalAdapter(root, badPeerDir)).rejects.toThrow(
+    '@agentweave/core 版本满足 ^9.0.0',
   )
 })

@@ -9,7 +9,7 @@ import {
   suggestedLocalSelections,
   tabSelections,
   toggleLocalSelection,
-} from '../../../../apps/web/src/features/import/import-selection.js'
+} from '../../../../apps/web/src/features/import/selection/import-selection.js'
 import { createCliContext } from '../cli-io.js'
 import { compared } from '../central/resource.js'
 

@@ -4,11 +4,11 @@ import { DatabaseSync } from 'node:sqlite'
 import { parse } from 'smol-toml'
 import { checkName, fingerprint, object } from '../adapters/files.js'
 import type { Tree } from '../adapters/types.js'
-import { decodeServer, normalizeMcpConfig } from '../adapters/mcp-format.js'
+import { decodeServer, normalizeMcpConfig } from '../adapters/mcp/mcp-format.js'
 import {
   parsePluginWithAdapters,
   type ExternalDiscoverAdapter,
-} from './plugin-discover.js'
+} from './plugin/plugin-discover.js'
 import { normalizeResource, resourceKey } from './resource.js'
 import { skillName, utf8Text } from './validation.js'
 

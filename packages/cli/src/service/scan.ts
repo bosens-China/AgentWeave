@@ -11,7 +11,7 @@ import {
 } from '../adapters/files.js'
 import { scanTargets } from '../adapters/index.js'
 import type { ScanSource } from '../adapters/index.js'
-import { readMcp } from '../adapters/mcp.js'
+import { readMcp } from '../adapters/mcp/mcp.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import {
   compared as compareResources,
@@ -168,9 +168,21 @@ export function createScanHelpers({
   }
 
   function findScanSource(id: string) {
-    const source = scanSources.get(id)
-    if (!source) throw new RequestError('资源已变化，请重新扫描。')
-    return source
+    const exact = scanSources.get(id)
+    if (exact) return exact
+    const trimmed = id.trim()
+    if (trimmed.length >= 6) {
+      const matches = [...scanSources.entries()].filter(([key]) =>
+        key.startsWith(trimmed),
+      )
+      if (matches.length === 1) return matches[0][1]
+      if (matches.length > 1) {
+        throw new RequestError(
+          `标识前缀「${trimmed}」匹配到多个资源，请提供更长前缀。`,
+        )
+      }
+    }
+    throw new RequestError('资源已变化，请重新扫描。')
   }
 
   async function pluginFiles(source: ScanSource) {

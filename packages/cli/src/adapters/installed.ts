@@ -3,7 +3,7 @@ import { access, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { errorCode } from '../errors.js'
-import { expandHomePath } from './external.js'
+import { expandHomePath } from './external/external.js'
 
 const commands: Record<string, string[]> = {
   cursor: ['cursor', 'cursor-agent'],

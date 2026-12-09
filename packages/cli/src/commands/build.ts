@@ -1,7 +1,7 @@
 import { buildPluginProject, type BuildTargetPlugin } from '@agentweave/core'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { loadExternalAdaptersWithDiagnostics } from '../adapters/external.js'
+import { loadExternalAdaptersWithDiagnostics } from '../adapters/external/external.js'
 import type { CliContext } from '../cli-io.js'
 
 export async function handleBuildCommand(
@@ -25,11 +25,21 @@ export async function handleBuildCommand(
     )
     .map(({ config, pluginDriver }) => ({ ...config, ...pluginDriver }))
 
+  if (ctx.values.marketplace && ctx.values['no-marketplace']) {
+    throw new Error('--marketplace 与 --no-marketplace 不能同时传入')
+  }
+  const marketplace = ctx.values.marketplace
+    ? true
+    : ctx.values['no-marketplace']
+      ? false
+      : undefined
+
   const manifest = await buildPluginProject({
     from,
     outDir: ctx.values.out,
     targets: ctx.values.target,
-    marketplace: ctx.values.marketplace,
+    pluginVersion: ctx.values['plugin-version'],
+    marketplace,
     extraAdapters,
   })
 

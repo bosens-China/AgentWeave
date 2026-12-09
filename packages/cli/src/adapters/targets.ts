@@ -4,8 +4,8 @@ import {
   expandHomePath,
   hasRuntimePluginDriver,
   loadExternalAdapters,
-} from './external.js'
-import { mcpTransports } from './mcp-format.js'
+} from './external/external.js'
+import { mcpTransports } from './mcp/mcp-format.js'
 import type { McpLocation, NativeTarget, TargetConfig } from './types.js'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'

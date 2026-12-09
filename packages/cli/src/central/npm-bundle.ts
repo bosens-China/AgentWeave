@@ -10,8 +10,8 @@ import {
   readTree,
   validFilePath,
 } from '../adapters/files.js'
-import { loadExternalAdapters } from '../adapters/external.js'
-import { discoverResources } from './plugin.js'
+import { loadExternalAdapters } from '../adapters/external/external.js'
+import { discoverResources } from './plugin/plugin.js'
 import { sameContent, normalizeResource } from './resource.js'
 import { utf8Text } from './validation.js'
 

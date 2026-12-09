@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
-import { parseGithubUrl } from '../github.js'
+import { parseGithubUrl } from '../github/github.js'
 import { createRepository } from '../index.js'
-import { discoverResources } from '../plugin-discover.js'
-import { pluginFromFiles } from '../plugin.js'
+import { discoverResources } from '../plugin/plugin-discover.js'
+import { pluginFromFiles } from '../plugin/plugin.js'
 
 const bytes = (text: string) => Buffer.from(text).toString('base64')
 const skillText =

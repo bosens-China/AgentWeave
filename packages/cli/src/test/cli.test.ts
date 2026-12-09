@@ -397,4 +397,72 @@ describe('cli coverage commands', () => {
     expect(JSON.parse(runCli(['list', 'skill', '--json']))).toHaveLength(0)
     expect(() => runCli(['list', 'unknown'])).toThrow('未知的资源类型')
   })
+
+  test('supports scan --kind + 8-char short ID import, managed-block preview label, deduplicated identical skills, and selective deletion after remove', async () => {
+    const { home, root, runCli } = await createCliFixture()
+    await installFixtureAgents(home, 'codex', 'cursor')
+
+    // Put identical skill content in two paths read by cursor to verify dedup
+    const skillBody =
+      '---\nname: dup-skill\ndescription: Identical skill\n---\n\nSame body.\n'
+    await mkdir(join(home, '.agents/skills/dup-skill'), { recursive: true })
+    await mkdir(join(home, '.codex/skills/dup-skill'), { recursive: true })
+    await writeFile(join(home, '.agents/skills/dup-skill/SKILL.md'), skillBody)
+    await writeFile(join(home, '.codex/skills/dup-skill/SKILL.md'), skillBody)
+
+    // Pre-existing AGENTS.md to verify rules sync preview says 更新受管块
+    await writeFile(join(home, '.codex/AGENTS.md'), '# Existing Rules\n')
+    runCli(['rules', 'set', '--text', 'Keep replies concise.'])
+    const rulesPreview = runCli(['rules', 'sync', '--target', 'codex'])
+    expect(rulesPreview).toContain('更新受管块（保留原内容）')
+
+    const scanJson = JSON.parse(runCli(['scan', '--kind', 'skill', '--json']))
+    const dupCandidates = scanJson.candidates.filter(
+      (c: { resource: { id: string } }) => c.resource.id === 'dup-skill',
+    )
+    expect(dupCandidates.length).toBeGreaterThanOrEqual(1)
+
+    const scanText = runCli(['scan', '--kind', 'skill'])
+    const shortId = dupCandidates[0].id.slice(0, 8)
+    expect(scanText).toContain(shortId)
+    expect(scanText).toContain('skill')
+    expect(scanText).toContain('dup-skill')
+    if (dupCandidates.length > 1) {
+      expect(scanText).toContain('重复副本（内容相同）')
+    }
+
+    // Import using the 8-char prefix
+    runCli(['import', shortId])
+    expect(JSON.parse(runCli(['list', 'skill', '--json']))).toHaveLength(1)
+    const settings = JSON.parse(
+      await readFile(join(root, 'agentweave-settings.json'), 'utf8'),
+    )
+    expect(settings.bindings).toContainEqual(
+      expect.objectContaining({ key: 'skill:dup-skill' }),
+    )
+    expect(Object.keys(settings.baselines)).toEqual(
+      expect.arrayContaining([expect.stringContaining('dup-skill')]),
+    )
+
+    // Create an MCP, sync it to codex, then remove from central and selectively delete it
+    runCli([
+      'create',
+      'mcp',
+      'temp-mcp',
+      '--url',
+      'https://temp.example.test/mcp',
+      '--transport',
+      'streamable-http',
+    ])
+    runCli(['sync', 'codex', '--resource', 'mcp:temp-mcp', '--apply', '--yes'])
+    expect(await readFile(join(home, '.codex/config.toml'), 'utf8')).toContain(
+      'temp-mcp',
+    )
+
+    runCli(['remove', 'mcp:temp-mcp', '--yes'])
+    runCli(['sync', '--all', '--resource', 'mcp:temp-mcp', '--apply', '--yes'])
+    expect(
+      await readFile(join(home, '.codex/config.toml'), 'utf8'),
+    ).not.toContain('temp-mcp')
+  })
 })

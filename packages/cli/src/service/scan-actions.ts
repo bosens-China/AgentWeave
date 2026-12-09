@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
 import { applyFileOperations } from '../adapters/files.js'
 import { scanTargets } from '../adapters/index.js'
-import { patchMcpSource, previewMcpSource } from '../adapters/mcp-source.js'
+import { patchMcpSource, previewMcpSource } from '../adapters/mcp/mcp-source.js'
 import { RequestError, requiredString } from './helpers.js'
 import type { createScanHelpers } from './scan.js'
 

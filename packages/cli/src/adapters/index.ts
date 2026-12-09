@@ -1,27 +1,27 @@
 import type {
   Candidate,
-  Resource,
   ResourceKind,
   ScanIssue,
   Target,
 } from '@agentweave/protocol'
 import { errorMessage } from '../errors.js'
-import { normalizeResource, sameContent } from '../central/resource.js'
+import { normalizeResource } from '../central/resource.js'
 import { validateImport } from '../central/validation.js'
 import { resourceDescription } from '../central/resource-description.js'
 import type { PluginEntry } from './types.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { hasRuntimePluginDriver } from './external.js'
-import { actualPath, fingerprint, keyOf } from './files.js'
-import { readInstructions } from './instructions.js'
-import { readMcp } from './mcp.js'
-import { readPlugins } from './plugins.js'
-import { matchBuiltinMcpRule } from './builtin-rules.js'
+import { hasRuntimePluginDriver } from './external/external.js'
+import { fingerprint } from './files.js'
+import { readInstructions } from './instructions/instructions.js'
+import { readMcp } from './mcp/mcp.js'
+import { readPlugins } from './plugin/plugins.js'
+import { matchBuiltinMcpRule } from './builtin/builtin-rules.js'
 import { readSkills } from './skills.js'
 import { resolveTargets, targetFor } from './targets.js'
+import { mergeScanSections } from './scan-merge.js'
 
-export { applySync, inspectSyncPlan, previewSync } from './sync.js'
+export { applySync, inspectSyncPlan, previewSync } from './sync/sync.js'
 
 function issueReason(error: unknown): string {
   while (error instanceof Error && error.cause instanceof Error)
@@ -290,137 +290,5 @@ export async function scanTargets({
       return { candidates, warnings, issues, sources }
     }),
   )
-  const all: Candidate[] = []
-  const physical = new Map<string, Candidate>()
-  const dedupOrder = (candidate: Candidate) =>
-    candidate.resource.kind === 'plugin' &&
-    candidate.resource.format === 'portable'
-      ? 0
-      : 1
-  const flatItems = sections
-    .flatMap((section) => {
-      const sourceMap = new Map(section.sources.map((s) => [s.id, s]))
-      return section.candidates.map((candidate) => ({
-        candidate,
-        source: sourceMap.get(candidate.id)!,
-      }))
-    })
-    .sort((a, b) => dedupOrder(a.candidate) - dedupOrder(b.candidate))
-
-  for (const { candidate, source } of flatItems) {
-    const path = await actualPath(source.path)
-    const { tags, ...payload } = candidate.resource
-    // An MCP configuration can contain several services. Different native
-    // interpretations and protected installs retain separate identities.
-    const content =
-      payload.kind === 'skill'
-        ? (source.physicalHash ??
-          fingerprint({ files: payload.files, modes: payload.modes ?? {} }))
-        : [payload, candidate.builtin ?? false]
-    const id = fingerprint([path, content])
-    source.id = id
-    const previous =
-      physical.get(id) ??
-      (!candidate.builtin
-        ? all.find(
-            (existing) =>
-              !existing.builtin &&
-              !existing.readers?.includes(candidate.targetId) &&
-              existing.resource.kind === candidate.resource.kind &&
-              existing.resource.id.normalize('NFC').toLowerCase() ===
-                candidate.resource.id.normalize('NFC').toLowerCase() &&
-              sameContent(existing.resource, candidate.resource),
-          )
-        : undefined)
-    if (previous) {
-      source.id = previous.id
-      if (!previous.readers!.includes(candidate.targetId)) {
-        previous.readers!.push(candidate.targetId)
-        previous.resource.tags = [
-          ...new Set([...(previous.resource.tags ?? []), ...(tags ?? [])]),
-        ]
-      }
-    } else {
-      Object.assign(candidate, {
-        id,
-        physicalPath: path,
-        readers: [candidate.targetId],
-      })
-      physical.set(id, candidate)
-      all.push(candidate)
-    }
-  }
-  const order = { plugin: 0, instructions: 1, mcp: 2, skill: 3 }
-  const components = new Map<
-    string,
-    { plugin: Candidate; resource: Resource }[]
-  >()
-  const alternatives = new Map<
-    string,
-    { ids: Set<string>; labels: Set<string> }
-  >()
-  function conflict(left: Candidate, right: Candidate, component?: Resource) {
-    const related = alternatives.get(left.id) ?? {
-      ids: new Set<string>(),
-      labels: new Set<string>(),
-    }
-    related.ids.add(right.id)
-    const label = component
-      ? `${right.resource.name}（${component.kind === 'skill' ? 'Skill' : 'MCP'}「${component.id}」）`
-      : right.resource.name
-    related.labels.add(label)
-    alternatives.set(left.id, related)
-  }
-  for (const plugin of all) {
-    for (const resource of plugin.resource.components ?? []) {
-      if (resource.kind !== 'skill' && resource.kind !== 'mcp') continue
-      const key = keyOf(resource)
-      const owners = components.get(key) ?? []
-      for (const other of owners) {
-        if (
-          other.plugin.id === plugin.id ||
-          sameContent(other.resource, resource)
-        )
-          continue
-        conflict(plugin, other.plugin, resource)
-        conflict(other.plugin, plugin, resource)
-      }
-      owners.push({ plugin, resource })
-      components.set(key, owners)
-    }
-  }
-  const annotated = all.map((candidate) => {
-    const owners = components.get(keyOf(candidate.resource)) ?? []
-    const bundledBy: string[] = []
-    for (const owner of owners) {
-      if (sameContent(owner.resource, candidate.resource))
-        bundledBy.push(owner.plugin.id)
-      else {
-        conflict(candidate, owner.plugin)
-        conflict(owner.plugin, candidate)
-      }
-    }
-    return bundledBy.length ? { ...candidate, bundledBy } : candidate
-  })
-  return {
-    candidates: annotated
-      .map((item) => {
-        const others = alternatives.get(item.id)
-        return others
-          ? {
-              ...item,
-              componentConflict: [...others.labels],
-              componentAlternatives: [...others.ids],
-            }
-          : item
-      })
-      .sort(
-        (first, second) =>
-          order[first.resource.kind] - order[second.resource.kind],
-      ),
-    targets: selected,
-    warnings: [...new Set(sections.flatMap((section) => section.warnings))],
-    issues: sections.flatMap((section) => section.issues),
-    sources: sections.flatMap((section) => section.sources),
-  }
+  return mergeScanSections(selected, sections)
 }

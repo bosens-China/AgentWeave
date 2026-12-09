@@ -8,32 +8,22 @@ import { keyOf, object } from '../adapters/files.js'
 import {
   matchesBuiltinMcp,
   readCodexBuiltinMcps,
-} from '../adapters/codex-builtin-mcp.js'
+} from '../adapters/builtin/codex-builtin-mcp.js'
 import {
   applySync,
   listTargets,
   previewSync,
   scanTargets,
 } from '../adapters/index.js'
+import { loadExternalAdaptersWithDiagnostics } from '../adapters/external/external.js'
 import {
-  deleteExternalAdapter,
-  installExternalAdapter,
-  loadExternalAdaptersWithDiagnostics,
-  readExternalAdapters,
-  saveExternalAdapter,
-} from '../adapters/external.js'
-import {
-  installNpmAdapter,
-  searchNpmAdapters,
-} from '../adapters/npm-adapters.js'
-import { readInstructions } from '../adapters/instructions.js'
-import { resolveTargets, targetFor } from '../adapters/targets.js'
-import { baselineSlot, syncHash } from '../adapters/sync-baseline.js'
-import type { SyncBaselines } from '../adapters/types.js'
-import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp-format.js'
+  baselineSlot,
+  syncHash,
+} from '../adapters/sync/ledger/sync-baseline.js'
+import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp/mcp-format.js'
 import { newResource } from '../central/create.js'
 import { createRepository } from '../central/index.js'
-import { matching } from '../central/resource.js'
+import { matching, resolveCandidateById } from '../central/resource.js'
 import { compareLocalSnapshot } from '../local-snapshot.js'
 import { buildBundlePlan, parseSyncArgs } from './bundle.js'
 import {
@@ -41,6 +31,7 @@ import {
   inboundCandidates,
   readResourceUpdatedAt,
   readSettings as readSettingsFile,
+  recordBaselines,
   rememberBinding,
   RequestError,
   requiredString,
@@ -51,6 +42,7 @@ import {
 } from './helpers.js'
 import { createScanHelpers } from './scan.js'
 import { createScanActions } from './scan-actions.js'
+import { createSourceActions } from './source-actions.js'
 import { watchRepository } from './watch.js'
 import { capabilities, checkUpdate } from './update.js'
 
@@ -100,16 +92,6 @@ export function createService({
       body,
       baselines: (await readSettings()).baselines,
     })
-
-  const recordBaselines =
-    (settings: Settings) =>
-    (updates: Record<string, SyncBaselines[string] | null>) => {
-      const baselines = (settings.baselines ??= {})
-      for (const [slot, value] of Object.entries(updates)) {
-        if (value) baselines[slot] = value
-        else delete baselines[slot]
-      }
-    }
 
   const actions = {
     capabilities,
@@ -203,10 +185,14 @@ export function createService({
     import: (body) =>
       mutate(async () => {
         const targetIds = stringList(body.targetIds, 'Agent', true)
-        const selections = selectionsOf(body.selections)
+        const requestedSelections = selectionsOf(body.selections)
         const settings = await readSettings()
         const scanned = await scanTargets({ home, repositoryRoot, targetIds })
         const { candidates, targets } = scanned
+        const selections = requestedSelections.map((selection) => ({
+          ...selection,
+          id: resolveCandidateById(candidates, selection.id).id,
+        }))
         let result: Resource[] = []
         if (selections.length) {
           const chosen = new Set(selections.map((s) => s.id))
@@ -385,88 +371,7 @@ export function createService({
         }
         return plan.result
       }),
-    'preview-github': (body) =>
-      repository.previewGithub(requiredString(body.url, 'GitHub 地址')),
-    'add-github': (body) =>
-      mutate(() =>
-        repository.addGithub(
-          requiredString(body.url, 'GitHub 地址'),
-          selectionsOf(body.selections, true),
-          typeof body.revision === 'string' ? body.revision : undefined,
-        ),
-      ),
-    'check-github': () => repository.checkGithub(),
-    'preview-github-update': (body) =>
-      repository.previewGithubUpdate(requiredString(body.id, '来源标识')),
-    'sync-github': (body) =>
-      mutate(() =>
-        repository.syncGithub(
-          requiredString(body.id, '来源标识'),
-          body.replaceShared === undefined
-            ? undefined
-            : requiredString(body.replaceShared, '冲突确认'),
-          requiredString(body.token, 'GitHub 更新预览'),
-        ),
-      ),
-    'list-adapters': () => readExternalAdapters(repositoryRoot),
-    'save-adapter': (body) =>
-      mutate(() => saveExternalAdapter(repositoryRoot, body.adapter)),
-    'install-adapter': (body) =>
-      mutate(() =>
-        installExternalAdapter(
-          repositoryRoot,
-          requiredString(body.from, '适配器路径'),
-        ),
-      ),
-    'search-npm-adapters': (body) =>
-      searchNpmAdapters({
-        query: typeof body.query === 'string' ? body.query : '',
-        source:
-          body.source === 'official' ||
-          body.source === 'community' ||
-          body.source === 'all'
-            ? body.source
-            : 'all',
-        sort:
-          body.sort === 'downloads' ||
-          body.sort === 'updated' ||
-          body.sort === 'relevance'
-            ? body.sort
-            : 'downloads',
-        from: typeof body.from === 'number' ? body.from : 0,
-        size: typeof body.size === 'number' ? body.size : 20,
-        repositoryRoot,
-      }),
-    'install-npm-adapter': (body) =>
-      mutate(() =>
-        installNpmAdapter(
-          repositoryRoot,
-          requiredString(body.packageName, 'npm 适配器包名'),
-        ),
-      ),
-    'delete-adapter': (body) =>
-      mutate(async () => {
-        await deleteExternalAdapter(
-          repositoryRoot,
-          requiredString(body.id, '平台 ID'),
-        )
-        return { removed: true as const }
-      }),
-    'read-target-instructions': async (body) => {
-      const targetId = requiredString(body.targetId, '目标 Agent')
-      const target = targetFor(
-        await resolveTargets({ home, repositoryRoot }),
-        targetId,
-      )
-      const { effective } = await readInstructions(target)
-      return {
-        targetId,
-        path: effective?.path ?? target.instructions,
-        managed: effective?.managed ?? false,
-        content: effective?.resource.text ?? '',
-        rawContent: effective?.rawText ?? '',
-      }
-    },
+    ...createSourceActions({ home, repositoryRoot, repository, mutate }),
   } satisfies {
     [A in ApiAction]: (
       body: Record<string, unknown>,

@@ -1,0 +1,192 @@
+import type { Resource, ResourceKind, SyncMode } from '@agentweave/protocol'
+import { keyOf } from '../files.js'
+import { matchesBuiltinMcp } from '../builtin/codex-builtin-mcp.js'
+import type { NativeTarget } from '../types.js'
+
+const VALID_RESOURCE_KINDS = new Set<ResourceKind>([
+  'skill',
+  'mcp',
+  'instructions',
+  'plugin',
+])
+
+function parseTopLevelResourceKey(
+  key: string,
+): { kind: ResourceKind; id: string } | null {
+  if (key.includes('/')) return null
+  const idx = key.indexOf(':')
+  if (idx <= 0 || idx === key.length - 1) return null
+  const kind = key.slice(0, idx) as ResourceKind
+  if (!VALID_RESOURCE_KINDS.has(kind)) return null
+  return { kind, id: key.slice(idx + 1) }
+}
+
+export function selectSyncResources({
+  target,
+  kinds,
+  resources,
+  mode,
+  keys,
+}: {
+  target: NativeTarget
+  kinds: ResourceKind[]
+  resources: Resource[]
+  mode: SyncMode
+  keys?: string[]
+}) {
+  if (
+    !Array.isArray(kinds) ||
+    !kinds.length ||
+    kinds.some((kind) => kind !== 'plugin' && !target.kinds.includes(kind))
+  ) {
+    throw new Error(`${target.name} 无法同步所选的资源类型`)
+  }
+  if (!Array.isArray(resources)) throw new Error('中央仓库资源列表无效')
+  if (mode !== 'selected' && mode !== 'reconcile')
+    throw new Error('同步模式无效')
+  const selective = mode === 'selected'
+  if (
+    selective &&
+    (!Array.isArray(keys) ||
+      !keys.length ||
+      keys.some((k) => typeof k !== 'string'))
+  )
+    throw new Error('请至少选择一项要分发的资源')
+  const selectedKeys = new Set(selective ? keys : [])
+  const candidates = new Map(
+    resources.map((resource) => [keyOf(resource), resource]),
+  )
+  for (const resource of resources) {
+    if (resource.kind !== 'plugin') continue
+    for (const component of resource.components ?? [])
+      candidates.set(`${keyOf(resource)}/${keyOf(component)}`, component)
+  }
+  const deletedKeys = new Set<string>()
+  if (selective) {
+    for (const key of selectedKeys) {
+      if (candidates.has(key)) continue
+      const parsed = parseTopLevelResourceKey(key)
+      if (!parsed) throw new Error('所选资源已变化，请刷新后重试')
+      deletedKeys.add(key)
+    }
+  }
+  const requestedPlugins = kinds.includes('plugin')
+    ? resources.filter(
+        (r) =>
+          r.kind === 'plugin' && (!selective || selectedKeys.has(keyOf(r))),
+      )
+    : []
+  return { selective, selectedKeys, deletedKeys, candidates, requestedPlugins }
+}
+
+export function prepareSelectedResources({
+  requestedPlugins,
+  supportsNativePlugin,
+  target,
+  warnings,
+  selectedKeys,
+  selective,
+  resources,
+  keys,
+  kinds,
+  candidates,
+}: {
+  requestedPlugins: Resource[]
+  supportsNativePlugin: boolean
+  target: NativeTarget
+  warnings: string[]
+  selectedKeys: Set<string>
+  selective: boolean
+  resources: Resource[]
+  keys?: string[]
+  kinds: ResourceKind[]
+  candidates: Map<string, Resource>
+}): Resource[] {
+  for (const plugin of requestedPlugins) {
+    if (!supportsNativePlugin) {
+      warnings.push(plugin.name + ' → ' + target.name + '：拆分为独立组件')
+      for (const name of plugin.unsupported ?? [])
+        warnings.push(plugin.name + '：跳过 ' + name)
+      if (!plugin.components?.length)
+        warnings.push(plugin.name + ' 没有可独立分发的组件')
+    }
+    for (const c of plugin.components ?? []) {
+      if (c.kind === 'skill' || c.kind === 'mcp') {
+        selectedKeys.add(keyOf(plugin) + '/' + keyOf(c))
+        if (!target.kinds.includes(c.kind))
+          warnings.push(plugin.name + '：目标无法加载 ' + keyOf(c))
+      } else if (!supportsNativePlugin)
+        warnings.push(plugin.name + '：跳过 ' + keyOf(c))
+    }
+  }
+  const selectedResources = selective
+    ? resources.filter((r) => selectedKeys.has(keyOf(r)))
+    : resources
+  if (
+    selective &&
+    (keys ?? []).some((key) => {
+      const kind =
+        candidates.get(key)?.kind ?? parseTopLevelResourceKey(key)?.kind
+      return !kind || !kinds.includes(kind)
+    })
+  ) {
+    throw new Error('所选资源与本次同步类型不一致')
+  }
+  if (selective) {
+    for (const key of selectedKeys) {
+      const component = candidates.get(key)
+      if (component && key.includes('/') && component.kind === 'instructions')
+        selectedResources.push(component)
+    }
+  }
+  return selectedResources
+}
+
+export function collectSyncKinds({
+  kinds,
+  requestedPlugins,
+  target,
+  ledgerKeys,
+}: {
+  kinds: ResourceKind[]
+  requestedPlugins: Resource[]
+  target: NativeTarget
+  ledgerKeys: Iterable<string>
+}) {
+  const syncKinds = [...new Set(kinds)].sort()
+  const extraKinds = new Set<Resource['kind']>()
+  const recordedKeys = [...ledgerKeys]
+  if (kinds.includes('plugin')) {
+    for (const kind of ['skill', 'mcp'] as const) {
+      const needed =
+        requestedPlugins.some((p) =>
+          p.components?.some((c) => c.kind === kind),
+        ) || recordedKeys.some((k) => k.startsWith(kind + ':'))
+      if (target.kinds.includes(kind) && needed && !syncKinds.includes(kind)) {
+        syncKinds.push(kind)
+        extraKinds.add(kind)
+      }
+    }
+  }
+  return { syncKinds, extraKinds }
+}
+
+export function filterProtectedResources(
+  resources: Resource[],
+  builtins: Resource[],
+  targetId: string,
+) {
+  const protectedKeys = new Set(
+    Array.isArray(resources)
+      ? resources
+          .filter((resource) => matchesBuiltinMcp(resource, builtins))
+          .map(keyOf)
+      : [],
+  )
+  if (targetId === 'codex')
+    for (const builtin of builtins) protectedKeys.add(keyOf(builtin))
+  const filtered = Array.isArray(resources)
+    ? resources.filter((resource) => !matchesBuiltinMcp(resource, builtins))
+    : resources
+  return { resources: filtered, protectedKeys }
+}
