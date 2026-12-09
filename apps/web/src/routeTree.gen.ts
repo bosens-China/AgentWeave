@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as GithubRouteImport } from './routes/github'
+import { Route as InstructionsRouteImport } from './routes/instructions'
 import { Route as LocalRouteImport } from './routes/local'
 import { Route as ResourcesRouteImport } from './routes/resources'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -25,6 +26,9 @@ const AgentsRoute = AgentsRouteImport.update({
 const GithubRoute = GithubRouteImport.update({
             id: '/github',path: '/github',getParentRoute: () => rootRouteImport
           }as any)
+const InstructionsRoute = InstructionsRouteImport.update({
+            id: '/instructions',path: '/instructions',getParentRoute: () => rootRouteImport
+          }as any)
 const LocalRoute = LocalRouteImport.update({
             id: '/local',path: '/local',getParentRoute: () => rootRouteImport
           }as any)
@@ -36,25 +40,25 @@ const SettingsRoute = SettingsRouteImport.update({
           }as any)
 
 export interface FileRoutesByFullPath {
-'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
+'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
 }
 export interface FileRoutesByTo {
-'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
+'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
 }
 export interface FileRoutesById {
 '__root__': typeof rootRouteImport,
-'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
+'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
 }
 export interface FileRouteTypes {
 fileRoutesByFullPath: FileRoutesByFullPath
-fullPaths: '/'|'/agents'|'/github'|'/local'|'/resources'|'/settings'
+fullPaths: '/'|'/agents'|'/github'|'/instructions'|'/local'|'/resources'|'/settings'
 fileRoutesByTo: FileRoutesByTo
-to: '/'|'/agents'|'/github'|'/local'|'/resources'|'/settings'
-id: '__root__'|'/'|'/agents'|'/github'|'/local'|'/resources'|'/settings'
+to: '/'|'/agents'|'/github'|'/instructions'|'/local'|'/resources'|'/settings'
+id: '__root__'|'/'|'/agents'|'/github'|'/instructions'|'/local'|'/resources'|'/settings'
 fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-IndexRoute: typeof IndexRoute,AgentsRoute: typeof AgentsRoute,GithubRoute: typeof GithubRoute,LocalRoute: typeof LocalRoute,ResourcesRoute: typeof ResourcesRoute,SettingsRoute: typeof SettingsRoute
+IndexRoute: typeof IndexRoute,AgentsRoute: typeof AgentsRoute,GithubRoute: typeof GithubRoute,InstructionsRoute: typeof InstructionsRoute,LocalRoute: typeof LocalRoute,ResourcesRoute: typeof ResourcesRoute,SettingsRoute: typeof SettingsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -78,6 +82,13 @@ declare module '@tanstack/react-router' {
           path: '/github'
           fullPath: '/github'
           preLoaderRoute: typeof GithubRouteImport
+          parentRoute: typeof rootRouteImport
+        }
+'/instructions': {
+          id: '/instructions'
+          path: '/instructions'
+          fullPath: '/instructions'
+          preLoaderRoute: typeof InstructionsRouteImport
           parentRoute: typeof rootRouteImport
         }
 '/local': {
@@ -105,6 +116,6 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,AgentsRoute: AgentsRoute,GithubRoute: GithubRoute,LocalRoute: LocalRoute,ResourcesRoute: ResourcesRoute,SettingsRoute: SettingsRoute
+  IndexRoute: IndexRoute,AgentsRoute: AgentsRoute,GithubRoute: GithubRoute,InstructionsRoute: InstructionsRoute,LocalRoute: LocalRoute,ResourcesRoute: ResourcesRoute,SettingsRoute: SettingsRoute
 }
 export const routeTree = rootRouteImport._addFileChildren(rootRouteChildren)._addFileTypes<FileRouteTypes>()

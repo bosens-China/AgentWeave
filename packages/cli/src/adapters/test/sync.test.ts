@@ -3,12 +3,13 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { pluginFromFiles } from '../../central/plugin.js'
 import { installFixtureAgents } from '../../test/installed-fixture.js'
+import { saveExternalAdapter } from '../external.js'
 import { applySync, previewSync, scanTargets } from '../index.js'
 import { convertPlugin } from '../plugins.js'
 import type { SyncOptions } from '../types.js'
 import { docsPlugin, home, sync } from './sync-fixture.js'
 
-it('converts an OpenAI portable plugin into Claude and Cursor packages and identifies skipped hooks', async () => {
+it('converts an OpenAI portable plugin into Claude, Cursor, and Antigravity packages and identifies skipped hooks', async () => {
   const plugin = docsPlugin()
   const warnings: string[] = []
   const converted = convertPlugin(
@@ -19,6 +20,26 @@ it('converts an OpenAI portable plugin into Claude and Cursor packages and ident
   const parsed = pluginFromFiles(converted.files, converted.modes, 'claude')
   expect(parsed?.components?.map(({ kind }) => kind)).toEqual(['skill', 'mcp'])
   expect(warnings.join(' ')).toContain('hooks')
+
+  const agWarnings: string[] = []
+  const agConverted = convertPlugin(
+    plugin,
+    { id: 'antigravity', name: 'Antigravity', plugin: { kind: 'antigravity' } },
+    agWarnings,
+  )
+  expect(Object.keys(agConverted.files)).toEqual(
+    expect.arrayContaining(['plugin.json', 'mcp_config.json']),
+  )
+  const agParsed = pluginFromFiles(
+    agConverted.files,
+    agConverted.modes,
+    'antigravity',
+  )
+  expect(agParsed?.components?.map(({ kind }) => kind)).toEqual([
+    'skill',
+    'mcp',
+  ])
+
   const options: SyncOptions = {
     home,
     targetId: 'cursor',
@@ -57,7 +78,19 @@ it('distributes one component without deleting an unrelated skill', async () => 
   ).toContain('Review the changes')
 })
 
-it('writes the current OpenCode and Qwen HTTP format while preserving unrelated settings', async () => {
+it('writes external OpenCode JSON adapter HTTP format while preserving comments and unrelated settings', async () => {
+  const repositoryRoot = join(home, 'AgentWeave')
+  await saveExternalAdapter(repositoryRoot, {
+    id: 'opencode',
+    name: 'OpenCode',
+    root: '~/.config/opencode',
+    mcp: {
+      path: '~/.config/opencode/opencode.jsonc',
+      key: 'mcp',
+      format: 'jsonc',
+      variant: 'opencode',
+    },
+  })
   await mkdir(join(home, '.config/opencode'), { recursive: true })
   await writeFile(
     join(home, '.config/opencode/opencode.jsonc'),
@@ -69,12 +102,13 @@ it('writes the current OpenCode and Qwen HTTP format while preserving unrelated 
     name: 'docs',
     config: { url: 'https://example.com/mcp' },
   }
-  const base: Omit<SyncOptions, 'targetId'> = {
+  await sync({
     home,
+    repositoryRoot,
+    targetId: 'opencode',
     kinds: ['mcp'],
     resources: [resource],
-  }
-  await sync({ ...base, targetId: 'opencode' })
+  })
   const openCode = await readFile(
     join(home, '.config/opencode/opencode.jsonc'),
     'utf8',
@@ -84,11 +118,6 @@ it('writes the current OpenCode and Qwen HTTP format while preserving unrelated 
     timeout: { startup: 3000 },
     servers: { docs: { type: 'remote', url: resource.config.url } },
   })
-  await sync({ ...base, targetId: 'qwen' })
-  const qwen = JSON.parse(
-    await readFile(join(home, '.qwen/settings.json'), 'utf8'),
-  )
-  expect(qwen.mcpServers.docs).toEqual({ httpUrl: resource.config.url })
 })
 
 it.skipIf(process.platform === 'win32')(
@@ -114,9 +143,22 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
-it('mirrors bundled skills and MCPs according to what the target loads', async () => {
+it('unpacks plugin components for external adapters and cleans identical independent copies on native targets', async () => {
+  const repositoryRoot = join(home, 'AgentWeave')
+  await saveExternalAdapter(repositoryRoot, {
+    id: 'opencode',
+    name: 'OpenCode',
+    root: '~/.config/opencode',
+    mcp: {
+      path: '~/.config/opencode/opencode.json',
+      key: 'mcp',
+      format: 'jsonc',
+      variant: 'opencode',
+    },
+  })
+  await mkdir(join(home, '.config/opencode'), { recursive: true })
   const plugin = docsPlugin()
-  const base = { home, resources: [plugin] }
+  const base = { home, repositoryRoot, resources: [plugin] }
   await sync({ ...base, targetId: 'opencode', kinds: ['skill', 'mcp'] })
   expect(
     await readFile(
@@ -127,10 +169,11 @@ it('mirrors bundled skills and MCPs according to what the target loads', async (
   expect(
     await readFile(join(home, '.config/opencode/opencode.json'), 'utf8'),
   ).toContain('https://example.com/mcp')
-  await sync({ ...base, targetId: 'cursor', kinds: ['skill', 'mcp'] })
+
+  await sync({ ...base, targetId: 'antigravity', kinds: ['skill', 'mcp'] })
   const mixed = {
     ...base,
-    targetId: 'cursor',
+    targetId: 'antigravity',
     cleanDuplicates: true,
     kinds: ['plugin', 'skill', 'mcp'] as SyncOptions['kinds'],
   }
@@ -143,15 +186,6 @@ it('mirrors bundled skills and MCPs according to what the target loads', async (
     ]),
   )
   expect((await previewSync(mixed)).changes).toEqual([])
-  expect(
-    (
-      await previewSync({
-        ...base,
-        targetId: 'cursor',
-        kinds: ['skill', 'mcp'],
-      })
-    ).changes,
-  ).toEqual([])
 })
 
 it.skipIf(process.platform === 'win32')(
@@ -180,36 +214,54 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
-it('keeps the Pi override by default and only deletes it when explicitly selected', async () => {
-  const root = join(home, '.pi/agent')
-  await mkdir(root, { recursive: true })
-  const override = join(root, 'AGENTS.override.md')
-  await writeFile(override, 'user override')
+it('manages only the <!-- agentweave:start --> block in global instructions and leaves external blocks untouched', async () => {
+  const claudeDir = join(home, '.claude')
+  await mkdir(claudeDir, { recursive: true })
+  const claudeMd = join(claudeDir, 'CLAUDE.md')
+  await writeFile(
+    claudeMd,
+    '<!-- loci:start -->\nUse loci CLI\n<!-- loci:end -->\n\nCustom Claude note\n',
+  )
   const options: SyncOptions = {
     home,
-    targetId: 'pi',
+    targetId: 'claude',
     kinds: ['instructions'],
     resources: [
       {
         kind: 'instructions',
         id: 'agents',
         name: 'AGENTS.md',
-        text: 'central',
+        text: 'Always reply in ELI5 style.',
       },
     ],
   }
-  const initial = await previewSync(options)
-  expect(initial.piOverridePath).toBe(override)
-  expect(initial.warnings.join(' ')).toContain('优先读取')
-  await applySync({ ...options, revision: initial.revision })
-  expect(await readFile(override, 'utf8')).toBe('user override')
-  expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toBe('central')
-  const remove = { ...options, removePiOverride: true }
-  const plan = await previewSync(remove)
-  expect(plan.changes).toContainEqual(
-    expect.objectContaining({ action: 'delete', path: override }),
+  await sync(options)
+  const written = await readFile(claudeMd, 'utf8')
+  expect(written).toContain(
+    '<!-- loci:start -->\nUse loci CLI\n<!-- loci:end -->',
   )
-  await applySync({ ...remove, revision: plan.revision })
-  await expect(readFile(override)).rejects.toHaveProperty('code', 'ENOENT')
-  expect(await readFile(join(root, 'AGENTS.md'), 'utf8')).toBe('central')
+  expect(written).toContain('Custom Claude note')
+  expect(written).toContain(
+    '<!-- agentweave:start -->\nAlways reply in ELI5 style.\n<!-- agentweave:end -->',
+  )
+
+  // Editing outside the managed block does NOT cause sync drift
+  await writeFile(
+    claudeMd,
+    written.replace('Custom Claude note', 'Updated note'),
+  )
+  expect((await previewSync(options)).changes).toEqual([])
+
+  // Removing central global instructions strips ONLY the managed block and keeps the file
+  const removeOpts: SyncOptions = {
+    home,
+    targetId: 'claude',
+    kinds: ['instructions'],
+    resources: [],
+  }
+  await sync(removeOpts)
+  const afterRemove = await readFile(claudeMd, 'utf8')
+  expect(afterRemove).toContain('<!-- loci:start -->')
+  expect(afterRemove).toContain('Updated note')
+  expect(afterRemove).not.toContain('agentweave:start')
 })

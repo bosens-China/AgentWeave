@@ -2,7 +2,6 @@ import type { SyncRequest } from '@agentweave/protocol'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { expect, test } from 'vitest'
-import { installFixtureAgents } from './installed-fixture.js'
 import {
   apply,
   file,
@@ -17,7 +16,7 @@ import {
 } from './sync-policy-fixture.js'
 
 test('empty reconcile cleans extras, selected validates its keys and keeps unrelated files', async () => {
-  const path = await file('.cursor/skills/extra/SKILL.md', 'extra')
+  const path = await file('.gemini/config/skills/extra/SKILL.md', 'extra')
   for (const keys of [undefined, []])
     await expect(
       service.run('preview-sync', { ...skillScope, mode: 'selected', keys }),
@@ -26,7 +25,7 @@ test('empty reconcile cleans extras, selected validates its keys and keeps unrel
     service.run('preview-sync', { ...skillScope, mode: 'typo' }),
   ).rejects.toThrow('模式无效')
   const status = (await service.run('sync-status')).find(
-    (s) => s.targetId === 'cursor',
+    (s) => s.targetId === 'antigravity',
   )!
   expect(status.extras).toMatchObject([
     { key: 'skill:extra', action: 'delete', localRisk: 'local-only' },
@@ -36,7 +35,7 @@ test('empty reconcile cleans extras, selected validates its keys and keeps unrel
       .changes,
   ).toMatchObject([{ action: 'delete', key: 'skill:extra' }])
   await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
-  await file('.cursor/skills/extra/SKILL.md', 'extra')
+  await file('.gemini/config/skills/extra/SKILL.md', 'extra')
   await saveSkill('central')
   expect(
     (await apply({ ...skillScope, keys: ['skill:guide'] })).changes,
@@ -46,10 +45,10 @@ test('empty reconcile cleans extras, selected validates its keys and keeps unrel
 
 test('records import, distribution and no-op baselines across service restarts', async () => {
   const path = await file(
-    '.cursor/skills/guide/SKILL.md',
+    '.gemini/config/skills/guide/SKILL.md',
     skillText('imported'),
   )
-  await importLocal('cursor', ['skill'])
+  await importLocal('antigravity', ['skill'])
   restartService()
   await writeFile(path, skillText('local'))
   expect(
@@ -72,7 +71,7 @@ test('records import, distribution and no-op baselines across service restarts',
   expect((await service.run('preview-sync', skillScope)).changes).toMatchObject(
     [{ action: 'add', localRisk: 'local-modified' }],
   )
-  await file('.cursor/skills/guide/SKILL.md', skillText('edited again'))
+  await file('.gemini/config/skills/guide/SKILL.md', skillText('edited again'))
   const legacy = join(home, 'central/agentweave-settings.json')
   const settings = JSON.parse(await readFile(legacy, 'utf8'))
   delete settings.baselines
@@ -85,8 +84,14 @@ test('records import, distribution and no-op baselines across service restarts',
 test('keeps modified independent Skill/MCP copies, cleans identical copies, and skips conflicting central resources', async () => {
   await plugin()
   await saveSkill('plugin')
-  const path = await file('.cursor/skills/guide/SKILL.md', skillText('plugin'))
-  await file('.cursor/mcp.json', '{"mcpServers":{"echo":{"command":"local"}}}')
+  const path = await file(
+    '.gemini/config/skills/guide/SKILL.md',
+    skillText('plugin'),
+  )
+  await file(
+    '.gemini/config/mcp_config.json',
+    '{"mcpServers":{"echo":{"command":"local"}}}',
+  )
   const protectedMcp = await service.run('create-resource', {
     kind: 'mcp',
     id: 'echo',
@@ -100,7 +105,7 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
     command: 'node',
   })
   const scope: SyncRequest = {
-    ...skillScope,
+    targetId: 'antigravity',
     kinds: ['skill', 'mcp', 'plugin'],
   }
   const initial = await service.run('preview-sync', scope)
@@ -150,11 +155,12 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
   )
   expect(await readFile(path, 'utf8')).toBe(skillText('edited twice'))
   expect(
-    JSON.parse(await readFile(join(home, '.cursor/mcp.json'), 'utf8'))
-      .mcpServers.echo.command,
+    JSON.parse(
+      await readFile(join(home, '.gemini/config/mcp_config.json'), 'utf8'),
+    ).mcpServers.echo.command,
   ).toBe('local')
   const status = (await service.run('sync-status')).find(
-    (s) => s.targetId === 'cursor',
+    (s) => s.targetId === 'antigravity',
   )!
   expect(status.pluginConflicts).toEqual({
     'skill:guide': ['pack'],
@@ -167,7 +173,7 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
       .resourceRevisions['mcp:echo'],
   })
   const reset = (await service.run('sync-status')).find(
-    (s) => s.targetId === 'cursor',
+    (s) => s.targetId === 'antigravity',
   )!
   expect(reset.providedByPlugin).toMatchObject({ 'mcp:echo': ['pack'] })
   await apply({
@@ -183,47 +189,6 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
       'utf8',
     ),
   ).toBe(skillText('plugin'))
-})
-
-test('Pi only suppresses independent skills loaded by the package registration', async () => {
-  await installFixtureAgents(home, 'pi')
-  await file(
-    'external/package.json',
-    '{"name":"example","pi":{"skills":["skills"]}}',
-  )
-  await file('external/skills/guide/SKILL.md', skillText('plugin'))
-  const standalone = await file(
-    '.pi/agent/skills/guide/SKILL.md',
-    skillText('plugin'),
-  )
-  await saveSkill('plugin')
-  const scope: SyncRequest = { targetId: 'pi', kinds: ['skill'] }
-  for (const registration of [
-    { skills: [] },
-    { autoload: false },
-    { skills: ['!skills/guide'] },
-    { skills: ['guide'] },
-  ]) {
-    await file(
-      '.pi/agent/settings.json',
-      JSON.stringify({
-        packages: [{ source: join(home, 'external'), ...registration }],
-      }),
-    )
-    const plan = await service.run('preview-sync', scope)
-    if (registration.skills?.includes('guide')) {
-      expect(plan.changes).toEqual([])
-      expect(plan.notices).toContainEqual(
-        expect.objectContaining({
-          reason: 'providedByPlugin',
-          path: dirname(standalone),
-        }),
-      )
-    } else {
-      expect(plan.changes).toEqual([])
-      expect(plan.notices).toEqual([])
-    }
-  }
 })
 
 test('active plugins never suppress global instructions, and shared Skill consumers keep their copy', async () => {
@@ -250,15 +215,23 @@ test('active plugins never suppress global instructions, and shared Skill consum
     kinds: ['skill', 'instructions'],
   }
   let plan = await apply(scope)
-  expect(plan.changes).toEqual([])
+  expect(plan.changes).toMatchObject([
+    { action: 'overwrite', key: 'instructions:agents' },
+  ])
+  expect(await readFile(join(home, '.codex/AGENTS.md'), 'utf8')).toBe(
+    '<!-- agentweave:start -->\nglobal\n<!-- agentweave:end -->\n',
+  )
   expect(plan.notices).toContainEqual(
     expect.objectContaining({
       key: 'skill:guide',
       retained: 'shared',
-      affectedTargets: expect.arrayContaining(['Cursor', 'OpenCode']),
+      affectedTargets: expect.arrayContaining(['Cursor']),
     }),
   )
-  await writeFile(join(home, '.codex/AGENTS.md'), 'edited')
+  await writeFile(
+    join(home, '.codex/AGENTS.md'),
+    '<!-- agentweave:start -->\nedited\n<!-- agentweave:end -->\n',
+  )
   plan = await apply(scope)
   expect(plan.changes).toMatchObject([
     {

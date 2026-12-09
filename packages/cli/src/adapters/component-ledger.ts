@@ -68,7 +68,7 @@ export type Entry = {
   flat?: boolean
 }
 
-export function isManagedComponent(
+export function isPluginOwned(
   ledger: Ledger,
   entry: Entry,
   plugins: Resource[] = [],
@@ -79,12 +79,25 @@ export function isManagedComponent(
     record &&
     record.origin !== 'reused' &&
     record.path === entry.path &&
-    record.hash === (entry.physicalHash ?? syncHash(entry.resource)) &&
     (!owners ||
       record.owners.every(
         (name) =>
           owners.includes(name) || !plugins.some((p) => p.name === name),
       )),
+  )
+}
+
+export function isManagedComponent(
+  ledger: Ledger,
+  entry: Entry,
+  plugins: Resource[] = [],
+  owners?: string[],
+) {
+  const record = ledger.records.get(keyOf(entry.resource))
+  return Boolean(
+    isPluginOwned(ledger, entry, plugins, owners) &&
+    record &&
+    record.hash === (entry.physicalHash ?? syncHash(entry.resource)),
   )
 }
 
@@ -142,16 +155,12 @@ export function retireComponents({
     const current = local.find(
       (e) => e.path === record.path && keyOf(e.resource) === key,
     )
-    if (
-      current &&
-      isManagedComponent(ledger, current) &&
-      affected.get(record.path)?.length &&
-      !cleanShared
-    )
+    const owned = current ? isPluginOwned(ledger, current) : false
+    if (current && owned && affected.get(record.path)?.length && !cleanShared)
       sharedCleanupPaths.push(current.path)
     if (
       !current ||
-      !isManagedComponent(ledger, current) ||
+      !owned ||
       (affected.get(record.path)?.length && !cleanShared)
     ) {
       warnings.push(key + '：保留已有或共享副本 ' + record.path)

@@ -83,6 +83,7 @@ export function useSyncDialog({
     if (syncStatuses.length > 0) {
       return eligible
         .filter((target) => {
+          if (!target.detected) return false
           const summary = summaries.get(target.id)!
           return (
             !summary.platformError &&
@@ -94,7 +95,7 @@ export function useSyncDialog({
         })
         .map(({ id }) => id)
     }
-    return eligible.map(({ id }) => id)
+    return eligible.filter((target) => target.detected).map(({ id }) => id)
   })
   const [applying, setApplying] = useState(false)
   const [decisions, setDecisions] = useState<
@@ -107,7 +108,6 @@ export function useSyncDialog({
       }
     >
   >({})
-  const [removePiOverride, setRemovePiOverride] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
   const [previewState, setPreviewState] = useState<{
     requestKey: string
@@ -127,7 +127,6 @@ export function useSyncDialog({
       ),
       decisions,
       retryCount,
-      removePiOverride,
     })
   }, [
     selectedIds,
@@ -137,7 +136,6 @@ export function useSyncDialog({
     decisions,
     targets,
     retryCount,
-    removePiOverride,
   ])
 
   const previewing =
@@ -168,11 +166,6 @@ export function useSyncDialog({
             kinds: args.kinds,
             mode: args.mode,
             ...(args.keys ? { keys: args.keys } : {}),
-            ...(targetId === 'pi' &&
-            args.kinds.includes('instructions') &&
-            removePiOverride
-              ? { removePiOverride: true }
-              : {}),
           },
           controller.signal,
         )
@@ -205,7 +198,7 @@ export function useSyncDialog({
       setPreviewState({ requestKey, rows })
     })
     return () => controller.abort()
-  }, [requestKey, selectedIds, scope, targets, removePiOverride, decisions])
+  }, [requestKey, selectedIds, scope, targets, decisions])
 
   const collisions = conflictingWrites(
     previews?.flatMap((p) => (p.plan ? [p.plan] : [])) ?? [],
@@ -249,11 +242,6 @@ export function useSyncDialog({
             kinds,
             mode,
             ...(keys ? { keys } : {}),
-            ...(targetId === 'pi' &&
-            kinds.includes('instructions') &&
-            removePiOverride
-              ? { removePiOverride: true }
-              : {}),
           }
           try {
             await request('apply-sync', { ...args, revision: plan.revision })
@@ -305,8 +293,6 @@ export function useSyncDialog({
     applying,
     decisions,
     setDecisions,
-    removePiOverride,
-    setRemovePiOverride,
     setRetryCount,
     previewing,
     previews,

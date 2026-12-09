@@ -1,5 +1,16 @@
+import type { McpTransport } from './mcp.js'
+import type {
+  ExternalAdapterConfig,
+  ExternalAdapterDiagnostic,
+  PluginFormat,
+  PluginSupport,
+} from './adapter.js'
+
+export * from './mcp.js'
+export * from './adapter.js'
+export * from './build-manifest.js'
+
 export type ResourceKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
-export type McpTransport = 'stdio' | 'streamable-http' | 'sse'
 export type NewResource = { id: string; tags?: string[] } & (
   | { kind: 'skill'; description: string; text: string }
   | { kind: 'instructions'; text: string }
@@ -17,14 +28,29 @@ export type NewResource = { id: string; tags?: string[] } & (
       headers?: Record<string, string>
     }
 )
-export type PluginFormat =
-  | 'codex'
-  | 'portable'
-  | 'claude'
-  | 'cursor'
-  | 'antigravity'
-  | 'pi'
-  | 'copilot'
+export type NpmAdapterSource = 'official' | 'community'
+export type NpmAdapterSort = 'downloads' | 'updated' | 'relevance'
+export type NpmAdapterSearchItem = {
+  name: string
+  version: string
+  source: NpmAdapterSource
+  description?: string
+  author?: string
+  date?: string
+  homepage?: string
+  npmUrl: string
+  downloadsWeekly?: number
+  downloadsMonthly?: number
+  popularity?: number
+  installed?: boolean
+  installedId?: string
+}
+export type NpmAdapterSearchResult = {
+  items: NpmAdapterSearchItem[]
+  total: number
+  hasMore: boolean
+  nextFrom: number
+}
 export type Resource = {
   kind: ResourceKind
   id: string
@@ -45,6 +71,10 @@ export type Target = {
   id: string
   name: string
   detected: boolean
+  builtin?: boolean
+  pluginSupport?: PluginSupport
+  usesSharedSkills?: boolean
+  adapterConfig?: ExternalAdapterConfig
   kinds: ResourceKind[]
   deliveryKinds?: ResourceKind[]
   mcpTransports?: McpTransport[]
@@ -62,6 +92,15 @@ export type Candidate = {
   componentConflict?: string[]
   componentAlternatives?: string[]
 }
+export type RepositoryComparison = {
+  version?: string
+  versionRelation?: 'local-newer' | 'repo-newer' | 'same' | 'unknown'
+  envVersionDifferences?: Array<{
+    key: string
+    local?: string
+    repository?: string
+  }>
+}
 export type ComparedCandidate = Candidate & {
   status: 'new' | 'same' | 'conflict'
   localChange?: 'added' | 'updated'
@@ -70,6 +109,7 @@ export type ComparedCandidate = Candidate & {
   author?: string
   version?: string
   conflictWithRepository?: boolean
+  repositoryComparison?: RepositoryComparison
   mcpComparison?: {
     fields: Record<string, string>
     repositoryDifferences?: string[]
@@ -119,7 +159,6 @@ export type SyncRequest = Profile & {
   cleanDuplicates?: boolean
   cleanShared?: boolean
   preferComponents?: string[]
-  removePiOverride?: boolean
 }
 export type LocalRisk =
   | 'local-only'
@@ -176,7 +215,6 @@ export type SyncPlan = {
   tracking?: boolean
   sharedCleanupPaths?: string[]
   choices?: string[]
-  piOverridePath?: string
   revision: string
 }
 export type Capabilities = {
@@ -283,6 +321,7 @@ export type Overview = {
   resourceUpdatedAt?: Record<string, string>
   sources: GithubSource[]
   targets: Target[]
+  adapterDiagnostics?: ExternalAdapterDiagnostic[]
   drift: Drift[]
   mcpProtocolBaseline: string
 }
@@ -350,6 +389,40 @@ export interface Api {
   'sync-github': {
     request: { id: string; replaceShared?: string; token: string }
     response: GithubSyncResult
+  }
+  'list-adapters': { request: object; response: ExternalAdapterConfig[] }
+  'save-adapter': {
+    request: { adapter: ExternalAdapterConfig }
+    response: ExternalAdapterConfig
+  }
+  'install-adapter': {
+    request: { from: string }
+    response: ExternalAdapterConfig
+  }
+  'search-npm-adapters': {
+    request: {
+      query?: string
+      source?: 'all' | NpmAdapterSource
+      sort?: NpmAdapterSort
+      from?: number
+      size?: number
+    }
+    response: NpmAdapterSearchResult
+  }
+  'install-npm-adapter': {
+    request: { packageName: string }
+    response: ExternalAdapterConfig
+  }
+  'delete-adapter': { request: { id: string }; response: { removed: true } }
+  'read-target-instructions': {
+    request: { targetId: string }
+    response: {
+      targetId: string
+      path?: string
+      managed: boolean
+      content: string
+      rawContent: string
+    }
   }
 }
 

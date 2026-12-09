@@ -47,6 +47,10 @@ export const kindOptions = (Object.keys(resourceKinds) as ResourceKind[]).map(
   (value) => ({ label: resourceKinds[value].label, value }),
 )
 
+export const centralKindOptions = (
+  ['skill', 'mcp', 'plugin'] as ResourceKind[]
+).map((value) => ({ label: resourceKinds[value].label, value }))
+
 export function useConfirmDiscard() {
   const { modal } = App.useApp()
   return useCallback(

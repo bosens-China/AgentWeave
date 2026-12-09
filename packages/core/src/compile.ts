@@ -1,0 +1,280 @@
+import { deepMergeRecords } from './adapter.js'
+import { encodeStandardMcpForVariant } from './mcp.js'
+import {
+  decodeBase64,
+  encodeBase64,
+  encodeJson,
+  stripFrontmatter,
+  toCursorAlwaysApplyMdc,
+} from './source.js'
+import type {
+  CompileOptions,
+  CompileResult,
+  CoreTree,
+  PluginMeta,
+  PluginSource,
+  TargetCompileSpec,
+} from './types.js'
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function defaultEncodeServer(
+  id: string,
+  rawConfig: Record<string, unknown>,
+  target: TargetCompileSpec,
+): Record<string, unknown> {
+  return encodeStandardMcpForVariant(id, rawConfig, target.mcpVariant, {
+    rootVariable: target.rootVariable,
+    portableMcpTypes: target.portableMcpTypes,
+    targetId: target.id,
+  })
+}
+
+function authorName(author: PluginMeta['author']): string | undefined {
+  if (!author) return undefined
+  return typeof author === 'string' ? author : author.name
+}
+
+function buildTargetManifest(
+  source: PluginSource,
+  target: TargetCompileSpec,
+): Record<string, unknown> {
+  const { meta } = source
+  const base: Record<string, unknown> = {
+    ...(target.manifestSchema && { $schema: target.manifestSchema }),
+    name: meta.name,
+    version: meta.version ?? '1.0.0',
+    description: meta.description ?? meta.name,
+    ...(meta.displayName && { displayName: meta.displayName }),
+    ...(meta.author && { author: meta.author }),
+    ...(meta.homepage && { homepage: meta.homepage }),
+    ...(meta.repository && { repository: meta.repository }),
+    ...(meta.license && { license: meta.license }),
+    ...(meta.keywords && { keywords: meta.keywords }),
+    ...(meta.logo && { logo: meta.logo }),
+    ...(meta.suggestedPrompts && { suggestedPrompts: meta.suggestedPrompts }),
+    ...(meta.extra ?? {}),
+  }
+
+  // Clean standard protocol -> target-specific manifest conventions
+  if (target.id === 'codex') {
+    const hasUiFields = Boolean(
+      meta.displayName || meta.category || meta.suggestedPrompts?.length,
+    )
+    if (hasUiFields) {
+      const existingInterface = isRecord(base.interface) ? base.interface : {}
+      const devName = authorName(meta.author)
+      base.interface = {
+        ...(meta.displayName && { displayName: meta.displayName }),
+        ...(meta.description && { shortDescription: meta.description }),
+        ...(devName && { developerName: devName }),
+        ...(meta.category && { category: meta.category }),
+        ...(meta.suggestedPrompts?.length && {
+          defaultPrompt: meta.suggestedPrompts,
+        }),
+        ...existingInterface,
+      }
+    }
+  } else if (target.id === 'cursor') {
+    if (source.skills.length && base.skills === undefined) {
+      base.skills = './skills/'
+    }
+  }
+
+  if (!target.allowedManifestFields) return base
+  const allowed = new Set(target.allowedManifestFields)
+  const filtered: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(base)) {
+    if (allowed.has(key)) filtered[key] = value
+  }
+  return filtered
+}
+
+function containsHooks(tree?: CoreTree): boolean {
+  if (!tree) return false
+  return Object.keys(tree.files).some(
+    (path) => path === 'hooks.json' || path.startsWith('hooks/'),
+  )
+}
+
+export function compilePlugin(
+  source: PluginSource,
+  target: TargetCompileSpec,
+  options?: CompileOptions,
+): CompileResult {
+  const files: Record<string, string> = {}
+  const modes: Record<string, number> = {}
+  const warnings: string[] = []
+
+  // 1. Skills
+  for (const skill of source.skills) {
+    const prefix = `skills/${skill.id}/`
+    for (const [rel, data] of Object.entries(skill.files)) {
+      files[`${prefix}${rel}`] = data
+    }
+    for (const [rel, mode] of Object.entries(skill.modes ?? {})) {
+      modes[`${prefix}${rel}`] = mode
+    }
+  }
+
+  // 2. MCP servers
+  const encodedServers: [string, Record<string, unknown>][] = []
+  for (const server of source.mcps) {
+    try {
+      if (options?.encodeServer) {
+        const result = options.encodeServer({
+          id: server.id,
+          config: server.config,
+          target,
+          warnings,
+        })
+        encodedServers.push([server.id, result.config])
+        if (result.runtimeFiles) {
+          for (const [rel, data] of Object.entries(result.runtimeFiles.files)) {
+            files[`.agentweave-runtime/${rel}`] = data
+          }
+          for (const [rel, mode] of Object.entries(
+            result.runtimeFiles.modes ?? {},
+          )) {
+            modes[`.agentweave-runtime/${rel}`] = mode
+          }
+        }
+      } else {
+        encodedServers.push([
+          server.id,
+          defaultEncodeServer(server.id, server.config, target),
+        ])
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      warnings.push(
+        `${source.meta.name} / MCP ${server.id} → ${target.name}：${message}`,
+      )
+    }
+  }
+
+  if (source.runtimeFiles) {
+    for (const [rel, data] of Object.entries(source.runtimeFiles.files)) {
+      if (!Object.hasOwn(files, `.agentweave-runtime/${rel}`)) {
+        files[`.agentweave-runtime/${rel}`] = data
+      }
+    }
+    for (const [rel, mode] of Object.entries(source.runtimeFiles.modes ?? {})) {
+      if (!Object.hasOwn(modes, `.agentweave-runtime/${rel}`)) {
+        modes[`.agentweave-runtime/${rel}`] = mode
+      }
+    }
+  }
+
+  if (encodedServers.length) {
+    const mcpDoc: Record<string, unknown> = {
+      ...(target.mcpSchema && { $schema: target.mcpSchema }),
+      mcpServers: Object.fromEntries(encodedServers),
+    }
+    files[target.mcpPath] = encodeJson(mcpDoc)
+  }
+
+  // 3. Agents (subagents)
+  if (source.agents.length) {
+    if (target.supportsAgents) {
+      for (const agent of source.agents) {
+        files[`agents/${agent.filename}`] = encodeBase64(agent.content)
+      }
+    } else {
+      warnings.push(
+        `${source.meta.name} → ${target.name}：该平台不支持插件子智能体，已跳过 ${source.agents.length} 项`,
+      )
+    }
+  }
+
+  // 4. Rules (always-apply rules)
+  if (source.rules.length) {
+    if (target.rulesFormat === 'cursor-mdc') {
+      for (const rule of source.rules) {
+        files[`rules/${rule.id}.mdc`] = encodeBase64(
+          toCursorAlwaysApplyMdc(rule.content, rule.id),
+        )
+      }
+    } else if (target.rulesFormat === 'antigravity') {
+      const merged = source.rules
+        .map((rule) => stripFrontmatter(rule.content))
+        .filter(Boolean)
+        .join('\n\n')
+      if (merged) {
+        files['rules/AGENTS.md'] = encodeBase64(`${merged}\n`)
+      }
+    } else {
+      warnings.push(
+        `${source.meta.name} → ${target.name}：该平台不支持插件级常驻规则，已跳过 rules（${source.rules.map((r) => r.filename).join('、')}）`,
+      )
+    }
+  }
+
+  // 5. Shared plugin assets/scripts (e.g. bin/, scripts/, assets/)
+  if (source.assets) {
+    for (const [rel, data] of Object.entries(source.assets.files)) {
+      if (!Object.hasOwn(files, rel)) files[rel] = data
+    }
+    for (const [rel, mode] of Object.entries(source.assets.modes ?? {})) {
+      if (!Object.hasOwn(modes, rel)) modes[rel] = mode
+    }
+  }
+
+  // 6. Manifest (written before platform overrides so an explicit override in .<targetId>/ can customize it)
+  const baseManifest = buildTargetManifest(source, target)
+  files[target.manifestPath] = encodeJson(baseManifest)
+
+  // 7. Platform-specific files (hooks & 私货)
+  const rawOverlay = source.platforms[target.id]
+  const platformOverlay =
+    rawOverlay && options?.transformOverlay
+      ? options.transformOverlay(rawOverlay, source, target)
+      : rawOverlay
+  if (platformOverlay) {
+    for (const [rel, data] of Object.entries(platformOverlay.files)) {
+      if (rel === target.manifestPath && target.mergeManifest !== false) {
+        try {
+          const override = JSON.parse(decodeBase64(data)) as unknown
+          if (isRecord(override)) {
+            files[rel] = encodeJson(deepMergeRecords(baseManifest, override))
+            continue
+          }
+        } catch {
+          // Fall through to verbatim write when override is not a JSON object.
+        }
+      }
+      files[rel] = data
+    }
+    for (const [rel, mode] of Object.entries(platformOverlay.modes ?? {})) {
+      modes[rel] = mode
+    }
+    if (containsHooks(platformOverlay)) {
+      warnings.push(
+        `${source.meta.name} 含有 ${target.name} 原生 hooks，启用后会由 ${target.name} 执行`,
+      )
+    }
+  } else {
+    const otherHookPlatforms = Object.entries(source.platforms)
+      .filter(([id, tree]) => id !== target.id && containsHooks(tree))
+      .map(([id]) => id)
+    if (otherHookPlatforms.length) {
+      warnings.push(
+        `${source.meta.name} → ${target.name}：未提供 ${target.privateDir ?? `.${target.id}`}/ hooks（仅存在 ${otherHookPlatforms.map((id) => `.${id}/`).join('、')}）`,
+      )
+    }
+  }
+
+  const nonManifestCount = Object.keys(files).filter(
+    (path) => path !== target.manifestPath,
+  ).length
+  if (nonManifestCount === 0) {
+    throw new Error('插件中没有目标可用的组件')
+  }
+
+  return {
+    tree: Object.keys(modes).length ? { files, modes } : { files },
+    warnings,
+  }
+}

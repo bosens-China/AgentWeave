@@ -3,11 +3,11 @@ import { expect, test } from 'vitest'
 import type { SyncPlan } from '@agentweave/protocol'
 import { SyncPreviewTable } from '../sync-preview-table'
 
-test('shows changes, retained resources, plugin results and errors together', () => {
+test('shows actionable changes, skips, warnings and errors while hiding retained and builtin items', () => {
   const plan: SyncPlan = {
     revision: '1',
     affectedTargets: ['pi', 'cursor'],
-    warnings: ['缺少环境变量'],
+    warnings: ['缺少环境变量', 'browser 是平台内置插件，本次保留'],
     changes: [
       {
         action: 'delete',
@@ -29,6 +29,13 @@ test('shows changes, retained resources, plugin results and errors together', ()
       },
     ],
     deliveries: [
+      {
+        key: 'plugin:browser',
+        name: 'browser',
+        method: 'protected',
+        status: 'synced',
+        items: [{ key: 'package', result: 'skip', reason: '平台内置' }],
+      },
       {
         key: 'plugin:p',
         name: 'p',
@@ -53,12 +60,13 @@ test('shows changes, retained resources, plugin results and errors together', ()
     '取消注册',
     'old',
     '本地已修改',
-    '平台内置',
     '不支持 hooks',
     '缺少环境变量',
     '同时影响',
     '无法读取',
   ])
     expect(html).toContain(value)
+  for (const hidden of ['保留', '平台内置', 'kept', 'browser'])
+    expect(html).not.toContain(hidden)
   expect(html).toMatch(/重\s*试/)
 })

@@ -69,6 +69,20 @@ test.each(['skill', 'mcp', 'both', 'identical'])(
       expect((await service.run('overview')).resources).toEqual([])
       await service.run('import', { selections: chosen })
     }
+    await service.run('save-adapter', {
+      adapter: {
+        id: 'opencode',
+        name: 'OpenCode',
+        root: '~/.config/opencode',
+        mcp: {
+          path: '~/.config/opencode/opencode.json',
+          key: 'mcp',
+          format: 'jsonc',
+          variant: 'opencode',
+        },
+      },
+    })
+    await mkdir(join(home, '.config/opencode'), { recursive: true })
     const plan = await service.run('preview-sync', {
       targetId: 'opencode',
       kinds: ['skill', 'mcp'],
@@ -93,7 +107,8 @@ test('sync-status 返回所有已检测平台的资源分布状态（不依赖 p
   const byTarget = new Map(statuses.map((item) => [item.targetId, item]))
   expect(byTarget.get('claude')?.statuses['skill:review']).toBe('synced')
   expect(byTarget.get('codex')?.statuses['skill:review']).toBe('outdated')
-  expect(byTarget.get('cursor')?.statuses['skill:review']).toBe('error')
+  expect(byTarget.get('cursor')?.statuses['skill:review']).toBe('outdated')
+  expect(byTarget.get('antigravity')?.statuses['skill:review']).toBe('missing')
   expect(byTarget.get('claude')?.drift).toBeUndefined()
 
   await service.run('set-profile', { targetId: 'codex', kinds: ['skill'] })

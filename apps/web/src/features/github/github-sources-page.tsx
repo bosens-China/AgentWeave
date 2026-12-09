@@ -1,8 +1,10 @@
-import { Button, Empty, Spin } from 'antd'
+import { useNavigate } from '@tanstack/react-router'
+import { Button, Empty, Segmented, Spin } from 'antd'
 import {
   CloudDownloadOutlined,
   GithubOutlined,
   PlusOutlined,
+  ScanOutlined,
   SyncOutlined,
 } from '@ant-design/icons'
 import type { GithubStatus, Overview } from '@agentweave/protocol'
@@ -27,15 +29,39 @@ export function GithubSourcesPage({
   onAddGithub: () => void
   onChanged: () => void | Promise<void>
 }) {
+  const navigate = useNavigate()
   const { previewingSource, previewGithubUpdate } = useGithubUpdate(onChanged)
   const statusById = new Map(githubStatus.map((row) => [row.id, row]))
 
   return (
     <div className="w-full flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-xs text-[var(--aw-text-muted)]">
-          共 {data.sources.length} 个 GitHub 来源
-        </span>
+        <Segmented<'local' | 'github'>
+          value="github"
+          onChange={(tab) => {
+            if (tab === 'local') void navigate({ to: '/local' })
+          }}
+          options={[
+            {
+              value: 'local',
+              label: (
+                <span className="inline-flex items-center gap-1.5 px-1">
+                  <ScanOutlined />
+                  <span>本机发现</span>
+                </span>
+              ),
+            },
+            {
+              value: 'github',
+              label: (
+                <span className="inline-flex items-center gap-1.5 px-1">
+                  <GithubOutlined />
+                  <span>GitHub 来源</span>
+                </span>
+              ),
+            },
+          ]}
+        />
         <div className="flex items-center gap-2">
           {data.sources.length > 0 && (
             <Button

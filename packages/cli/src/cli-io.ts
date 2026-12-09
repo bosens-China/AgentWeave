@@ -16,15 +16,23 @@ export const help = `AgentWeave
   agentweave                           首次导入或查看状态
   agentweave ui [--no-open]             打开本地网页
   agentweave capabilities --json        查询 CLI 兼容版本和接入能力
+  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--marketplace]
+                                        将跨平台插件源码构建为各平台静态产物
   agentweave distribute --from DIR --target AGENT [--apply]
   agentweave init [--skip]              扫描并选择导入资源（--skip 跳过首次导入）
-  agentweave scan [AGENT ...]            查看可导入资源、异常项与已移除项
+  agentweave scan [AGENT ...] [--all]    查看待导入资源、异常项与已移除项（--all 含已导入/内置项）
   agentweave source files ID             查看扫描到的插件文件列表
   agentweave source read ID [--path FILE]
   agentweave source save ID --file FILE [--path FILE] --revision REV [--yes]
   agentweave import ID ...               导入指定资源（--replace ID 可显式覆盖）
-  agentweave list                       列出中央资源
-  agentweave show KIND:ID [--file FILE] 查看中央资源详情（--json 可导出完整 JSON）
+  agentweave list [KIND]                 列出中央资源（可按 skill/mcp/plugin/instructions 过滤）
+  agentweave show KIND:ID [--file FILE]  查看中央资源详情（--json 可导出完整 JSON）
+  agentweave rules show                  查看中央仓库全局规则（store/AGENTS.md）
+  agentweave rules set (--file FILE | --text TEXT)
+                                         保存全局规则到中央仓库
+  agentweave rules import AGENT [--save] 从指定平台导入全局规则（--save 直接存入中央仓库）
+  agentweave rules sync [--target AGENT ...] [--apply]
+                                         预览或分发全局规则到本机已安装平台
   agentweave create skill ID --description TEXT --file FILE [--tag TAG ...]
   agentweave create mcp ID --command PROGRAM [--arg ARG ...] [--env KEY=VALUE ...] [--tag TAG ...]
   agentweave create mcp ID --url URL [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag TAG ...]
@@ -32,6 +40,10 @@ export const help = `AgentWeave
   agentweave save FILE [--overwrite]     从 JSON 保存资源，覆盖使用导出版本或 --revision REV
   agentweave remove KIND:ID              删除中央资源
   agentweave targets [AGENT]             查看 Agent 和支持的类型
+  agentweave adapter list                列出已接入的外部平台插件
+  agentweave adapter search [KEYWORD]    从 npm 搜索 @agentweave/adapter-* / agentweave-adapter-* 平台插件
+  agentweave adapter add SOURCE          接入外部平台插件（npm 包名、本地 TS 文件或目录）
+  agentweave adapter remove ID           移除外部平台插件
   agentweave profile [AGENT [KIND ...]]  查看或设置启动时检查的类型（省略类型则清除）
   agentweave sync AGENT [KIND ...]       预览类别同步（--resource KIND:ID 可省略 KIND）
   插件冲突可用 --prefer-component plugin:ID/skill:ID 选择版本；--clean-shared 允许清理共享文件，--clean-duplicates 允许清理插件的相同副本\n  agentweave sync --all [--target AGENT ...] [--apply]
@@ -43,7 +55,6 @@ export const help = `AgentWeave
   agentweave github sync SOURCE_ID [--yes] [--replace-shared]
   agentweave check-update                检查 AgentWeave 版本更新
   同步可按平台授权 --clean-shared-on AGENT、--clean-duplicates-on AGENT、--prefer-component-on AGENT=组件键
-  同步 Pi 全局指令可用 --remove-pi-override 清理其覆盖文件
   agentweave status                      查看本机与跨平台同步状态
 
 全局选项  --root PATH  --json  --yes  --help  --version
@@ -67,17 +78,20 @@ export function parseCliArgs() {
       'clean-shared-on': { type: 'string', multiple: true },
       'clean-duplicates-on': { type: 'string', multiple: true },
       'prefer-component-on': { type: 'string', multiple: true },
-      'remove-pi-override': { type: 'boolean' },
       'clean-shared': { type: 'boolean' },
       'clean-duplicates': { type: 'boolean' },
       'prefer-component': { type: 'string', multiple: true },
       'replace-shared': { type: 'boolean' },
       from: { type: 'string' },
+      out: { type: 'string' },
+      marketplace: { type: 'boolean' },
       target: { type: 'string', multiple: true },
       revision: { type: 'string' },
       overwrite: { type: 'boolean' },
       description: { type: 'string' },
       file: { type: 'string' },
+      text: { type: 'string' },
+      save: { type: 'boolean' },
       path: { type: 'string' },
       command: { type: 'string' },
       arg: { type: 'string', multiple: true },
@@ -258,6 +272,11 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
   }: Omit<SyncPlan, 'revision'>) {
     const labels = { add: '新增', overwrite: '覆盖', delete: '删除' }
     for (const d of deliveries ?? []) {
+      if (d.method === 'protected') continue
+      const notableItems = d.items.filter(
+        (item) => item.result === 'skip' || item.result === 'conflict',
+      )
+      if (!notableItems.length) continue
       print(
         d.name +
           ' · ' +
@@ -267,7 +286,7 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
             protected: '保留原安装',
           }[d.method],
       )
-      for (const item of d.items)
+      for (const item of notableItems)
         print(
           [
             item.key,
@@ -275,7 +294,7 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
               package: '随包提供',
               write: '写入',
               reuse: '复用已有',
-              conflict: '冲突，保留现状',
+              conflict: '冲突',
               skip: '跳过',
             }[item.result],
             item.path,
@@ -285,7 +304,18 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
             .join(' · '),
         )
     }
-    warnings.forEach((warning) => print(`提示  ${warning}`))
+    warnings
+      .filter(
+        (warning) =>
+          !warning.includes('平台内置插件') &&
+          !warning.includes('同名内置 MCP') &&
+          !warning.includes('由平台维护，本次保留') &&
+          !warning.includes('保留已有或共享副本') &&
+          !warning.includes('共享 Skill 默认保留') &&
+          !warning.includes('保留其他平台正在读取的') &&
+          !warning.includes('引用并保留文件'),
+      )
+      .forEach((warning) => print(`提示  ${warning}`))
     if (affectedTargets.length > 1)
       print(`受影响的 Agent  ${affectedTargets.join('、')}`)
     const risks = {
@@ -295,15 +325,16 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
       unverified: '无共同基线',
     }
     for (const n of notices) {
+      if (n.reason === 'protected' && n.management === 'builtin') continue
+      if (n.reason === 'providedByPlugin') continue
       const reason =
         n.reason === 'protected'
           ? '平台保护'
-          : `${n.reason === 'pluginConflict' ? '插件内容冲突，默认保留现状' : '由插件提供'}  ${n.plugins.join('、')}`
+          : `插件内容冲突  ${n.plugins.join('、')}`
       print(
         [
           reason,
           n.key,
-          n.retained && '保留独立副本',
           n.localRisk && risks[n.localRisk],
           n.path,
           n.affectedTargets?.join('、'),

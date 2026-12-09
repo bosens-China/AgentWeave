@@ -282,18 +282,11 @@ test('lists plugins first and folds only identical standalone resources', async 
   )
   await writeSkill(home, `${plugin}/skills`, 'review', 'Bundled content')
   await writeSkill(home, '.cursor/skills', 'review', 'Bundled content')
-  await writeSkill(
-    home,
-    '.config/opencode/skills',
-    'review',
-    'Different content',
-  )
-  await writeFile(
-    join(home, '.config/opencode/AGENTS.md'),
-    '# Global guidance\n',
-  )
+  await writeSkill(home, '.claude/skills', 'review', 'Different content')
+  await mkdir(join(home, '.claude'), { recursive: true })
+  await writeFile(join(home, '.claude/CLAUDE.md'), '# Global guidance\n')
   const { candidates, warnings } = await service.run('scan', {
-    targetIds: ['opencode', 'cursor'],
+    targetIds: ['claude', 'cursor'],
   })
   expect(warnings).toEqual([])
   expect(
@@ -304,8 +297,8 @@ test('lists plugins first and folds only identical standalone resources', async 
     ]),
   ).toEqual([
     ['cursor', 'plugin', 'sample'],
-    ['opencode', 'instructions', 'agents'],
-    ['opencode', 'skill', 'review'],
+    ['claude', 'instructions', 'agents'],
+    ['claude', 'skill', 'review'],
     ['cursor', 'skill', 'review'],
   ])
   expect(candidates[3].bundledBy).toEqual([candidates[0].id])

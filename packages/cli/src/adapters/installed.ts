@@ -1,20 +1,17 @@
 import { constants } from 'node:fs'
-import { access, readdir, stat } from 'node:fs/promises'
+import { access, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join, resolve } from 'node:path'
 import { errorCode } from '../errors.js'
+import { expandHomePath } from './external.js'
 
 const commands: Record<string, string[]> = {
   cursor: ['cursor', 'cursor-agent'],
   antigravity: ['antigravity', 'agy'],
-  kiro: ['kiro', 'kiro-cli'],
-  'kimi-code': ['kimi', 'kimi-code'],
 }
 const apps: Record<string, string> = {
   cursor: 'Cursor',
   antigravity: 'Antigravity',
-  windsurf: 'Windsurf',
-  kiro: 'Kiro',
   codex: 'Codex',
 }
 
@@ -33,10 +30,26 @@ async function usable(path: string, execute = true) {
   }
 }
 
+async function pathExists(path: string) {
+  try {
+    await stat(path)
+    return true
+  } catch (error) {
+    if (
+      ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM'].includes(
+        String(errorCode(error)),
+      )
+    )
+      return false
+    throw error
+  }
+}
+
 export async function agentExecutable(
   id: string,
   home: string,
   nativeOnly = false,
+  extraCommands?: string[],
 ) {
   const currentUser = home === resolve(homedir())
   const paths = new Set(
@@ -46,7 +59,6 @@ export async function agentExecutable(
   )
   for (const bin of ['.local/bin', 'bin', '.bun/bin'])
     paths.add(join(home, bin))
-  if (id === 'opencode') paths.add(join(home, '.opencode/bin'))
   if (process.platform === 'win32') paths.add(join(home, 'AppData/Roaming/npm'))
   if (process.platform === 'darwin' && id === 'codex') {
     paths.add(join(home, 'Applications/Codex.app/Contents/Resources'))
@@ -64,8 +76,9 @@ export async function agentExecutable(
         ? ['.exe']
         : ['.exe', '.cmd', '.bat']
       : ['']
+  const names = extraCommands?.length ? extraCommands : (commands[id] ?? [id])
   for (const path of paths) {
-    for (const cmd of commands[id] ?? [id]) {
+    for (const cmd of names) {
       for (const ext of extensions)
         if (await usable(join(path, cmd + ext))) return join(path, cmd + ext)
     }
@@ -73,7 +86,29 @@ export async function agentExecutable(
   return null
 }
 
-export async function installedTarget(id: string, home: string) {
+export async function installedTarget(
+  id: string,
+  home: string,
+  external?: {
+    root: string
+    detectCommands?: string[]
+    detectPaths?: string[]
+  },
+) {
+  if (external) {
+    if (external.detectCommands?.length) {
+      if (await agentExecutable(id, home, false, external.detectCommands))
+        return true
+    }
+    if (external.detectPaths?.length) {
+      for (const candidate of external.detectPaths) {
+        if (await pathExists(expandHomePath(home, candidate))) return true
+      }
+      return false
+    }
+    if (external.detectCommands?.length) return false
+    return pathExists(external.root)
+  }
   if (await agentExecutable(id, home)) return true
   const currentUser = home === resolve(homedir())
   const app = apps[id]
@@ -92,26 +127,5 @@ export async function installedTarget(id: string, home: string) {
     (await usable(join(home, 'AppData/Local/Programs', app, app + '.exe')))
   )
     return true
-  if (id === 'cline') {
-    for (const editor of [
-      '.vscode',
-      '.vscode-insiders',
-      '.cursor',
-      '.windsurf',
-    ]) {
-      const dir = join(home, editor, 'extensions')
-      const entries = await readdir(dir).catch((error) => {
-        if (['ENOENT', 'ENOTDIR', 'EACCES'].includes(String(errorCode(error))))
-          return []
-        throw error
-      })
-      for (const entry of entries)
-        if (
-          /^saoudrizwan\.claude-dev-/i.test(entry) &&
-          (await usable(join(dir, entry, 'package.json'), false))
-        )
-          return true
-    }
-  }
   return false
 }

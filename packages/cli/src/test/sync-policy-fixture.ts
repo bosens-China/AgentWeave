@@ -39,20 +39,16 @@ export async function importLocal(targetId: string, kinds: string[]) {
 }
 
 export async function plugin() {
+  await file('.gemini/config/plugins/pack/plugin.json', '{"name":"pack"}')
   await file(
-    '.cursor/plugins/local/pack/.cursor-plugin/plugin.json',
-    '{"name":"pack"}',
-  )
-  await file(
-    '.cursor/plugins/local/pack/skills/guide/SKILL.md',
+    '.gemini/config/plugins/pack/skills/guide/SKILL.md',
     skillText('plugin'),
   )
   await file(
-    '.cursor/plugins/local/pack/.mcp.json',
+    '.gemini/config/plugins/pack/mcp_config.json',
     '{"mcpServers":{"echo":{"command":"same"}}}',
   )
-  await file('.cursor/plugins/local/pack/AGENTS.md', 'global')
-  await importLocal('cursor', ['plugin'])
+  await importLocal('antigravity', ['plugin'])
 }
 
 export async function saveSkill(body: string) {
@@ -83,12 +79,29 @@ export function cliContext(values: CliValues, run: CliRun = service.run) {
   } satisfies CliContext
 }
 
-export const skillScope: SyncRequest = { targetId: 'cursor', kinds: ['skill'] }
+export const skillScope: SyncRequest = {
+  targetId: 'antigravity',
+  kinds: ['skill'],
+}
 
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'aw-sync-risk-'))
-  await installFixtureAgents(home, 'cursor', 'codex', 'opencode')
+  await installFixtureAgents(home, 'cursor', 'codex', 'claude', 'antigravity')
   service = createService({ home, root: join(home, 'central') })
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'opencode',
+      name: 'OpenCode',
+      root: '~/.config/opencode',
+      mcp: {
+        path: '~/.config/opencode/opencode.json',
+        key: 'mcp',
+        format: 'jsonc',
+        variant: 'opencode',
+      },
+    },
+  })
+  await mkdir(join(home, '.config/opencode'), { recursive: true })
 })
 
 afterEach(async () => {

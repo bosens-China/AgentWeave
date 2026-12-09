@@ -22,7 +22,6 @@ const jsonFile = (value: unknown) =>
 export const marketPath = {
   codex: '.agents/plugins/marketplace.json',
   claude: '.claude-plugin/marketplace.json',
-  copilot: '.claude-plugin/marketplace.json',
 }
 
 async function snapshot(path: string) {
@@ -57,11 +56,7 @@ export async function runNative(
   if (!target.plugin) throw new Error(`${target.name} 不支持完整插件`)
   const cwd = target.home
   const location =
-    target.plugin.kind === 'codex'
-      ? 'CODEX_HOME'
-      : target.plugin.kind === 'copilot'
-        ? 'COPILOT_HOME'
-        : 'CLAUDE_CONFIG_DIR'
+    target.plugin.kind === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'
   const env = {
     ...process.env,
     HOME: cwd,
@@ -147,18 +142,12 @@ async function assertNativeRoot(target: NativeTarget) {
   const paths =
     target.plugin.kind === 'codex'
       ? ['config.toml', 'plugins/cache/.agentweave-check']
-      : target.plugin.kind === 'copilot'
-        ? [
-            'config.json',
-            'settings.json',
-            'installed-plugins/.agentweave-check',
-          ]
-        : [
-            'settings.json',
-            'plugins/installed_plugins.json',
-            'plugins/known_marketplaces.json',
-            'plugins/cache/.agentweave-check',
-          ]
+      : [
+          'settings.json',
+          'plugins/installed_plugins.json',
+          'plugins/known_marketplaces.json',
+          'plugins/cache/.agentweave-check',
+        ]
   for (const name of paths) {
     const path = join(target.plugin.root, name)
     await assertParents(target.home, path)
@@ -175,12 +164,7 @@ export async function applyPluginOperations(
 ) {
   if (!operations.length) return
   const plugin = target.plugin
-  if (
-    !plugin ||
-    (plugin.kind !== 'codex' &&
-      plugin.kind !== 'claude' &&
-      plugin.kind !== 'copilot')
-  )
+  if (!plugin || (plugin.kind !== 'codex' && plugin.kind !== 'claude'))
     throw new Error('目标不支持原生插件命令')
   const kind = plugin.kind
   const codex = kind === 'codex'
@@ -192,17 +176,13 @@ export async function applyPluginOperations(
     run(
       codex
         ? ['add', nativeId, '--json']
-        : kind === 'copilot'
-          ? ['install', nativeId]
-          : ['install', nativeId, '--scope', 'user'],
+        : ['install', nativeId, '--scope', 'user'],
     )
   const uninstall = (nativeId: string) =>
     run(
       codex
         ? ['remove', nativeId, '--json']
-        : kind === 'copilot'
-          ? ['uninstall', nativeId]
-          : ['uninstall', nativeId, '--scope', 'user'],
+        : ['uninstall', nativeId, '--scope', 'user'],
     )
   const root = join(plugin.root, 'plugins/agentweave-marketplaces')
   let completed = 0

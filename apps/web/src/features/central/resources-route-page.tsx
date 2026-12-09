@@ -21,6 +21,9 @@ export function ResourcesPage({ kind }: { kind: ResourceKind }) {
     <CentralResourceList
       key={kind}
       kind={kind}
+      onKindChange={(next) =>
+        void navigate({ to: '/resources', search: { kind: next } })
+      }
       data={data}
       syncStatuses={syncStatuses}
       syncChecking={syncChecking}

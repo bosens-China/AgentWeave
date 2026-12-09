@@ -15,6 +15,19 @@ import {
   previewSync,
   scanTargets,
 } from '../adapters/index.js'
+import {
+  deleteExternalAdapter,
+  installExternalAdapter,
+  loadExternalAdaptersWithDiagnostics,
+  readExternalAdapters,
+  saveExternalAdapter,
+} from '../adapters/external.js'
+import {
+  installNpmAdapter,
+  searchNpmAdapters,
+} from '../adapters/npm-adapters.js'
+import { readInstructions } from '../adapters/instructions.js'
+import { resolveTargets, targetFor } from '../adapters/targets.js'
 import { baselineSlot, syncHash } from '../adapters/sync-baseline.js'
 import type { SyncBaselines } from '../adapters/types.js'
 import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp-format.js'
@@ -70,13 +83,14 @@ export function createService({
 
   const { scan, findScanSource, pluginFiles, scanSource } = createScanHelpers({
     home,
+    repositoryRoot,
     listResources: () => repository.list(),
     readSettings,
     saveSettings,
   })
 
   const syncArgs = (body: Record<string, unknown>, emptyAllowed = false) =>
-    parseSyncArgs(home, body, emptyAllowed)
+    parseSyncArgs(home, repositoryRoot, body, emptyAllowed)
 
   const bundlePlan = async (body: Record<string, unknown>) =>
     buildBundlePlan({
@@ -101,12 +115,14 @@ export function createService({
     capabilities,
     'check-update': checkUpdate,
     async overview(body) {
-      const [settings, snapshot, targets, builtinMcps] = await Promise.all([
-        readSettings(),
-        repository.overview(),
-        listTargets({ home }),
-        readCodexBuiltinMcps(home),
-      ])
+      const [settings, snapshot, targets, builtinMcps, adapterLoad] =
+        await Promise.all([
+          readSettings(),
+          repository.overview(),
+          listTargets({ home, repositoryRoot }),
+          readCodexBuiltinMcps(home),
+          loadExternalAdaptersWithDiagnostics(repositoryRoot),
+        ])
       const resources = snapshot.resources.filter(
         (resource) => !matchesBuiltinMcp(resource, builtinMcps),
       )
@@ -119,6 +135,7 @@ export function createService({
                 targetId,
                 ...(await previewSync({
                   home,
+                  repositoryRoot,
                   targetId,
                   kinds,
                   baselines: settings.baselines,
@@ -137,7 +154,7 @@ export function createService({
             }
           }),
       )
-      const workspacePath = join(repositoryRoot, 'codex')
+      const workspacePath = join(repositoryRoot, 'store')
       const resourceUpdatedAt = await readResourceUpdatedAt(
         workspacePath,
         resources,
@@ -150,6 +167,9 @@ export function createService({
         resources,
         resourceUpdatedAt,
         targets: targets.filter((t) => t.detected),
+        ...(adapterLoad.diagnostics.length && {
+          adapterDiagnostics: adapterLoad.diagnostics,
+        }),
         drift,
         mcpProtocolBaseline: MCP_PROTOCOL_BASELINE,
       }
@@ -158,11 +178,12 @@ export function createService({
       const [settings, snapshot, targets, builtinMcps] = await Promise.all([
         readSettings(),
         repository.overview(),
-        listTargets({ home }),
+        listTargets({ home, repositoryRoot }),
         readCodexBuiltinMcps(home),
       ])
       return computeSyncStatuses({
         home,
+        repositoryRoot,
         targets,
         resources: snapshot.resources,
         profiles: settings.profiles,
@@ -172,6 +193,7 @@ export function createService({
     },
     ...createScanActions({
       home,
+      repositoryRoot,
       scan,
       findScanSource,
       pluginFiles,
@@ -183,7 +205,7 @@ export function createService({
         const targetIds = stringList(body.targetIds, 'Agent', true)
         const selections = selectionsOf(body.selections)
         const settings = await readSettings()
-        const scanned = await scanTargets({ home, targetIds })
+        const scanned = await scanTargets({ home, repositoryRoot, targetIds })
         const { candidates, targets } = scanned
         let result: Resource[] = []
         if (selections.length) {
@@ -303,6 +325,7 @@ export function createService({
         if (plan.changes.length) {
           const { candidates } = await scanTargets({
             home,
+            repositoryRoot,
             targetIds: [args.targetId],
           })
           for (const change of plan.changes) {
@@ -385,6 +408,65 @@ export function createService({
           requiredString(body.token, 'GitHub 更新预览'),
         ),
       ),
+    'list-adapters': () => readExternalAdapters(repositoryRoot),
+    'save-adapter': (body) =>
+      mutate(() => saveExternalAdapter(repositoryRoot, body.adapter)),
+    'install-adapter': (body) =>
+      mutate(() =>
+        installExternalAdapter(
+          repositoryRoot,
+          requiredString(body.from, '适配器路径'),
+        ),
+      ),
+    'search-npm-adapters': (body) =>
+      searchNpmAdapters({
+        query: typeof body.query === 'string' ? body.query : '',
+        source:
+          body.source === 'official' ||
+          body.source === 'community' ||
+          body.source === 'all'
+            ? body.source
+            : 'all',
+        sort:
+          body.sort === 'downloads' ||
+          body.sort === 'updated' ||
+          body.sort === 'relevance'
+            ? body.sort
+            : 'downloads',
+        from: typeof body.from === 'number' ? body.from : 0,
+        size: typeof body.size === 'number' ? body.size : 20,
+        repositoryRoot,
+      }),
+    'install-npm-adapter': (body) =>
+      mutate(() =>
+        installNpmAdapter(
+          repositoryRoot,
+          requiredString(body.packageName, 'npm 适配器包名'),
+        ),
+      ),
+    'delete-adapter': (body) =>
+      mutate(async () => {
+        await deleteExternalAdapter(
+          repositoryRoot,
+          requiredString(body.id, '平台 ID'),
+        )
+        return { removed: true as const }
+      }),
+    'read-target-instructions': async (body) => {
+      const targetId = requiredString(body.targetId, '目标 Agent')
+      const target = targetFor(
+        await resolveTargets({ home, repositoryRoot }),
+        targetId,
+      )
+      const { effective } = await readInstructions(target)
+      return {
+        targetId,
+        path: effective?.path ?? target.instructions,
+        managed: effective?.managed ?? false,
+        content: effective?.resource.text ?? '',
+        rawContent: effective?.rawText ?? '',
+      }
+    },
   } satisfies {
     [A in ApiAction]: (
       body: Record<string, unknown>,

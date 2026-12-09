@@ -5,6 +5,7 @@ import {
   Drawer,
   Empty,
   Input,
+  Popconfirm,
   Spin,
   Tag,
   Tooltip,
@@ -25,6 +26,7 @@ import {
   isInRepository,
   toggleLocalSelection,
 } from './import-selection'
+import { describeRepositoryConflict } from './repository-conflict'
 import { PluginFileTree } from '../../components/plugin-file-tree'
 
 export type ImportSource = {
@@ -48,8 +50,11 @@ export function ImportSourceDrawer({
   importing,
   busy,
   activeTitle,
-  activePlatformName,
+  activePlatformNames,
   activeCandidate,
+  activeChecked,
+  onToggleActive,
+  onOverwriteCandidate,
   activeIssue,
   activeReviewIndex,
   reviewableIds,
@@ -75,8 +80,11 @@ export function ImportSourceDrawer({
   importing: boolean
   busy: boolean
   activeTitle: string
-  activePlatformName: string
+  activePlatformNames: string[]
   activeCandidate?: ComparedCandidate
+  activeChecked?: boolean
+  onToggleActive?: (checked: boolean) => void
+  onOverwriteCandidate?: (candidate: ComparedCandidate) => void
   activeIssue?: ScanIssue
   activeReviewIndex: number
   reviewableIds: string[]
@@ -120,11 +128,11 @@ export function ImportSourceDrawer({
               by {activeCandidate.author}
             </span>
           )}
-          {activePlatformName && (
-            <Tag variant="filled" className="shrink-0 m-0!">
-              {activePlatformName}
+          {activePlatformNames.map((name) => (
+            <Tag key={name} variant="filled" className="shrink-0 m-0!">
+              {name}
             </Tag>
-          )}
+          ))}
         </div>
       }
       extra={
@@ -138,20 +146,40 @@ export function ImportSourceDrawer({
               >
                 已在仓库
               </Tag>
+            ) : activeCandidate.conflictWithRepository ? (
+              onOverwriteCandidate && (
+                <Popconfirm
+                  title={`用本地版本覆盖中央仓库中的「${activeCandidate.resource.name}」？`}
+                  description={
+                    describeRepositoryConflict(activeCandidate).detail
+                  }
+                  okText="确认覆盖"
+                  cancelText="取消"
+                  onConfirm={() => onOverwriteCandidate(activeCandidate)}
+                >
+                  <Button size="small" type="primary" disabled={busy || dirty}>
+                    覆盖中央仓库
+                  </Button>
+                </Popconfirm>
+              )
             ) : (
               <Checkbox
-                checked={selectedSet.has(activeCandidate.id)}
+                checked={activeChecked ?? selectedSet.has(activeCandidate.id)}
                 disabled={busy}
-                onChange={(event) =>
-                  onSetChosen(
-                    toggleLocalSelection(
-                      activeCandidate,
-                      candidates,
-                      chosen,
-                      event.target.checked,
-                    ),
-                  )
-                }
+                onChange={(event) => {
+                  if (onToggleActive) {
+                    onToggleActive(event.target.checked)
+                  } else {
+                    onSetChosen(
+                      toggleLocalSelection(
+                        activeCandidate,
+                        candidates,
+                        chosen,
+                        event.target.checked,
+                      ),
+                    )
+                  }
+                }}
               >
                 勾选导入
               </Checkbox>
@@ -186,6 +214,19 @@ export function ImportSourceDrawer({
         </div>
       }
     >
+      {activeCandidate?.conflictWithRepository && (
+        <Alert
+          className="mb-3"
+          showIcon
+          type="warning"
+          title={
+            describeRepositoryConflict(activeCandidate).badge
+              ? `与中央仓库存在差异 · ${describeRepositoryConflict(activeCandidate).badge!.label}`
+              : '与中央仓库存在差异'
+          }
+          description={describeRepositoryConflict(activeCandidate).detail}
+        />
+      )}
       {activeIssue && (
         <Alert
           className="mb-3"

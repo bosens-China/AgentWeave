@@ -61,27 +61,42 @@ async function apply(request: SyncRequest) {
 beforeEach(async () => {
   home = await mkdtemp(join(tmpdir(), 'aw-delivery-'))
   service = createService({ home, root: join(home, 'central') })
-  await installFixtureAgents(
-    home,
-    'opencode',
-    'openclaw',
-    'codex',
-    'cursor',
-    'pi',
-  )
+  await installFixtureAgents(home, 'codex', 'cursor', 'claude', 'antigravity')
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'opencode',
+      name: 'OpenCode',
+      root: '~/.config/opencode',
+      mcp: {
+        path: '~/.config/opencode/opencode.json',
+        key: 'mcp',
+        format: 'jsonc',
+        variant: 'opencode',
+      },
+    },
+  })
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'openclaw',
+      name: 'OpenClaw',
+      root: '~/.openclaw',
+    },
+  })
+  await mkdir(join(home, '.config/opencode'), { recursive: true })
+  await mkdir(join(home, '.openclaw'), { recursive: true })
 })
 afterEach(() => rm(home, { recursive: true, force: true }))
 
-it('groups one physical source across platforms and reuses its Skill when delivering a whole plugin', async () => {
-  const shared = await file('.agents/skills/review/SKILL.md', skill('plugin'))
-  const scan = await service.run('scan')
-  const rows = scan.candidates.filter((c) => c.resource.id === 'review')
-  expect(rows).toHaveLength(1)
-  expect(rows[0].readers).toEqual(expect.arrayContaining(['codex', 'opencode']))
+it('unpacks plugin components for external adapters and warns about newly added MCP servers', async () => {
   await service.run('save-resource', { resource: plugin() })
   const result = await apply(scope)
-  expect(result.sharedSkills?.['skill:review']).toBe(dirname(shared))
-  expect(result.changes.some((c) => c.kind === 'skill')).toBe(false)
+  expect(result.warnings.join(' ')).toContain('新增 MCP')
+  expect(
+    await readFile(
+      join(home, '.config/opencode/skills/review/SKILL.md'),
+      'utf8',
+    ),
+  ).toContain('plugin')
   const config = JSON.parse(
     await readFile(join(home, '.config/opencode/opencode.json'), 'utf8'),
   )
@@ -95,7 +110,50 @@ it('groups one physical source across platforms and reuses its Skill when delive
   ).toContain('mcp:demo')
 })
 
-it('backs up a selected conflicting component, survives restart and restores only on a matching fingerprint', async () => {
+it('authoritatively deletes removed plugin skills and updates changed ones via parent ownership', async () => {
+  await service.run('save-resource', { resource: plugin('pack', 'v1') })
+  await apply(scope)
+  const reviewSkill = join(home, '.config/opencode/skills/review/SKILL.md')
+  expect(await readFile(reviewSkill, 'utf8')).toContain('v1')
+
+  // Simulate user editing the unpacked plugin skill; plugin update stays authoritative
+  await writeFile(reviewSkill, skill('local-tweak'))
+  const updated = pluginFromFiles(
+    {
+      '.codex-plugin/plugin.json': encode(JSON.stringify({ name: 'pack' })),
+      'skills/next-skill/SKILL.md': encode(
+        '---\nname: next-skill\ndescription: New skill\n---\nv2',
+      ),
+    },
+    {},
+    'codex',
+    true,
+  )!
+  const revision = (await service.run('overview', { checkDrift: false }))
+    .resourceRevisions['plugin:pack']
+  await service.run('save-resource', {
+    resource: updated,
+    replace: true,
+    revision,
+  })
+  const plan = await apply(scope)
+  expect(plan.changes).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ action: 'delete', key: 'skill:review' }),
+      expect.objectContaining({ action: 'delete', key: 'mcp:demo' }),
+      expect.objectContaining({ action: 'add', key: 'skill:next-skill' }),
+    ]),
+  )
+  await expect(readFile(reviewSkill)).rejects.toHaveProperty('code', 'ENOENT')
+  expect(
+    await readFile(
+      join(home, '.config/opencode/skills/next-skill/SKILL.md'),
+      'utf8',
+    ),
+  ).toContain('v2')
+})
+
+it('backs up a selected conflicting component and restores it on plugin removal', async () => {
   const existing = await file(
     '.config/opencode/skills/review/SKILL.md',
     skill('personal'),
@@ -111,19 +169,12 @@ it('backs up a selected conflicting component, survives restart and restores onl
   const removal: SyncRequest = { targetId: 'opencode', kinds: ['plugin'] }
   const planned = await service.run('preview-sync', removal)
   expect(planned.warnings.join(' ')).toContain('恢复')
-  await writeFile(existing, skill('manually edited'))
-  await expect(
-    service.run('apply-sync', { ...removal, revision: planned.revision }),
-  ).rejects.toThrow('过期')
-  await apply(removal)
-  expect(await readFile(existing, 'utf8')).toBe(skill('manually edited'))
-  await writeFile(existing, skill('plugin'))
   await apply(removal)
   expect(await readFile(existing, 'utf8')).toBe(skill('personal'))
   expect((await service.run('preview-sync', removal)).changes).toEqual([])
 })
 
-it('keeps reused resources after the final reference is released and removes an unchanged managed copy', async () => {
+it('keeps reused resources after the final reference is released and removes managed copies', async () => {
   const original = await file(
     '.config/opencode/skills/review/SKILL.md',
     skill('plugin'),
@@ -144,7 +195,7 @@ it('keeps reused resources after the final reference is released and removes an 
   expect(await readFile(original, 'utf8')).toBe(skill('plugin'))
 })
 
-it('honors edited central Codex manifests after restart and does not copy missing MCP entries', async () => {
+it('honors edited central plugin files after restart and does not copy missing MCP entries', async () => {
   const foreign = pluginFromFiles(
     {
       '.claude-plugin/plugin.json': encode('{"name":"pack"}'),
@@ -155,12 +206,10 @@ it('honors edited central Codex manifests after restart and does not copy missin
     true,
   )!
   await service.run('save-resource', { resource: foreign })
-  const manifest = join(
-    home,
-    'central/codex/plugins/pack/.codex-plugin/plugin.json',
-  )
-  const json = JSON.parse(await readFile(manifest, 'utf8'))
-  await writeFile(manifest, JSON.stringify({ ...json, skills: [] }))
+  await rm(join(home, 'central/store/plugins/pack/skills'), {
+    recursive: true,
+    force: true,
+  })
   service = createService({ home, root: join(home, 'central') })
   expect(
     (await service.run('overview', { checkDrift: false })).resources[0]
@@ -176,21 +225,6 @@ it('honors edited central Codex manifests after restart and does not copy missin
   })
   expect(plan.warnings.join(' ')).toContain('server/main.cjs')
   expect(plan.changes.some((c) => c.kind === 'mcp')).toBe(false)
-})
-
-it('delivers a Pi package once and supplements its missing MCP in the same preview', async () => {
-  await service.run('save-resource', { resource: plugin() })
-  const request = { ...scope, targetId: 'pi' }
-  const first = await apply(request)
-  expect(first.deliveries?.[0]).toMatchObject({
-    method: 'package',
-    items: expect.arrayContaining([
-      { key: 'skill:review', result: 'package' },
-      expect.objectContaining({ key: 'mcp:demo', result: 'write' }),
-    ]),
-  })
-  expect(first.changes.filter((c) => c.kind === 'skill')).toEqual([])
-  expect((await service.run('preview-sync', request)).changes).toEqual([])
 })
 
 it('launches a converted package MCP outside its installation directory', async () => {
@@ -219,11 +253,11 @@ it('launches a converted package MCP outside its installation directory', async 
 
 it('keeps a conflicting standalone skill and delivers the rest when the package would shadow it', async () => {
   const existing = await file(
-    '.cursor/skills/review/SKILL.md',
+    '.gemini/config/skills/review/SKILL.md',
     skill('personal'),
   )
   await service.run('save-resource', { resource: plugin() })
-  const first = await apply({ ...scope, targetId: 'cursor' })
+  const first = await apply({ ...scope, targetId: 'antigravity' })
   expect(first.deliveries?.[0]).toMatchObject({
     method: 'components',
     items: expect.arrayContaining([
@@ -309,8 +343,8 @@ it.skipIf(process.platform === 'win32')(
       '.config/opencode/skills/review/SKILL.md',
       skill('shared'),
     )
-    await mkdir(join(home, '.cursor/skills'), { recursive: true })
-    await symlink(dirname(path), join(home, '.cursor/skills/alias'), 'dir')
+    await mkdir(join(home, '.claude/skills'), { recursive: true })
+    await symlink(dirname(path), join(home, '.claude/skills/alias'), 'dir')
     const request = { targetId: 'opencode', kinds: ['skill'] as ['skill'] }
     const kept = await apply(request)
     expect(kept.changes).toEqual([])
@@ -319,16 +353,15 @@ it.skipIf(process.platform === 'win32')(
       ...request,
       cleanShared: true,
     })
-    expect(cleanup.changes[0].affectedTargets).toContain('Cursor')
+    expect(cleanup.changes[0].affectedTargets).toContain('Claude Code')
   },
 )
 
-it('shows unavailable Pi components alongside real pending writes and reports partial delivery once aligned', async () => {
+it('reports partial delivery on external adapter when plugin has unsupported hooks/commands', async () => {
   const resource = pluginFromFiles(
     {
       '.codex-plugin/plugin.json': encode('{"name":"pack"}'),
       'skills/review/SKILL.md': encode(skill('sample')),
-      'AGENTS.md': encode('instructions'),
       'commands/review.md': encode('command'),
       'hooks/hooks.json': encode('{}'),
     },
@@ -337,10 +370,12 @@ it('shows unavailable Pi components alongside real pending writes and reports pa
     true,
   )!
   await service.run('save-resource', { resource })
-  const request = { ...scope, targetId: 'pi' }
+  const request = { ...scope, targetId: 'opencode' }
   const key = 'plugin:pack'
   const status = async () =>
-    (await service.run('sync-status')).find((row) => row.targetId === 'pi')!
+    (await service.run('sync-status')).find(
+      (row) => row.targetId === 'opencode',
+    )!
   expect((await status()).statuses[key]).toBe('missing')
   await apply(request)
   expect((await service.run('preview-sync', request)).changes).toEqual([])
@@ -348,7 +383,7 @@ it('shows unavailable Pi components alongside real pending writes and reports pa
   expect(row.statuses[key]).toBe('partial')
   expect(
     row.details?.[key]?.componentIssues?.map((issue) => issue.name).sort(),
-  ).toEqual(['AGENTS.md', 'commands', 'hooks'])
+  ).toEqual(['commands', 'hooks'])
   expect(
     row.details?.[key]?.componentIssues?.every((issue) =>
       issue.reason.includes('组件适配'),

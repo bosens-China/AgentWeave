@@ -18,8 +18,8 @@ test.each(['before', 'after', 'subset'] as const)(
   'multi-target retries validate the %s contents of a confirmed write',
   async (difference) => {
     await saveSkill('central')
-    await file('.cursor/skills/guide/SKILL.md', skillText('local'))
-    const extra = await file('.cursor/skills/extra/SKILL.md', 'extra')
+    await file('.gemini/config/skills/guide/SKILL.md', skillText('local'))
+    const extra = await file('.gemini/config/skills/extra/SKILL.md', 'extra')
     const calls: string[] = []
     const run: CliRun = async (action, body) => {
       calls.push(action)
@@ -29,7 +29,10 @@ test.each(['before', 'after', 'subset'] as const)(
       ) {
         await rm(dirname(extra), { recursive: true })
         if (difference === 'before')
-          await file('.cursor/skills/guide/SKILL.md', skillText('local edit'))
+          await file(
+            '.gemini/config/skills/guide/SKILL.md',
+            skillText('local edit'),
+          )
         if (difference === 'after') await saveSkill('central edit')
       }
       return service.run(action, { ...body })
@@ -37,12 +40,17 @@ test.each(['before', 'after', 'subset'] as const)(
     const exitCode = process.exitCode
     try {
       const ctx = cliContext(
-        { target: ['opencode', 'cursor'], all: true, apply: true, json: true },
+        {
+          target: ['opencode', 'antigravity'],
+          all: true,
+          apply: true,
+          json: true,
+        },
         run,
       )
       await handleSyncCommand(['skill'], ctx)
       const result = ctx.print.mock.lastCall?.[0].find(
-        (item: SyncRequest) => item.targetId === 'cursor',
+        (item: SyncRequest) => item.targetId === 'antigravity',
       )
       expect(result.status).toBe(difference === 'subset' ? 'applied' : 'failed')
       expect(calls.filter((a) => a === 'apply-sync')).toHaveLength(
@@ -57,9 +65,9 @@ test.each(['before', 'after', 'subset'] as const)(
 )
 
 test('CLI --target can clean an empty category and --all unpacks plugins for targets without plugin support', async () => {
-  const ctx = cliContext({ target: ['cursor'], json: true })
+  const ctx = cliContext({ target: ['antigravity'], json: true })
   const { print } = ctx
-  await file('.cursor/skills/extra/SKILL.md', 'extra')
+  await file('.gemini/config/skills/extra/SKILL.md', 'extra')
   await handleSyncCommand(['skill'], ctx)
   expect(print.mock.lastCall?.[0][0].changes).toMatchObject([
     { action: 'delete', key: 'skill:extra' },
@@ -73,7 +81,7 @@ test('CLI --target can clean an empty category and --all unpacks plugins for tar
       .changes.map((c: SyncChange) => c.key),
   ).toEqual(expect.arrayContaining(['mcp:echo', 'skill:guide']))
   ctx.values = {
-    target: ['cursor'],
+    target: ['antigravity'],
     resource: ['plugin:pack/skill:guide'],
     json: true,
   }
@@ -137,7 +145,10 @@ test('bare CLI sync previews all kinds supported by the target', async () => {
 
 test('an expired first target needs a fresh confirmation, including explicit revision from a script', async () => {
   await saveSkill('central')
-  const extra = await file('.cursor/skills/extra/SKILL.md', skillText('extra'))
+  const extra = await file(
+    '.gemini/config/skills/extra/SKILL.md',
+    skillText('extra'),
+  )
   const initial = await service.run('preview-sync', skillScope)
   const code = process.exitCode
   try {
@@ -145,11 +156,14 @@ test('an expired first target needs a fresh confirmation, including explicit rev
       if (action === 'apply-sync') await rm(extra, { force: true })
       return service.run(action, { ...body })
     }
-    const ctx = cliContext({ target: ['cursor'], apply: true, json: true }, run)
+    const ctx = cliContext(
+      { target: ['antigravity'], apply: true, json: true },
+      run,
+    )
     await handleSyncCommand(['skill'], ctx)
     expect(ctx.print.mock.lastCall?.[0]).toMatchObject([
       {
-        targetId: 'cursor',
+        targetId: 'antigravity',
         status: 'failed',
         error: expect.stringContaining('过期'),
       },
@@ -160,7 +174,7 @@ test('an expired first target needs a fresh confirmation, including explicit rev
       revision: initial.revision,
     })
     await expect(
-      handleSyncCommand(['cursor', 'skill'], scripted),
+      handleSyncCommand(['antigravity', 'skill'], scripted),
     ).rejects.toThrow('过期')
   } finally {
     process.exitCode = code

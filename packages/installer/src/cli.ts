@@ -1,0 +1,295 @@
+import type {
+  BuildInstallMethod,
+  BuildTargetSummary,
+} from '@agentweave/protocol'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+import { stdin as defaultStdin, stdout as defaultStdout } from 'node:process'
+import { createInterface } from 'node:readline/promises'
+import { parseArgs } from 'node:util'
+import { detectInstalledTarget } from './detect.js'
+import {
+  installFromBuildManifest,
+  type InstallFromManifestResult,
+} from './execute.js'
+import { acquireInstallSource, loadBuildArtifacts } from './source.js'
+
+const CLI_HELP = `agentweave-install — AgentWeave 成品包全局安装器
+
+用法：
+  npx @agentweave/install <仓库地址或构建目录> [选项]
+
+示例：
+  npx @agentweave/install owner/my-agent-plugin -t cursor -t claude
+  npx @agentweave/install https://github.com/org/repo --all -y
+  npx @agentweave/install ./dist -t cursor,antigravity --dry-run
+
+选项：
+  -t, --target AGENT   指定要安装的平台（可重复传入或用逗号分隔）
+  --all                安装到本机全部已检测到且支持安装的构建目标
+  -p, --plugin NAME    多插件构建产物中仅安装指定插件（可重复传入）
+  --dir SUBDIR         指定构建产物所在子目录（默认自动识别根目录或 dist/）
+  --ref REF            远程仓库分支或标签
+  --dry-run            仅预览将写入的全局路径，不修改文件
+  -y, --yes            跳过确认直接写入（非交互环境或 CI 使用）
+  --json               以 JSON 格式输出结果
+  -h, --help           显示帮助信息`
+
+const METHOD_LABEL: Record<BuildInstallMethod, string> = {
+  'native-cli': '原生 CLI 插件',
+  package: '完整插件包',
+  partial: '部分插件 + 其余拆包',
+  unpack: '拆包安装 Skills / MCP',
+  unsupported: '不支持声明式安装',
+}
+
+export type RunInstallerCliOptions = {
+  argv?: string[]
+  cwd?: string
+  home?: string
+  interactive?: boolean
+  prompt?: (question: string) => Promise<string>
+  log?: (line: string) => void
+}
+
+function parseTargetArgs(raw?: string[]): string[] {
+  if (!raw?.length) return []
+  return [
+    ...new Set(
+      raw
+        .flatMap((item) => item.split(/[,，]/u))
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ]
+}
+
+export async function runInstallerCli(
+  options: RunInstallerCliOptions = {},
+): Promise<InstallFromManifestResult | null> {
+  const argv = options.argv ?? process.argv.slice(2)
+  const cwd = resolve(options.cwd ?? process.cwd())
+  const home = resolve(options.home ?? homedir())
+  const log = options.log ?? ((line: string) => console.log(line))
+  const interactive =
+    options.interactive ?? Boolean(defaultStdin.isTTY && defaultStdout.isTTY)
+
+  const { values, positionals } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      target: { type: 'string', short: 't', multiple: true },
+      plugin: { type: 'string', short: 'p', multiple: true },
+      dir: { type: 'string' },
+      ref: { type: 'string' },
+      all: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
+      yes: { type: 'boolean', short: 'y' },
+      json: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' },
+    },
+  })
+
+  if (values.help || !positionals.length) {
+    log(CLI_HELP)
+    return null
+  }
+
+  const sourceArg = positionals[0]
+  const acquired = await acquireInstallSource({
+    source: sourceArg,
+    cwd,
+    ref: values.ref,
+  })
+
+  try {
+    const { buildDir, manifest } = await loadBuildArtifacts(
+      acquired.root,
+      values.dir,
+    )
+
+    // Deduplicate targets across multi-plugin manifests for selection UI
+    const targetInfoById = new Map<
+      string,
+      {
+        summary: BuildTargetSummary
+        detected: boolean
+        supported: boolean
+        targetName: string
+        method: BuildInstallMethod
+      }
+    >()
+    for (const entry of manifest.targets) {
+      if (targetInfoById.has(entry.targetId)) continue
+      const plan = entry.install
+      const detected = await detectInstalledTarget(entry.targetId, plan, home)
+      targetInfoById.set(entry.targetId, {
+        summary: entry,
+        detected,
+        supported: Boolean(plan?.supported),
+        targetName: plan?.targetName ?? entry.targetId,
+        method: plan?.method ?? 'unsupported',
+      })
+    }
+    const targetList = [...targetInfoById.values()]
+
+    const ask =
+      options.prompt ??
+      (async (question: string) => {
+        const rl = createInterface({
+          input: defaultStdin,
+          output: defaultStdout,
+        })
+        try {
+          return (await rl.question(question)).trim()
+        } finally {
+          rl.close()
+        }
+      })
+
+    const explicitTargets = parseTargetArgs(values.target)
+    let chosenTargets: string[]
+
+    if (explicitTargets.length) {
+      chosenTargets = explicitTargets
+    } else if (values.all) {
+      chosenTargets = targetList
+        .filter((item) => item.detected && item.supported)
+        .map((item) => item.summary.targetId)
+      if (!chosenTargets.length) {
+        throw new Error(
+          '未检测到任何本机已安装且支持声明式安装的目标平台，请使用 --target 显式指定',
+        )
+      }
+    } else {
+      if (!interactive || values.json) {
+        throw new Error(
+          `非交互环境下请使用 --target <平台> 或 --all 指定安装目标（可选：${targetList.map((item) => item.summary.targetId).join('、')}）`,
+        )
+      }
+      const pluginLabel = manifest.plugins?.length
+        ? manifest.plugins.join('、')
+        : `${manifest.pluginName}${manifest.pluginVersion ? ` v${manifest.pluginVersion}` : ''}`
+      log(`构建产物：${pluginLabel}`)
+      log('可选目标平台：')
+      targetList.forEach((item, index) => {
+        const status = item.detected ? '已检测' : '未检测到'
+        const supportHint = item.supported
+          ? METHOD_LABEL[item.method]
+          : '不支持自动安装'
+        log(
+          `  ${index + 1}. ${item.targetName} (${item.summary.targetId})  [${status} · ${supportHint}]`,
+        )
+      })
+      const answer = await ask(
+        '输入要安装的平台序号或 ID（逗号分隔如 1,3，输入 all 选全部已检测，回车取消）：',
+      )
+      if (!answer) {
+        log('已取消安装。')
+        return null
+      }
+      if (/^all$/i.test(answer)) {
+        chosenTargets = targetList
+          .filter((item) => item.detected && item.supported)
+          .map((item) => item.summary.targetId)
+        if (!chosenTargets.length) {
+          chosenTargets = targetList
+            .filter((item) => item.supported)
+            .map((item) => item.summary.targetId)
+        }
+      } else {
+        const tokens = [...new Set(answer.split(/[,，\s]+/u).filter(Boolean))]
+        chosenTargets = [
+          ...new Set(
+            tokens.map((token) => {
+              const num = Number(token)
+              if (
+                Number.isInteger(num) &&
+                num >= 1 &&
+                num <= targetList.length
+              ) {
+                return targetList[num - 1].summary.targetId
+              }
+              const byId = targetList.find(
+                (item) => item.summary.targetId === token,
+              )
+              if (byId) return byId.summary.targetId
+              throw new Error(`无效的目标选项：${token}`)
+            }),
+          ),
+        ]
+      }
+    }
+
+    const dryRun = values['dry-run'] === true
+    const preview = await installFromBuildManifest({
+      buildDir,
+      manifest,
+      targets: chosenTargets,
+      plugins: values.plugin,
+      home,
+      dryRun: true,
+    })
+
+    if (dryRun) {
+      if (values.json) {
+        log(JSON.stringify(preview, null, 2))
+      } else {
+        log('预览模式（未写入文件）：')
+        for (const item of preview.results) {
+          log(
+            `  ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${METHOD_LABEL[item.method]} · ${item.filesWritten} 个文件 → ${item.paths.join(', ')}`,
+          )
+          for (const w of item.warnings) log(`    提示  ${w}`)
+        }
+      }
+      return preview
+    }
+
+    if (!values.yes) {
+      if (!interactive || values.json) {
+        throw new Error(
+          '非交互环境执行写入请传入 --yes（或使用 --dry-run 仅预览）',
+        )
+      }
+      for (const item of preview.results) {
+        log(
+          `  → ${item.targetName} (${item.pluginName} · ${METHOD_LABEL[item.method]})：${item.paths.join(', ')}`,
+        )
+        for (const w of item.warnings) log(`    提示  ${w}`)
+      }
+      const ok = await ask(
+        `确认写入以上 ${preview.results.length} 项全局安装？[y/N] `,
+      )
+      if (!/^y(es)?$/i.test(ok)) {
+        log('已取消安装。')
+        return null
+      }
+    }
+
+    const applied = await installFromBuildManifest({
+      buildDir,
+      manifest,
+      targets: chosenTargets,
+      plugins: values.plugin,
+      home,
+      dryRun: false,
+    })
+
+    if (values.json) {
+      log(JSON.stringify(applied, null, 2))
+    } else {
+      log(`已完成全局安装（${applied.plugins.join('、')}）：`)
+      for (const item of applied.results) {
+        log(
+          `  ✓ ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${item.filesWritten} 个文件 → ${item.paths.join(', ')}`,
+        )
+        for (const w of item.warnings) log(`    提示  ${w}`)
+      }
+    }
+
+    return applied
+  } finally {
+    await acquired.cleanup()
+  }
+}

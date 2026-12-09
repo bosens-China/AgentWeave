@@ -37,10 +37,8 @@ export function useWorkspaceData(
     await client.cancelQueries({ queryKey: ['overview'], exact: true })
     const result = await refreshOverview({ cancelRefetch: true })
     if (result.isSuccess) {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['check-github'] }),
-        client.invalidateQueries({ queryKey: ['sync-status'] }),
-      ])
+      void client.invalidateQueries({ queryKey: ['check-github'] })
+      void client.invalidateQueries({ queryKey: ['sync-status'] })
     }
   }, [client, refreshOverview])
   useEffect(

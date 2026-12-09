@@ -10,10 +10,25 @@ import { createService } from '../service/index.js'
 
 async function fixture() {
   const home = await mkdtemp(join(tmpdir(), 'agentweave-mcp-source-'))
-  await installFixtureAgents(home, 'cursor', 'codex', 'opencode')
+  await installFixtureAgents(home, 'cursor', 'codex', 'claude', 'antigravity')
+  const service = createService({ home, root: join(home, 'repository') })
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'opencode',
+      name: 'OpenCode',
+      root: '~/.config/opencode',
+      mcp: {
+        path: '~/.config/opencode/opencode.json',
+        key: 'mcp',
+        format: 'jsonc',
+        variant: 'opencode',
+      },
+    },
+  })
+  await mkdir(join(home, '.config/opencode'), { recursive: true })
   return {
     home,
-    service: createService({ home, root: join(home, 'repository') }),
+    service,
   }
 }
 
@@ -127,19 +142,18 @@ test('edits a JSONC server without touching adjacent entries or comments', async
   }
 })
 
-test('opens and edits a legacy Windsurf MCP in its original file', async () => {
+test('opens and edits an Antigravity MCP in its native mcp_config.json', async () => {
   const { home, service } = await fixture()
   try {
-    await installFixtureAgents(home, 'windsurf')
-    const directory = join(home, '.codeium/windsurf')
+    const directory = join(home, '.gemini/config')
     const path = join(directory, 'mcp_config.json')
     const raw =
-      '{"mcpServers":{"legacy":{"serverUrl":"https://example.test/old"},"other":{"command":"node"}}}'
+      '{"mcpServers":{"remote":{"serverUrl":"https://example.test/old"},"other":{"command":"node"}}}'
     await mkdir(directory, { recursive: true })
     await writeFile(path, raw)
-    const scan = await service.run('scan', { targetIds: ['windsurf'] })
+    const scan = await service.run('scan', { targetIds: ['antigravity'] })
     const candidate = scan.candidates.find(
-      (item) => item.resource.id === 'legacy',
+      (item) => item.resource.id === 'remote',
     )!
     const source = await service.run('read-scan-source', { id: candidate.id })
     expect(source.content).toContain('"serverUrl"')
@@ -191,7 +205,7 @@ test('shows and edits the OpenCode native server definition inside its nested la
   const { home, service } = await fixture()
   try {
     const directory = join(home, '.config/opencode')
-    const path = join(directory, 'opencode.jsonc')
+    const path = join(directory, 'opencode.json')
     await mkdir(directory, { recursive: true })
     const raw =
       '{\n // app settings\n "mcp": { "servers": { "one": { "type": "local", "command": ["node", "one.js"] }, "two": { "type": "remote", "url": "https://example.org" } } },\n "theme": "dark"\n}\n'
@@ -289,11 +303,6 @@ test.each([
     'cursor',
     { command: 'node', args: ['${SAMPLE}'] },
     { command: 'node', args: ['${env:SAMPLE}'] },
-  ],
-  [
-    'kimi-code',
-    { url: 'https://example.test/sse', type: 'sse' },
-    { url: 'https://example.test/sse', transport: 'sse' },
   ],
 ] as const)(
   'repairs old %s wire format once and preserves sibling entries',

@@ -1,205 +1,167 @@
-import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { installFixtureAgents } from '../../test/installed-fixture.js'
-import { applySync, previewSync, scanTargets } from '../index.js'
+import { saveExternalAdapter } from '../external.js'
+import { resolveTargets } from '../targets.js'
+import { applySync, previewSync } from '../index.js'
 import type { SyncOptions } from '../types.js'
 import { bytes, docsPlugin, home, sync } from './sync-fixture.js'
 
-it('warns about differing skills in Pi shared and native directories', async () => {
-  const own = join(home, '.pi/agent/skills/review')
+it('shares ~/.agents/skills across Codex and Cursor using usedBy reference tracking', async () => {
+  await installFixtureAgents(home, 'codex', 'cursor')
+  const skill = {
+    kind: 'skill' as const,
+    id: 'review',
+    name: 'review',
+    files: {
+      'SKILL.md': bytes(
+        '---\nname: review\ndescription: Review\n---\nCheck diff',
+      ),
+    },
+  }
+  const sharedPath = join(home, '.agents/skills/review/SKILL.md')
+  await sync({ home, targetId: 'codex', kinds: ['skill'], resources: [skill] })
+  expect(await readFile(sharedPath, 'utf8')).toContain('Check diff')
+
+  // Syncing the same skill to Cursor writes to ~/.agents/skills (reuses single copy) and records usedBy
+  const cursorPlan = await previewSync({
+    home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [skill],
+  })
+  expect(cursorPlan.changes).toEqual([])
+  expect(cursorPlan.tracking).toBe(true)
+  await applySync({
+    home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [skill],
+    revision: cursorPlan.revision,
+  })
+
+  // Reconciling Codex to empty keeps the file because Cursor still uses it
+  const codexRemove = await previewSync({
+    home,
+    targetId: 'codex',
+    kinds: ['skill'],
+    resources: [],
+  })
+  expect(codexRemove.changes).toEqual([])
+  expect(codexRemove.warnings.join(' ')).toContain('Cursor')
+  expect(codexRemove.sharedCleanupPaths).toContain(
+    join(home, '.agents/skills/review'),
+  )
+  await applySync({
+    home,
+    targetId: 'codex',
+    kinds: ['skill'],
+    resources: [],
+    revision: codexRemove.revision,
+  })
+  expect(await readFile(sharedPath, 'utf8')).toContain('Check diff')
+
+  // Once Cursor also drops the skill, the last reference is released and the shared folder is deleted
+  const cursorRemove = await previewSync({
+    home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [],
+  })
+  expect(cursorRemove.changes).toMatchObject([
+    { action: 'delete', key: 'skill:review' },
+  ])
+  await applySync({
+    home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [],
+    revision: cursorRemove.revision,
+  })
+  await expect(readFile(sharedPath)).rejects.toHaveProperty('code', 'ENOENT')
+})
+
+it('warns on Cursor private skill duplicates and removes them when cleanDuplicates is enabled', async () => {
+  await installFixtureAgents(home, 'codex', 'cursor')
+  const priv = join(home, '.cursor/skills/review')
   const shared = join(home, '.agents/skills/review')
-  await mkdir(own, { recursive: true })
+  await mkdir(priv, { recursive: true })
   await mkdir(shared, { recursive: true })
   await writeFile(
-    join(own, 'SKILL.md'),
-    '---\nname: review\ndescription: Review\n---\nOne',
+    join(priv, 'SKILL.md'),
+    '---\nname: review\ndescription: Review\n---\nOld private copy',
   )
   await writeFile(
     join(shared, 'SKILL.md'),
-    '---\nname: review\ndescription: Review\n---\nTwo',
+    '---\nname: review\ndescription: Review\n---\nShared copy',
   )
+  const skill = {
+    kind: 'skill' as const,
+    id: 'review',
+    name: 'review',
+    files: {
+      'SKILL.md': bytes(
+        '---\nname: review\ndescription: Review\n---\nShared copy',
+      ),
+    },
+  }
   const plan = await previewSync({
     home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [skill],
+  })
+  expect(plan.warnings.join(' ')).toContain('私有目录')
+
+  const cleanup = await sync({
+    home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [skill],
+    cleanDuplicates: true,
+  })
+  expect(cleanup.changes).toContainEqual(
+    expect.objectContaining({ action: 'delete', path: priv }),
+  )
+  await expect(readFile(join(priv, 'SKILL.md'))).rejects.toHaveProperty(
+    'code',
+    'ENOENT',
+  )
+  expect(await readFile(join(shared, 'SKILL.md'), 'utf8')).toContain(
+    'Shared copy',
+  )
+})
+
+it('supports shared ~/.agents/skills pool for external JSON adapters', async () => {
+  await installFixtureAgents(home, 'codex')
+  const repositoryRoot = join(home, 'AgentWeave')
+  await mkdir(join(home, '.pi/agent'), { recursive: true })
+  await saveExternalAdapter(repositoryRoot, {
+    id: 'pi',
+    name: 'Pi',
+    root: '~/.pi/agent',
+    usesSharedSkills: true,
+    instructions: '~/.pi/agent/AGENTS.md',
+  })
+  const skill = {
+    kind: 'skill' as const,
+    id: 'review',
+    name: 'review',
+    files: {
+      'SKILL.md': bytes('---\nname: review\ndescription: Review\n---\nShared'),
+    },
+  }
+  await sync({
+    home,
+    repositoryRoot,
     targetId: 'pi',
     kinds: ['skill'],
-    resources: [],
+    resources: [skill],
   })
-  expect(plan.warnings.join(' ')).toContain('内容不同')
-})
-
-it('reports shared-directory consumers and conflicting native copies', async () => {
-  await installFixtureAgents(home, 'codex', 'qwen', 'windsurf')
-  const own = join(home, '.qwen/skills/review')
-  const shared = join(home, '.agents/skills/review')
-  await mkdir(own, { recursive: true })
-  await mkdir(shared, { recursive: true })
-  await writeFile(
-    join(own, 'SKILL.md'),
-    '---\nname: review\ndescription: Review\n---\nOne',
-  )
-  await writeFile(
-    join(shared, 'SKILL.md'),
-    '---\nname: review\ndescription: Review\n---\nTwo',
-  )
-  const plan = await previewSync({
-    home,
-    targetId: 'codex',
-    kinds: ['skill'],
-    resources: [],
-  })
-  expect(plan.warnings.join(' ')).toContain('内容不同')
-  expect(plan.changes).toEqual([])
-  expect(plan.sharedCleanupPaths).toContain(shared)
-  const cleanup = await previewSync({
-    home,
-    targetId: 'codex',
-    kinds: ['skill'],
-    resources: [],
-    cleanShared: true,
-  })
-  expect(cleanup.changes[0].affectedTargets).toEqual(
-    expect.arrayContaining(['Qwen Code', 'Windsurf']),
-  )
-})
-
-it('applies both shared-skill previews when applying the first clears the second warning', async () => {
-  await installFixtureAgents(home, 'codex', 'qwen')
-  const skill = (body: string) =>
-    `---\nname: review\ndescription: Review\n---\n${body}`
-  const shared = join(home, '.agents/skills/review/SKILL.md')
-  const qwenPath = join(home, '.qwen/skills/review/SKILL.md')
-  for (const path of [shared, qwenPath]) {
-    await mkdir(dirname(path), { recursive: true })
-    await writeFile(path, skill('old'))
-  }
-  const codex: SyncOptions = {
-    home,
-    targetId: 'codex',
-    kinds: ['skill'],
-    keys: ['skill:review'],
-    resources: [
-      {
-        kind: 'skill',
-        id: 'review',
-        name: 'review',
-        files: { 'SKILL.md': bytes(skill('new')) },
-      },
-    ],
-  }
-  const qwen = { ...codex, targetId: 'qwen' }
-  const [first, second] = await Promise.all([
-    previewSync(codex),
-    previewSync(qwen),
-  ])
-  expect(second.warnings.join(' ')).toContain('内容不同')
-  await applySync({ ...codex, revision: first.revision })
-  expect((await previewSync(qwen)).warnings.join(' ')).not.toContain('内容不同')
-  await applySync({ ...qwen, revision: second.revision })
-  expect(await readFile(qwenPath, 'utf8')).toBe(skill('new'))
-})
-
-it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
-  'can sync Codex when an unselected Pi skills directory is unreadable',
-  async () => {
-    await installFixtureAgents(home, 'codex', 'pi')
-    const piSkills = join(home, '.pi/agent/skills')
-    await mkdir(piSkills, { recursive: true })
-    await chmod(piSkills, 0o111)
-    try {
-      const options: SyncOptions = {
-        home,
-        targetId: 'codex',
-        kinds: ['skill'],
-        resources: [
-          {
-            kind: 'skill',
-            id: 'review',
-            name: 'review',
-            files: {
-              'SKILL.md': bytes(
-                '---\nname: review\ndescription: Review\n---\nReview',
-              ),
-            },
-          },
-        ],
-      }
-      const plan = await previewSync(options)
-      expect(plan.warnings.join(' ')).toContain('无法核对技能目录')
-      expect(plan.changes).toMatchObject([
-        { action: 'add', key: 'skill:review' },
-      ])
-      await applySync({ ...options, revision: plan.revision })
-      expect(
-        await readFile(join(home, '.agents/skills/review/SKILL.md'), 'utf8'),
-      ).toContain('name: review')
-    } finally {
-      await chmod(piSkills, 0o700)
-    }
-  },
-)
-
-it('writes and reads remote MCP entries in the current Devin format', async () => {
-  await installFixtureAgents(home, 'windsurf')
-  const url = 'https://example.test/mcp'
-  const path = join(
-    home,
-    process.platform === 'win32' ? 'AppData/Roaming' : '.config',
-    'devin/mcp_config.json',
-  )
-  await mkdir(dirname(path), { recursive: true })
-  await writeFile(
-    path,
-    JSON.stringify({ mcpServers: { sse: { serverUrl: url, type: 'sse' } } }),
-  )
-  const options: SyncOptions = {
-    home,
-    targetId: 'windsurf',
-    kinds: ['mcp'],
-    resources: [
-      { kind: 'mcp', id: 'http', name: 'http', config: { url } },
-      { kind: 'mcp', id: 'sse', name: 'sse', config: { url, type: 'sse' } },
-    ],
-  }
-  const plan = await sync(options)
-  expect(plan.changes.map(({ path }) => path)).toEqual([path, path])
-  expect(JSON.parse(await readFile(path, 'utf8')).mcpServers).toEqual({
-    http: { url },
-    sse: { url, transport: 'sse' },
-  })
-  const { candidates } = await scanTargets({ home, targetIds: ['windsurf'] })
   expect(
-    candidates.find(({ resource }) => resource.id === 'sse')?.resource.config,
-  ).toEqual({ url, type: 'sse' })
-  expect((await previewSync(options)).changes).toEqual([])
-})
-
-it('scans and warns about legacy Windsurf MCP entries while syncing the Devin file', async () => {
-  await installFixtureAgents(home, 'windsurf')
-  const options: SyncOptions = {
-    home,
-    targetId: 'windsurf',
-    kinds: ['mcp'],
-    resources: [
-      { kind: 'mcp', id: 'docs', name: 'docs', config: { command: 'docs' } },
-    ],
-  }
-  await mkdir(join(home, '.codeium/windsurf'), { recursive: true })
-  const legacy = join(home, '.codeium/windsurf/mcp_config.json')
-  const raw = '{"mcpServers":{"legacy":{"command":"old"}}}'
-  await writeFile(legacy, raw)
-  const scan = await scanTargets({ home, targetIds: ['windsurf'] })
-  expect(scan.candidates.map(({ resource }) => resource.id)).toContain('legacy')
-  const plan = await sync(options)
-  expect(plan.warnings.join(' ')).toContain(`${legacy} 加载 MCP：legacy`)
-  expect(plan.changes[0].path).toBe(
-    join(
-      home,
-      process.platform === 'win32' ? 'AppData/Roaming' : '.config',
-      'devin/mcp_config.json',
-    ),
-  )
-  expect(await readFile(legacy, 'utf8')).toBe(raw)
+    await readFile(join(home, '.agents/skills/review/SKILL.md'), 'utf8'),
+  ).toContain('Shared')
 })
 
 it('allows skill distribution when the separate plugin registry is unreadable', async () => {
@@ -220,3 +182,113 @@ it('allows skill distribution when the separate plugin registry is unreadable', 
     '[incomplete',
   )
 })
+
+async function installSkill(directory: string, id: string) {
+  const text = `---\nname: ${id}\ndescription: Review\n---\nCheck\n`
+  const path = join(directory, id)
+  await mkdir(path, { recursive: true })
+  await writeFile(join(path, 'SKILL.md'), text)
+  return {
+    kind: 'skill' as const,
+    id,
+    name: id,
+    files: { 'SKILL.md': bytes(text) },
+  }
+}
+
+it('requires explicit cleanup for an untracked skill read by another detected platform', async () => {
+  await installFixtureAgents(home, 'codex')
+  const pool = join(home, '.agents/skills')
+  await installSkill(pool, 'manual')
+  const options: SyncOptions = {
+    home,
+    targetId: 'cursor',
+    kinds: ['skill'],
+    resources: [],
+  }
+  const kept = await sync(options)
+  expect(kept.changes).toEqual([])
+  expect(kept.sharedCleanupPaths).toContain(join(pool, 'manual'))
+  expect(await readFile(join(pool, 'manual/SKILL.md'), 'utf8')).toContain(
+    'Check',
+  )
+  const cleaned = await sync({ ...options, cleanShared: true })
+  expect(cleaned.changes).toMatchObject([
+    { action: 'delete', key: 'skill:manual' },
+  ])
+  await expect(readFile(join(pool, 'manual/SKILL.md'))).rejects.toHaveProperty(
+    'code',
+    'ENOENT',
+  )
+})
+
+it.each(['same', 'symlink'])(
+  'keeps the sole shared skill when the private path is %s',
+  async (alias) => {
+    const repositoryRoot = join(home, 'repo')
+    const pool = join(home, '.agents/skills')
+    const skill = await installSkill(pool, 'review')
+    const skills = alias === 'same' ? pool : join(home, 'alias')
+    if (alias === 'symlink') await symlink(pool, skills, 'dir')
+    await saveExternalAdapter(repositoryRoot, {
+      id: 'ext',
+      name: 'Ext',
+      root: home,
+      usesSharedSkills: true,
+      skills,
+    })
+    if (alias === 'same') {
+      const targets = await resolveTargets({ home, repositoryRoot })
+      expect(targets.find((t) => t.id === 'ext')?.privateSkills).toBeUndefined()
+    }
+    const plan = await sync({
+      home,
+      repositoryRoot,
+      targetId: 'ext',
+      kinds: ['skill'],
+      resources: [skill],
+      cleanDuplicates: true,
+    })
+    expect(plan.changes).toEqual([])
+    expect(await readFile(join(pool, 'review/SKILL.md'), 'utf8')).toContain(
+      'Check',
+    )
+  },
+)
+
+it.each(['skill', 'plugin'] as const)(
+  'limits duplicate cleanup to the selected %s and its components',
+  async (kind) => {
+    const repositoryRoot = join(home, 'repo')
+    const pool = join(home, '.agents/skills')
+    const privateSkills = join(home, '.ext/skills')
+    await saveExternalAdapter(repositoryRoot, {
+      id: 'ext',
+      name: 'Ext',
+      root: '~/.ext',
+      usesSharedSkills: true,
+    })
+    await installSkill(pool, 'keep')
+    await installSkill(privateSkills, 'keep')
+    const selected = await installSkill(privateSkills, 'review')
+    const resource = kind === 'plugin' ? docsPlugin() : selected
+    const plan = await sync({
+      home,
+      repositoryRoot,
+      targetId: 'ext',
+      kinds: [kind],
+      keys: [kind + ':' + resource.id],
+      resources: [resource],
+      cleanDuplicates: true,
+    })
+    expect(
+      plan.changes.filter((c) => c.action === 'delete').map((c) => c.path),
+    ).toEqual([join(privateSkills, 'review')])
+    expect(
+      await readFile(join(privateSkills, 'keep/SKILL.md'), 'utf8'),
+    ).toContain('Check')
+    expect(await readFile(join(pool, 'review/SKILL.md'), 'utf8')).toContain(
+      'review',
+    )
+  },
+)

@@ -26,8 +26,10 @@ export function useAgentResources({
   const supportedResources = useMemo(
     () =>
       target
-        ? data.resources.filter((r) =>
-            (target.deliveryKinds ?? target.kinds).includes(r.kind),
+        ? data.resources.filter(
+            (r) =>
+              r.kind !== 'instructions' &&
+              (target.deliveryKinds ?? target.kinds).includes(r.kind),
           )
         : [],
     [data.resources, target],
@@ -57,13 +59,17 @@ export function useAgentResources({
   const syncedCount = items.filter(({ status }) => status === 'synced').length
   const errorCount = items.filter(({ status }) => status === 'error').length
   const partialCount = items.filter(({ status }) => status === 'partial').length
-  const extras = targetStatus?.extras ?? []
+  const extras = (targetStatus?.extras ?? []).filter(
+    (item) => item.kind !== 'instructions',
+  )
   const protectedItems = targetStatus?.protected ?? []
   const providedMap = targetStatus?.providedByPlugin ?? {}
   const conflictMap = targetStatus?.pluginConflicts ?? {}
   const reconcileKinds =
     kindFilter === 'all'
-      ? (target?.deliveryKinds ?? target?.kinds ?? [])
+      ? (target?.deliveryKinds ?? target?.kinds ?? []).filter(
+          (k) => k !== 'instructions',
+        )
       : [kindFilter]
   const needsReconcile =
     scopedPending.some(({ status }) => status !== 'error') || extras.length > 0

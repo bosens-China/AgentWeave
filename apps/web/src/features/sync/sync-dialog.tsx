@@ -26,8 +26,6 @@ export function SyncDialog({
     applying,
     decisions,
     setDecisions,
-    removePiOverride,
-    setRemovePiOverride,
     setRetryCount,
     previewing,
     previews,
@@ -36,32 +34,28 @@ export function SyncDialog({
     hasPreviewError,
     totalDeletes,
     actionablePreviews,
-    reconcile,
     apply,
   } = useSyncDialog({ scope, targets, syncStatuses, onClose, onDone })
 
   const busy = previewing || applying
-  const title = reconcile
-    ? scope.targetId
-      ? `整类对齐 · ${nameOf(scope.targetId)}`
+  const isInstructions =
+    scope.kinds.length === 1 && scope.kinds[0] === 'instructions'
+  const title = scope.targetId
+    ? isInstructions
+      ? `分发全局规则到 ${nameOf(scope.targetId)}`
+      : `同步到 ${nameOf(scope.targetId)}`
+    : isInstructions
+      ? '批量分发全局规则'
       : scope.all
-        ? '全量对齐中央仓库'
-        : '对齐并清理'
-    : scope.targetId
-      ? `整类同步 · ${nameOf(scope.targetId)}`
-      : scope.keys && scope.keys.length > 1
-        ? `批量分发 ${scope.keys.length} 项资源`
-        : '分发资源'
+        ? '同步全部资源'
+        : scope.keys && scope.keys.length > 1
+          ? `分发 ${scope.keys.length} 项资源`
+          : '分发资源'
 
-  const okText = reconcile
-    ? actionablePreviews.length > 1
-      ? `确认对齐 ${actionablePreviews.length} 个平台`
-      : '确认对齐'
-    : scope.targetId
-      ? '确认同步'
-      : actionablePreviews.length > 1
-        ? `确认分发到 ${actionablePreviews.length} 个平台`
-        : '确认分发'
+  const okText =
+    actionablePreviews.length > 1
+      ? `确认同步到 ${actionablePreviews.length} 个平台`
+      : '确认同步'
 
   return (
     <Modal
@@ -135,24 +129,31 @@ export function SyncDialog({
                 ...(decision.preferComponents ?? []),
               ]),
             ]
+            const showCleanShared = Boolean(
+              plan?.sharedCleanupPaths?.length || decision.cleanShared,
+            )
+            const showCleanDuplicates = Boolean(
+              plan?.notices?.some(
+                (n) =>
+                  n.reason === 'providedByPlugin' &&
+                  n.path &&
+                  (!n.retained ||
+                    (n.retained === 'shared' && n.affectedTargets?.length)),
+              ) || decision.cleanDuplicates,
+            )
+            if (!showCleanShared && !showCleanDuplicates && !choices.length)
+              return null
             return (
               <div key={targetId} className="flex flex-col gap-1">
-                {plan?.sharedCleanupPaths?.length || decision.cleanShared ? (
+                {showCleanShared && (
                   <Checkbox
                     checked={!!decision.cleanShared}
                     onChange={(e) => update({ cleanShared: e.target.checked })}
                   >
                     {targetName} · 清理预览中的共享资源
                   </Checkbox>
-                ) : null}
-                {(plan?.notices?.some(
-                  (n) =>
-                    n.reason === 'providedByPlugin' &&
-                    n.path &&
-                    (!n.retained ||
-                      (n.retained === 'shared' && n.affectedTargets?.length)),
-                ) ||
-                  decision.cleanDuplicates) && (
+                )}
+                {showCleanDuplicates && (
                   <Checkbox
                     checked={!!decision.cleanDuplicates}
                     onChange={(e) =>
@@ -186,24 +187,20 @@ export function SyncDialog({
               </div>
             )
           })}
-          {previews.some(({ plan }) => plan?.piOverridePath) && (
+          {previews.some(({ plan }) =>
+            plan?.warnings.some((warning) => warning.includes('新增 MCP')),
+          ) && (
             <Alert
               type="warning"
               showIcon
-              title="Pi 存在优先读取的自定义指令"
-              description={
-                <div className="flex flex-col gap-2">
-                  Pi 优先读取 AGENTS.override.md；默认保留。
-                  <Checkbox
-                    checked={removePiOverride}
-                    onChange={(event) =>
-                      setRemovePiOverride(event.target.checked)
-                    }
-                  >
-                    删除 AGENTS.override.md
-                  </Checkbox>
-                </div>
-              }
+              title="本次插件更新包含新增 MCP 服务"
+              description={previews
+                .flatMap(({ plan }) =>
+                  (plan?.warnings ?? []).filter((warning) =>
+                    warning.includes('新增 MCP'),
+                  ),
+                )
+                .join('；')}
             />
           )}
           {totalDeletes > 0 && (
@@ -213,16 +210,17 @@ export function SyncDialog({
               title={`预览包含 ${totalDeletes} 项删除或取消注册，请确认表格中的操作`}
             />
           )}
-          {previews.some(({ plan }) =>
-            plan?.changes.some((change) => change.localRisk),
-          ) && (
-            <Alert
-              type="warning"
-              showIcon
-              title="本地内容可能被覆盖或删除，请核对表格中的风险标记"
-              description="如需保留，请先在本机发现中导入。"
-            />
-          )}
+          {!isInstructions &&
+            previews.some(({ plan }) =>
+              plan?.changes.some((change) => change.localRisk),
+            ) && (
+              <Alert
+                type="warning"
+                showIcon
+                title="本地内容可能被覆盖或删除，请核对表格中的风险标记"
+                description="如需保留，请先在本机发现中导入。"
+              />
+            )}
           <SyncPreviewTable
             previews={previews}
             nameOf={nameOf}

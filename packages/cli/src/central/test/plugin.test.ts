@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -60,7 +60,6 @@ it('uses native Codex declarations, preserving the files and separating componen
           envVars: ['WRITER_TOKEN'],
         },
       },
-      { kind: 'instructions', text: 'Use writer for drafts' },
     ],
   })
 })
@@ -164,17 +163,35 @@ it('reports malformed manifests and resource files while discovering their valid
   )
 })
 
-it('loads a Gemini-named Antigravity manifest from disk', async () => {
+it('loads a root Antigravity plugin.json manifest and mcp_config.json from disk', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'agentweave-plugin-'))
   try {
-    await mkdir(join(directory, '.gemini-plugin'))
     await writeFile(
-      join(directory, '.gemini-plugin', 'plugin.json'),
-      JSON.stringify({ name: 'native' }),
+      join(directory, 'plugin.json'),
+      JSON.stringify({
+        name: 'native',
+        description: 'Native Antigravity plugin',
+      }),
+    )
+    await writeFile(
+      join(directory, 'mcp_config.json'),
+      JSON.stringify({
+        mcpServers: { docs: { url: 'https://example.test/mcp' } },
+      }),
     )
     expect(
       await readPlugin(directory, { format: 'antigravity' }),
-    ).toMatchObject({ format: 'antigravity', id: 'native' })
+    ).toMatchObject({
+      format: 'antigravity',
+      id: 'native',
+      components: [
+        {
+          kind: 'mcp',
+          id: 'docs',
+          config: { url: 'https://example.test/mcp' },
+        },
+      ],
+    })
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

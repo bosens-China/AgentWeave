@@ -25,7 +25,6 @@ import { fingerprint, keyOf, object } from '../adapters/files.js'
 import { matchesBuiltinMcp } from '../adapters/codex-builtin-mcp.js'
 import { inspectSyncPlan } from '../adapters/index.js'
 import { convertPlugin } from '../adapters/plugins.js'
-import { convertedPiTree } from '../adapters/pi-plugins.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import { matching, sameContent } from '../central/resource.js'
 import type { SyncBaselines } from '../adapters/types.js'
@@ -173,13 +172,8 @@ export function inboundCandidates(
     if (current.kind !== 'plugin') return candidate
     const target = targetFor(targets, candidate.targetId)
     try {
-      const expected =
-        target.plugin?.kind === 'pi'
-          ? convertedPiTree(current, [])
-          : convertPlugin(current, target, [])
+      const expected = convertPlugin(current, target, [])
       const actual = { ...candidate.resource.files }
-      if (target.plugin?.kind === 'pi')
-        delete actual['.agentweave-package.json']
       if (
         fingerprint([expected.files, expected.modes ?? {}]) ===
         fingerprint([actual, candidate.resource.modes ?? {}])
@@ -197,6 +191,7 @@ export function inboundCandidates(
 
 export async function computeSyncStatuses({
   home,
+  repositoryRoot,
   targets,
   resources,
   profiles,
@@ -206,6 +201,7 @@ export async function computeSyncStatuses({
   baselines?: SyncBaselines
   builtinMcps?: Resource[]
   home: string
+  repositoryRoot?: string
   targets: Target[]
   resources: Resource[]
   profiles: Profile[]
@@ -222,6 +218,7 @@ export async function computeSyncStatuses({
       try {
         const opts = {
           home,
+          repositoryRoot,
           targetId: target.id,
           baselines,
           resources,
@@ -241,8 +238,13 @@ export async function computeSyncStatuses({
           string,
           Partial<Record<'add' | 'overwrite', string>>
         >()
+        const removedInstructions = new Set<string>()
         for (const change of plan.changes) {
-          if (change.action === 'delete') continue
+          if (change.action === 'delete') {
+            if (change.kind === 'instructions')
+              removedInstructions.add(change.key)
+            continue
+          }
           const paths = changesByKey.get(change.key) ?? {}
           // The first path for an action is enough to explain the difference.
           paths[change.action] ??= change.path
@@ -312,11 +314,12 @@ export async function computeSyncStatuses({
             statuses[key] = 'outdated'
             continue
           }
-          statuses[key] = overwritten
-            ? 'outdated'
-            : added
-              ? 'missing'
-              : 'synced'
+          statuses[key] =
+            overwritten || removedInstructions.has(key)
+              ? 'outdated'
+              : added
+                ? 'missing'
+                : 'synced'
         }
         return {
           targetId: target.id,

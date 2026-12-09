@@ -116,7 +116,7 @@ test('recognizes and protects the bundled computer-use MCP without deleting its 
   ).toMatchObject({ readOnly: true })
   await service.run('import', { selections: [{ id: builtin.id }] })
   expect(
-    await readFile(join(home, 'central/codex/config.toml'), 'utf8'),
+    await readFile(join(home, 'central/store/mcp.json'), 'utf8'),
   ).toContain(computerUseCommand)
   expect(
     (await service.run('overview', { checkDrift: false })).resources.some(
@@ -272,7 +272,7 @@ test('offers a verified builtin as an explicit read-only import and protects its
   const [copy] = (await service.run('overview')).resources
   expect(copy.tags).toContain('内置')
   expect(
-    await readFile(join(home, 'central/codex/plugins/browser', path), 'utf8'),
+    await readFile(join(home, 'central/store/plugins/browser', path), 'utf8'),
   ).toBe(skill)
   const modified = { ...copy, files: { ...copy.files, 'README.md': 'YQ==' } }
   const plan = await previewSync({

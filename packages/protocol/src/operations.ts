@@ -6,6 +6,40 @@ import type {
   SyncPlan,
 } from './index.js'
 
+export function compareVersions(
+  left?: string,
+  right?: string,
+): -1 | 0 | 1 | null {
+  const cleanLeft = left?.trim().replace(/^[vV]/u, '')
+  const cleanRight = right?.trim().replace(/^[vV]/u, '')
+  if (!cleanLeft || !cleanRight) return null
+  if (!/^\d/u.test(cleanLeft) || !/^\d/u.test(cleanRight)) return null
+
+  const split = (value: string) => {
+    const [main, ...preParts] = value.split('-')
+    const numbers = main.split('.').map((part) => Number.parseInt(part, 10))
+    if (numbers.some((num) => Number.isNaN(num))) return null
+    return { numbers, pre: preParts.join('-') }
+  }
+
+  const parsedLeft = split(cleanLeft)
+  const parsedRight = split(cleanRight)
+  if (!parsedLeft || !parsedRight) return null
+
+  const maxLen = Math.max(parsedLeft.numbers.length, parsedRight.numbers.length)
+  for (let i = 0; i < maxLen; i++) {
+    const l = parsedLeft.numbers[i] ?? 0
+    const r = parsedRight.numbers[i] ?? 0
+    if (l !== r) return l > r ? 1 : -1
+  }
+
+  if (!parsedLeft.pre && !parsedRight.pre) return 0
+  if (!parsedLeft.pre) return 1
+  if (!parsedRight.pre) return -1
+  if (parsedLeft.pre === parsedRight.pre) return 0
+  return parsedLeft.pre > parsedRight.pre ? 1 : -1
+}
+
 export function resourcesMatch(left: Resource, right: Resource) {
   const normalize = (value: string) => value.normalize('NFC').toLowerCase()
   return (

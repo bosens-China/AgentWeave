@@ -29,12 +29,23 @@ export async function handleOverviewCommand(
     )
   }
   if (command === 'list') {
-    const rows = overview.resources.map(({ kind, id, name, tags }) => ({
-      kind,
-      id,
-      name,
-      tags,
-    }))
+    const kindFilter = args[0]
+    if (
+      kindFilter &&
+      !['skill', 'mcp', 'instructions', 'plugin'].includes(kindFilter)
+    ) {
+      throw new Error(
+        `未知的资源类型：${kindFilter}（可选：skill、mcp、instructions、plugin）。`,
+      )
+    }
+    const rows = overview.resources
+      .filter((item) => !kindFilter || item.kind === kindFilter)
+      .map(({ kind, id, name, tags }) => ({
+        kind,
+        id,
+        name,
+        tags,
+      }))
     return print(
       values.json
         ? rows

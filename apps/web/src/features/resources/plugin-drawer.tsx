@@ -30,6 +30,27 @@ import {
 
 type PluginTab = 'files' | 'components'
 
+const FORMAT_LABELS: Record<string, string> = {
+  portable: '标准格式',
+  codex: 'Codex',
+  claude: 'Claude Code',
+  cursor: 'Cursor',
+  antigravity: 'Antigravity',
+}
+
+const RESERVED_PLUGIN_DOT_DIRS = new Set([
+  '.git',
+  '.github',
+  '.agents',
+  '.claude-plugin',
+  '.cursor-plugin',
+  '.codex-plugin',
+  '.antigravity-plugin',
+  '.agentweave-runtime',
+  '.vscode',
+  '.idea',
+])
+
 function pickInitialFile(paths: string[]) {
   return (
     paths.find((p) => /(^|\/)plugin\.json$/i.test(p)) ??
@@ -58,6 +79,35 @@ export function PluginDrawer({
   const files = useMemo(() => resource.files ?? {}, [resource.files])
   const filePaths = useMemo(() => Object.keys(files).sort(), [files])
   const components = resource.components ?? []
+  const agentFiles = useMemo(
+    () => filePaths.filter((p) => /^agents\/[^/]+\.md$/i.test(p)),
+    [filePaths],
+  )
+  const ruleFiles = useMemo(
+    () => filePaths.filter((p) => /^rules\/[^/]+\.(?:md|mdc)$/i.test(p)),
+    [filePaths],
+  )
+  const platformOverlays = useMemo(() => {
+    const grouped = new Map<string, string[]>()
+    for (const p of filePaths) {
+      if (!p.includes('/')) continue
+      const top = p.split('/')[0]
+      if (
+        !top.startsWith('.') ||
+        RESERVED_PLUGIN_DOT_DIRS.has(top) ||
+        !/^\.[a-z0-9][a-z0-9_-]{0,63}$/.test(top)
+      ) {
+        continue
+      }
+      grouped.set(top, [...(grouped.get(top) ?? []), p])
+    }
+    return [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))
+  }, [filePaths])
+  const totalCapabilityCount =
+    components.length +
+    agentFiles.length +
+    ruleFiles.length +
+    platformOverlays.length
 
   const [tab, setTab] = useState<PluginTab>('files')
   const [selectedFile, setSelectedFile] = useState<string | null>(() =>
@@ -161,12 +211,12 @@ export function PluginDrawer({
           <span className="font-semibold truncate">{resource.name}</span>
           {resource.format && (
             <Tag variant="filled" className="m-0! text-xs font-mono">
-              {resource.format}
+              {FORMAT_LABELS[resource.format] ?? resource.format}
             </Tag>
           )}
           <span className="text-xs font-normal text-[var(--aw-text-muted)]">
             {filePaths.length} 个文件
-            {components.length ? ` · ${components.length} 项组件` : ''}
+            {totalCapabilityCount ? ` · ${totalCapabilityCount} 项能力` : ''}
           </span>
         </div>
       }
@@ -222,7 +272,7 @@ export function PluginDrawer({
       }}
     >
       <PluginEditor {...{ editor, setEditor, saving, editError, saveEdit }} />
-      {components.length > 0 && (
+      {totalCapabilityCount > 0 && (
         <div className="flex items-center justify-between gap-2 shrink-0">
           <Segmented<PluginTab>
             value={tab}
@@ -242,7 +292,7 @@ export function PluginDrawer({
                 label: (
                   <span className="inline-flex items-center gap-1.5 px-1">
                     <FileTextOutlined />
-                    <span>包含组件 ({components.length})</span>
+                    <span>能力与组件 ({totalCapabilityCount})</span>
                   </span>
                 ),
               },
@@ -332,49 +382,160 @@ export function PluginDrawer({
           </div>
         )
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto">
-          <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
-            {components.map((component, index) => (
-              <div
-                key={resourceKey(component)}
-                className={`flex items-center justify-between gap-4 px-4 py-3 ${
-                  index > 0
-                    ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
-                    : ''
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <KindIcon kind={component.kind} />
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3">
+          {components.length > 0 && (
+            <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
+              {components.map((component, index) => (
+                <div
+                  key={resourceKey(component)}
+                  className={`flex items-center justify-between gap-4 px-4 py-3 ${
+                    index > 0
+                      ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
+                      : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <KindIcon kind={component.kind} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-medium text-sm text-[var(--aw-text)] truncate">
+                          {component.name}
+                        </span>
+                        <KindTag kind={component.kind} />
+                      </div>
+                      {component.sourcePath && (
+                        <div className="text-xs font-mono text-[var(--aw-text-muted)] mt-0.5 truncate">
+                          {component.sourcePath}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {component.kind === 'skill' && (
+                      <Button onClick={() => jumpToComponentFile(component)}>
+                        查看文件
+                      </Button>
+                    )}
+                    <Button
+                      icon={<SendOutlined />}
+                      onClick={() => onPreview(component, resource)}
+                    >
+                      单独分发
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {(agentFiles.length > 0 ||
+            ruleFiles.length > 0 ||
+            platformOverlays.length > 0) && (
+            <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
+              {agentFiles.map((filePath, index) => (
+                <div
+                  key={filePath}
+                  className={`flex items-center justify-between gap-4 px-4 py-3 ${
+                    index > 0
+                      ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
+                      : ''
+                  }`}
+                >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-medium text-sm text-[var(--aw-text)] truncate">
-                        {component.name}
+                        {filePath
+                          .replace(/^agents\//, '')
+                          .replace(/\.md$/i, '')}
                       </span>
-                      <KindTag kind={component.kind} />
+                      <Tag color="geekblue" variant="filled" className="m-0!">
+                        子智能体
+                      </Tag>
                     </div>
-                    {component.sourcePath && (
-                      <div className="text-xs font-mono text-[var(--aw-text-muted)] mt-0.5 truncate">
-                        {component.sourcePath}
-                      </div>
-                    )}
+                    <div className="text-xs font-mono text-[var(--aw-text-muted)] mt-0.5 truncate">
+                      {filePath}
+                    </div>
                   </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {component.kind === 'skill' && (
-                    <Button onClick={() => jumpToComponentFile(component)}>
-                      查看文件
-                    </Button>
-                  )}
                   <Button
-                    icon={<SendOutlined />}
-                    onClick={() => onPreview(component, resource)}
+                    size="small"
+                    onClick={() => {
+                      setSelectedFile(filePath)
+                      setTab('files')
+                    }}
                   >
-                    单独分发
+                    查看文件
                   </Button>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+              {ruleFiles.map((filePath, index) => (
+                <div
+                  key={filePath}
+                  className={`flex items-center justify-between gap-4 px-4 py-3 ${
+                    agentFiles.length > 0 || index > 0
+                      ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
+                      : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-sm text-[var(--aw-text)] truncate">
+                        {filePath.replace(/^rules\//, '')}
+                      </span>
+                      <Tag color="purple" variant="filled" className="m-0!">
+                        常驻规则
+                      </Tag>
+                    </div>
+                    <div className="text-xs font-mono text-[var(--aw-text-muted)] mt-0.5 truncate">
+                      {filePath}
+                    </div>
+                  </div>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setSelectedFile(filePath)
+                      setTab('files')
+                    }}
+                  >
+                    查看文件
+                  </Button>
+                </div>
+              ))}
+              {platformOverlays.map(([folder, paths], index) => (
+                <div
+                  key={folder}
+                  className={`flex items-center justify-between gap-4 px-4 py-3 ${
+                    agentFiles.length > 0 || ruleFiles.length > 0 || index > 0
+                      ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
+                      : ''
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-medium text-sm font-mono text-[var(--aw-text)]">
+                        {folder}/
+                      </span>
+                      <Tag color="gold" variant="filled" className="m-0!">
+                        平台私有覆盖 · {paths.length} 个文件
+                      </Tag>
+                    </div>
+                    <div className="text-xs font-mono text-[var(--aw-text-muted)] mt-0.5 truncate">
+                      {paths.slice(0, 3).join(' · ')}
+                      {paths.length > 3 ? ` 等 ${paths.length} 项` : ''}
+                    </div>
+                  </div>
+                  <Button
+                    size="small"
+                    onClick={() => {
+                      setSelectedFile(paths[0])
+                      setTab('files')
+                    }}
+                  >
+                    查看文件
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </Drawer>

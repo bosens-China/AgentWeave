@@ -336,4 +336,65 @@ describe('cli coverage commands', () => {
 
     expect(() => runCli(['sync', '--all', 'skll'])).toThrow('未知的资源类型')
   })
+
+  test('supports rules show/set/import/sync and list kind filtering', async () => {
+    const { home, runCli } = await createCliFixture()
+
+    const initial = JSON.parse(runCli(['rules', 'show', '--json']))
+    expect(initial.exists).toBe(false)
+    expect(initial.text).toBe('')
+
+    runCli(['rules', 'set', '--text', '默认用 ELI5 的方式说话', '--json'])
+    const saved = JSON.parse(runCli(['rules', 'show', '--json']))
+    expect(saved.exists).toBe(true)
+    expect(saved.text).toContain('默认用 ELI5 的方式说话')
+
+    const syncResults = JSON.parse(
+      runCli([
+        'rules',
+        'sync',
+        '--target',
+        'codex',
+        '--target',
+        'cursor',
+        '--apply',
+        '--yes',
+        '--json',
+      ]),
+    )
+    expect(
+      syncResults.map((item: { targetId: string }) => item.targetId).sort(),
+    ).toEqual(['codex', 'cursor'])
+
+    expect(await readFile(join(home, '.codex/AGENTS.md'), 'utf8')).toContain(
+      '默认用 ELI5 的方式说话',
+    )
+    const cursorMdc = await readFile(
+      join(home, '.cursor/rules/agentweave.mdc'),
+      'utf8',
+    )
+    expect(cursorMdc).toContain('alwaysApply: true')
+    expect(cursorMdc).toContain('默认用 ELI5 的方式说话')
+
+    // Import from codex after editing it, and save back to central store
+    await writeFile(
+      join(home, '.codex/AGENTS.md'),
+      '<!-- agentweave:start -->\n从 Codex 导入的新规则\n<!-- agentweave:end -->\n',
+    )
+    const imported = JSON.parse(
+      runCli(['rules', 'import', 'codex', '--save', '--json']),
+    )
+    expect(imported.saved).toBe(true)
+    expect(imported.content).toContain('从 Codex 导入的新规则')
+    expect(JSON.parse(runCli(['rules', 'show', '--json'])).text).toContain(
+      '从 Codex 导入的新规则',
+    )
+
+    // list kind filter
+    expect(JSON.parse(runCli(['list', 'instructions', '--json']))).toHaveLength(
+      1,
+    )
+    expect(JSON.parse(runCli(['list', 'skill', '--json']))).toHaveLength(0)
+    expect(() => runCli(['list', 'unknown'])).toThrow('未知的资源类型')
+  })
 })

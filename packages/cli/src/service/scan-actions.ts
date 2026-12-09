@@ -7,6 +7,7 @@ import type { createScanHelpers } from './scan.js'
 
 export function createScanActions({
   home,
+  repositoryRoot,
   scan,
   findScanSource,
   pluginFiles,
@@ -14,6 +15,7 @@ export function createScanActions({
   mutate,
 }: ReturnType<typeof createScanHelpers> & {
   home: string
+  repositoryRoot: string
   mutate: <T>(fn: () => Promise<T>) => Promise<T>
 }) {
   return {
@@ -51,6 +53,7 @@ export function createScanActions({
         const origin = findScanSource(requiredString(body.id, '资源标识'))
         const current = await scanTargets({
           home,
+          repositoryRoot,
           targetIds: [origin.targetId],
         })
         const verified = current.sources.find((item) => item.id === origin.id)

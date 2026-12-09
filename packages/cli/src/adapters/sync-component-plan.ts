@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { errorMessage } from '../errors.js'
 import { fingerprint, keyOf } from './files.js'
 import {
-  isManagedComponent,
+  isPluginOwned,
   retireComponents,
   type Entry,
   type openComponentLedger,
@@ -81,7 +81,7 @@ export function planSyncComponents({
   sharedCleanupPaths: string[]
 }) {
   const managed = (entry: Entry, owners?: string[]) =>
-    isManagedComponent(ledger, entry, plugins, owners)
+    isPluginOwned(ledger, entry, plugins, owners)
   const available = plugins
     .filter((p) => !protectedPlugins.has(p.id))
     .map((plugin) => ({
@@ -160,6 +160,18 @@ export function planSyncComponents({
     warnings,
     sharedCleanupPaths,
   })
+  if (kind === 'mcp') {
+    const localIds = new Set(local.map((entry) => entry.resource.id))
+    for (const [key, pluginNames] of owners) {
+      if (!key.startsWith('mcp:')) continue
+      const mcpId = key.slice('mcp:'.length)
+      if (!localIds.has(mcpId) && desired.has(mcpId)) {
+        warnings.push(
+          `注意：插件 ${pluginNames.join('、')} 包含新增 MCP 服务「${mcpId}」，请确认安全后再应用`,
+        )
+      }
+    }
+  }
   return (entry: Entry) => {
     const key = keyOf(entry.resource)
     if (retiring.has(key)) return true

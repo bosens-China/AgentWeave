@@ -6,6 +6,10 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { validFilePath, validSegment } from '../adapters/files.js'
+import {
+  loadExternalAdapters,
+  type LoadedExternalAdapter,
+} from '../adapters/external.js'
 import { discoverResources } from './plugin.js'
 
 export type GithubSnapshot = ReturnType<typeof resolveGithubRevision>
@@ -181,7 +185,10 @@ export async function inspectGithub(url: string) {
   return resolveGithubRevision(source, refs)
 }
 
-function selectedScope(snapshot: GithubSnapshot): {
+export function selectedScope(
+  snapshot: GithubSnapshot,
+  externalAdapters: LoadedExternalAdapter[] = [],
+): {
   directory: string
   name: string
   only?: ResourceKind
@@ -196,8 +203,40 @@ function selectedScope(snapshot: GithubSnapshot): {
   const name = posix.basename(snapshot.path)
   let only: ResourceKind | undefined
   let exact
+
+  const externalInstructionNames = new Set(
+    externalAdapters.flatMap(({ config }) => {
+      if (!config.instructions) return []
+      const list = Array.isArray(config.instructions)
+        ? config.instructions
+        : [config.instructions]
+      return list.map((p) => posix.basename(p.replace(/\\/g, '/')))
+    }),
+  )
+  const externalMcpNames = new Set(
+    externalAdapters
+      .filter(({ config }) => config.mcp && config.mcp.format !== 'toml')
+      .map(({ config }) =>
+        posix.basename(config.mcp!.path.replace(/\\/g, '/')),
+      ),
+  )
+  const matchedExternalManifest = externalAdapters
+    .map(({ config }) => config.pluginSpec?.manifestPath)
+    .filter((p): p is string => Boolean(p))
+    .find(
+      (manifestRel) =>
+        snapshot.path === manifestRel ||
+        snapshot.path.endsWith(`/${manifestRel}`),
+    )
+
   if (name === 'SKILL.md') only = 'skill'
-  else if (name === 'plugin.json') {
+  else if (matchedExternalManifest) {
+    only = 'plugin'
+    directory =
+      snapshot.path === matchedExternalManifest
+        ? ''
+        : snapshot.path.slice(0, -`/${matchedExternalManifest}`.length)
+  } else if (name === 'plugin.json') {
     only = 'plugin'
     if (
       [
@@ -209,10 +248,23 @@ function selectedScope(snapshot: GithubSnapshot): {
       ].includes(posix.basename(directory))
     )
       directory = posix.dirname(directory)
-  } else if (['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'].includes(name)) {
+  } else if (
+    name === 'package.json' &&
+    externalAdapters.some(({ pluginDriver }) =>
+      Boolean(pluginDriver?.discoverPlugin),
+    )
+  ) {
+    only = 'plugin'
+  } else if (
+    ['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'].includes(name) ||
+    externalInstructionNames.has(name)
+  ) {
     only = 'instructions'
     exact = snapshot.path
-  } else if (['mcp.json', '.mcp.json'].includes(name)) {
+  } else if (
+    ['mcp.json', '.mcp.json'].includes(name) ||
+    externalMcpNames.has(name)
+  ) {
     only = 'mcp'
     exact = snapshot.path
   } else
@@ -285,7 +337,10 @@ function extractFiles(
   return { files, modes }
 }
 
-export async function readGithub(snapshot: GithubSnapshot) {
+export async function readGithub(
+  snapshot: GithubSnapshot,
+  { repositoryRoot }: { repositoryRoot?: string } = {},
+) {
   const directory = await mkdtemp(join(tmpdir(), 'agentweave-github-'))
   try {
     await git(['init', '--bare', '--template='], { cwd: directory })
@@ -302,7 +357,8 @@ export async function readGithub(snapshot: GithubSnapshot) {
       ],
       { cwd: directory },
     )
-    const scope = selectedScope(snapshot)
+    const externalAdapters = await loadExternalAdapters(repositoryRoot)
+    const scope = selectedScope(snapshot, externalAdapters)
     const path = scope.exact ?? scope.directory
     const tree = await git(
       [
@@ -344,6 +400,7 @@ export async function readGithub(snapshot: GithubSnapshot) {
       scope.name,
       scope.only,
       warnings,
+      externalAdapters,
     )
     for (const resource of resources) {
       const path = unsupported.find(

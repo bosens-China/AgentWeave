@@ -12,11 +12,12 @@ import { resourceDescription } from '../central/resource-description.js'
 import type { PluginEntry } from './types.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { hasRuntimePluginDriver } from './external.js'
 import { actualPath, fingerprint, keyOf } from './files.js'
 import { readInstructions } from './instructions.js'
 import { readMcp } from './mcp.js'
 import { readPlugins } from './plugins.js'
-import { isCodexBuiltinMcp } from './codex-builtin-mcp.js'
+import { matchBuiltinMcpRule } from './builtin-rules.js'
 import { readSkills } from './skills.js'
 import { resolveTargets, targetFor } from './targets.js'
 
@@ -28,15 +29,31 @@ function issueReason(error: unknown): string {
   return errorMessage(error)
 }
 
-export async function listTargets({ home = homedir() } = {}): Promise<
-  Target[]
-> {
-  const targets = await resolveTargets({ home })
+export async function listTargets({
+  home = homedir(),
+  repositoryRoot,
+}: { home?: string; repositoryRoot?: string } = {}): Promise<Target[]> {
+  const targets = await resolveTargets({ home, repositoryRoot })
   return targets.map(
-    ({ id, name, detected, kinds, mcpTransports, instructionsPaths }) => ({
+    ({
       id,
       name,
       detected,
+      builtin,
+      pluginSupport,
+      usesSharedSkills,
+      adapterConfig,
+      kinds,
+      mcpTransports,
+      instructionsPaths,
+    }) => ({
+      id,
+      name,
+      detected,
+      builtin,
+      pluginSupport,
+      usesSharedSkills,
+      ...(adapterConfig && { adapterConfig }),
       kinds,
       deliveryKinds: [...new Set<ResourceKind>([...kinds, 'plugin'])],
       mcpTransports,
@@ -58,9 +75,10 @@ export type ScanSource = {
 
 export async function scanTargets({
   home = homedir(),
+  repositoryRoot,
   targetIds,
-}: { home?: string; targetIds?: string[] } = {}) {
-  const targets = await resolveTargets({ home })
+}: { home?: string; repositoryRoot?: string; targetIds?: string[] } = {}) {
+  const targets = await resolveTargets({ home, repositoryRoot })
   const selected = (
     targetIds
       ? [...new Set(targetIds)].map((id) => targetFor(targets, id))
@@ -189,7 +207,7 @@ export async function scanTargets({
           }
         }
       }
-      if (target.plugin)
+      if (target.plugin || hasRuntimePluginDriver(target.pluginDriver))
         await scan(
           'plugin',
           () => readPlugins(target, { validate: true }),
@@ -212,8 +230,8 @@ export async function scanTargets({
             if (effective) add(effective)
           },
         )
-      for (const location of [target.mcp, target.legacyMcp]) {
-        if (!location) continue
+      if (target.mcp) {
+        const location = target.mcp
         await scan(
           'mcp',
           () => readMcp(target, location),
@@ -221,10 +239,12 @@ export async function scanTargets({
             entries.forEach((entry) =>
               add({
                 ...entry,
-                ...(target.id === 'codex' &&
-                  isCodexBuiltinMcp(entry.resource, builtinPlugins) && {
-                    managedBy: 'builtin' as const,
-                  }),
+                ...(matchBuiltinMcpRule(entry.resource, {
+                  targetId: target.id,
+                  builtinPlugins,
+                }) && {
+                  managedBy: 'builtin' as const,
+                }),
               }),
             )
             for (const { id: mcpId, reason, warning } of invalidEntries) {
@@ -250,7 +270,14 @@ export async function scanTargets({
           location.path,
         )
       }
-      for (const directory of [target.skills, ...target.sharedSkills]) {
+      const skillDirectories = [
+        ...new Set([
+          target.skills,
+          ...(target.privateSkills ? [target.privateSkills] : []),
+          ...target.sharedSkills,
+        ]),
+      ]
+      for (const directory of skillDirectories) {
         await scan(
           'skill',
           () => readSkills(directory, target),
@@ -265,38 +292,62 @@ export async function scanTargets({
   )
   const all: Candidate[] = []
   const physical = new Map<string, Candidate>()
-  for (const section of sections) {
-    const sources = new Map(section.sources.map((s) => [s.id, s]))
-    for (const candidate of section.candidates) {
-      const source = sources.get(candidate.id)!
-      const path = await actualPath(source.path)
-      const { tags, ...payload } = candidate.resource
-      // An MCP configuration can contain several services. Different native
-      // interpretations and protected installs retain separate identities.
-      const content =
-        payload.kind === 'skill'
-          ? (source.physicalHash ??
-            fingerprint({ files: payload.files, modes: payload.modes ?? {} }))
-          : [payload, candidate.builtin ?? false]
-      const id = fingerprint([path, content])
-      source.id = id
-      const previous = physical.get(id)
-      if (previous) {
-        if (!previous.readers!.includes(candidate.targetId)) {
-          previous.readers!.push(candidate.targetId)
-          previous.resource.tags = [
-            ...new Set([...(previous.resource.tags ?? []), ...(tags ?? [])]),
-          ]
-        }
-      } else {
-        Object.assign(candidate, {
-          id,
-          physicalPath: path,
-          readers: [candidate.targetId],
-        })
-        physical.set(id, candidate)
-        all.push(candidate)
+  const dedupOrder = (candidate: Candidate) =>
+    candidate.resource.kind === 'plugin' &&
+    candidate.resource.format === 'portable'
+      ? 0
+      : 1
+  const flatItems = sections
+    .flatMap((section) => {
+      const sourceMap = new Map(section.sources.map((s) => [s.id, s]))
+      return section.candidates.map((candidate) => ({
+        candidate,
+        source: sourceMap.get(candidate.id)!,
+      }))
+    })
+    .sort((a, b) => dedupOrder(a.candidate) - dedupOrder(b.candidate))
+
+  for (const { candidate, source } of flatItems) {
+    const path = await actualPath(source.path)
+    const { tags, ...payload } = candidate.resource
+    // An MCP configuration can contain several services. Different native
+    // interpretations and protected installs retain separate identities.
+    const content =
+      payload.kind === 'skill'
+        ? (source.physicalHash ??
+          fingerprint({ files: payload.files, modes: payload.modes ?? {} }))
+        : [payload, candidate.builtin ?? false]
+    const id = fingerprint([path, content])
+    source.id = id
+    const previous =
+      physical.get(id) ??
+      (!candidate.builtin
+        ? all.find(
+            (existing) =>
+              !existing.builtin &&
+              !existing.readers?.includes(candidate.targetId) &&
+              existing.resource.kind === candidate.resource.kind &&
+              existing.resource.id.normalize('NFC').toLowerCase() ===
+                candidate.resource.id.normalize('NFC').toLowerCase() &&
+              sameContent(existing.resource, candidate.resource),
+          )
+        : undefined)
+    if (previous) {
+      source.id = previous.id
+      if (!previous.readers!.includes(candidate.targetId)) {
+        previous.readers!.push(candidate.targetId)
+        previous.resource.tags = [
+          ...new Set([...(previous.resource.tags ?? []), ...(tags ?? [])]),
+        ]
       }
+    } else {
+      Object.assign(candidate, {
+        id,
+        physicalPath: path,
+        readers: [candidate.targetId],
+      })
+      physical.set(id, candidate)
+      all.push(candidate)
     }
   }
   const order = { plugin: 0, instructions: 1, mcp: 2, skill: 3 }

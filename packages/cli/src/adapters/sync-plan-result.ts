@@ -4,12 +4,11 @@ import type {
   SyncChange,
   SyncNotice,
 } from '@agentweave/protocol'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { describeDelivery } from './plugin-delivery.js'
 import { runtimeTree } from './plugin-runtime.js'
-import { fingerprint, keyOf, optional, pathState, readTree } from './files.js'
+import { fingerprint, keyOf, pathState, readTree } from './files.js'
 import type { openComponentLedger } from './component-ledger.js'
+import type { SharedSkillsLedger } from './shared-skills-ledger.js'
 import type {
   FileOperation,
   NativeTarget,
@@ -23,6 +22,7 @@ export async function finishSyncPlan({
   targetId,
   target,
   ledger,
+  sharedLedger,
   kinds,
   syncKinds,
   requestedPlugins,
@@ -31,7 +31,6 @@ export async function finishSyncPlan({
   cleanShared,
   cleanDuplicates,
   preferred,
-  removePiOverride,
   runtimeTrees,
   activeRuntime,
   operations,
@@ -55,6 +54,7 @@ export async function finishSyncPlan({
   targetId: string
   target: NativeTarget
   ledger: Awaited<ReturnType<typeof openComponentLedger>>
+  sharedLedger: SharedSkillsLedger
   kinds: ResourceKind[]
   syncKinds: ResourceKind[]
   requestedPlugins: Resource[]
@@ -63,7 +63,6 @@ export async function finishSyncPlan({
   cleanShared: boolean
   cleanDuplicates: boolean
   preferred: Set<string>
-  removePiOverride: boolean
   runtimeTrees: Map<string, Resource>
   activeRuntime: Set<string>
   operations: FileOperation[]
@@ -109,6 +108,8 @@ export async function finishSyncPlan({
   }
   const ledgerWrite = ledger.operation()
   if (ledgerWrite) operations.push(ledgerWrite)
+  const sharedLedgerWrite = sharedLedger.operation()
+  if (sharedLedgerWrite) operations.push(sharedLedgerWrite)
   const clearPending =
     target.plugin &&
     kinds.includes('plugin') &&
@@ -118,34 +119,7 @@ export async function finishSyncPlan({
       ([key, entry]) => ledger.records.get(key)?.hash === entry.hash,
     )
   if (clearPending) operations.push(await ledger.clearPending())
-  const tracking = Boolean(ledgerWrite || clearPending)
-  let piOverridePath: string | undefined
-  if (target.id === 'pi' && syncKinds.includes('instructions')) {
-    const path = join(target.root, 'AGENTS.override.md')
-    const bytes = await optional(readFile, path)
-    if (bytes !== null) {
-      piOverridePath = path
-      if (removePiOverride) {
-        changes.push({
-          action: 'delete',
-          kind: 'instructions',
-          key: 'instructions:pi-override',
-          name: 'Pi 自定义指令 AGENTS.override.md',
-          path,
-          contentHash: fingerprint(bytes.toString('base64')),
-        })
-        operations.push({
-          path,
-          expected: await pathState(path),
-          beforeFingerprint: fingerprint(bytes.toString('utf8')),
-        })
-      } else {
-        warnings.push(
-          `Pi 优先读取 ${path}，分发到 AGENTS.md 的指令可能不生效。该文件默认保留，可选择删除。`,
-        )
-      }
-    }
-  }
+  const tracking = Boolean(ledgerWrite || sharedLedgerWrite || clearPending)
   const affectedTargets = [
     ...new Set(
       changes.length
@@ -200,7 +174,6 @@ export async function finishSyncPlan({
       notices,
       warnings: [...new Set([...messages, ...advisoryWarnings])],
       affectedTargets,
-      ...(piOverridePath && { piOverridePath }),
       revision,
     },
   }

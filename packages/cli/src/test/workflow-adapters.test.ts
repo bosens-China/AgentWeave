@@ -5,24 +5,34 @@ import { previewSync } from '../adapters/index.js'
 import { installFixtureAgents } from './installed-fixture.js'
 import { fixture, writeSkill } from './workflow-fixture.js'
 
-test('detects and syncs Skills through all thirteen user-level adapters', async () => {
+test('detects and syncs Skills through all four built-in adapters plus a JSON external adapter', async () => {
   const { home, service } = await fixture()
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'opencode',
+      name: 'OpenCode',
+      root: '~/.config/opencode',
+      skills: '~/.config/opencode/skills',
+      flatSkills: true,
+      instructions: '~/.config/opencode/AGENTS.md',
+      mcp: {
+        path: '~/.config/opencode/opencode.json',
+        key: 'mcp',
+        format: 'jsonc',
+        variant: 'opencode',
+      },
+    },
+  })
+  await mkdir(join(home, '.config/opencode'), { recursive: true })
+  await mkdir(join(home, '.codex'), { recursive: true })
+
   const paths = {
     codex: '.agents/skills',
     claude: '.claude/skills',
-    pi: '.pi/agent/skills',
-    opencode: '.config/opencode/skills',
-    cursor: '.cursor/skills',
+    cursor: '.agents/skills',
     antigravity: '.gemini/config/skills',
-    cline: '.cline/skills',
-    windsurf: '.codeium/windsurf/skills',
-    qwen: '.qwen/skills',
-    openclaw: '.openclaw/skills',
-    kiro: '.kiro/skills',
-    copilot: '.copilot/skills',
-    'kimi-code': '.kimi-code/skills',
+    opencode: '.config/opencode/skills',
   }
-  await mkdir(join(home, '.codex'))
   const skillText =
     '---\nname: common\ndescription: Shared fixture\n---\nVerify this result.\n'
   await service.run('save-resource', {
@@ -33,27 +43,27 @@ test('detects and syncs Skills through all thirteen user-level adapters', async 
       files: { 'SKILL.md': Buffer.from(skillText).toString('base64') },
     },
   })
-  await installFixtureAgents(home, ...Object.keys(paths))
+  await installFixtureAgents(home, 'codex', 'claude', 'cursor', 'antigravity')
   for (const [targetId, directory] of Object.entries(paths)) {
-    await writeSkill(home, directory, 'first-scan', 'Source version')
+    await writeSkill(
+      home,
+      directory,
+      `first-scan-${targetId}`,
+      'Source version',
+    )
     const scan = await service.run('scan', { targetIds: [targetId] })
     expect(
       scan.candidates.some(
         ({ resource }) =>
-          resource.id === 'first-scan' && resource.kind === 'skill',
+          resource.id === `first-scan-${targetId}` && resource.kind === 'skill',
       ),
       targetId,
     ).toBe(true)
     const selection = { targetId, kinds: ['skill'], keys: ['skill:common'] }
     const plan = await service.run('preview-sync', selection)
-    const provided = plan.sharedSkills?.['skill:common']
-    expect(plan.changes, targetId).toHaveLength(provided ? 0 : 1)
     await service.run('apply-sync', { ...selection, revision: plan.revision })
     expect(
-      await readFile(
-        join(provided ?? join(home, directory, 'common'), 'SKILL.md'),
-        'utf8',
-      ),
+      await readFile(join(home, directory, 'common', 'SKILL.md'), 'utf8'),
     ).toBe(skillText)
     expect(
       (await service.run('preview-sync', selection)).changes,
@@ -62,11 +72,24 @@ test('detects and syncs Skills through all thirteen user-level adapters', async 
   }
   expect(
     (await service.run('overview')).targets.filter(({ detected }) => detected),
-  ).toHaveLength(13)
+  ).toHaveLength(5)
 })
 
-test('translates portable MCP entries and preserves adjacent target configuration', async () => {
+test('translates portable MCP entries and preserves adjacent target configuration via external adapter', async () => {
   const { home, service } = await fixture()
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'opencode',
+      name: 'OpenCode',
+      root: '~/.config/opencode',
+      mcp: {
+        path: '~/.config/opencode/opencode.json',
+        key: 'mcp',
+        format: 'jsonc',
+        variant: 'opencode',
+      },
+    },
+  })
   const targetDir = join(home, '.config', 'opencode')
   await mkdir(targetDir, { recursive: true })
   const path = join(targetDir, 'opencode.json')
@@ -173,8 +196,16 @@ test('applies the same MCP validation at creation, editing and distribution', as
   )
 })
 
-test('keeps quoted YAML keys when importing a flat Skill', async () => {
+test('keeps quoted YAML keys when importing a flat Skill via external adapter', async () => {
   const { home, service } = await fixture()
+  await service.run('save-adapter', {
+    adapter: {
+      id: 'opencode',
+      name: 'OpenCode',
+      root: '~/.config/opencode',
+      flatSkills: true,
+    },
+  })
   const directory = join(home, '.config/opencode/skills')
   await mkdir(directory, { recursive: true })
   const text =
@@ -257,19 +288,23 @@ test('creates local resources and converts new MCP connections for targets', asy
   expect(installed).toContain(
     'description: "Check code: correctness and tests."\n---\n\n    Preserve',
   )
-  const qwenScope = { targetId: 'qwen', kinds: ['mcp'] }
-  const qwen = await service.run('preview-sync', qwenScope)
-  expect(qwen.warnings).toEqual([])
-  await service.run('apply-sync', { ...qwenScope, revision: qwen.revision })
-  expect(
-    JSON.parse(await readFile(join(home, '.qwen/settings.json'), 'utf8'))
-      .mcpServers,
-  ).toEqual({
-    command: { command: 'node', args: ['server.js'] },
-    legacy: { url: 'https://example.org/sse' },
-    remote: { httpUrl: 'https://example.org/mcp' },
+  const claudeMcpScope = { targetId: 'claude', kinds: ['mcp'] }
+  const claudeMcp = await service.run('preview-sync', claudeMcpScope)
+  expect(claudeMcp.warnings).toEqual([])
+  await service.run('apply-sync', {
+    ...claudeMcpScope,
+    revision: claudeMcp.revision,
   })
-  expect((await service.run('preview-sync', qwenScope)).changes).toEqual([])
+  expect(
+    JSON.parse(await readFile(join(home, '.claude.json'), 'utf8')).mcpServers,
+  ).toMatchObject({
+    command: { command: 'node', args: ['server.js'] },
+    legacy: { type: 'sse', url: 'https://example.org/sse' },
+    remote: { type: 'http', url: 'https://example.org/mcp' },
+  })
+  expect((await service.run('preview-sync', claudeMcpScope)).changes).toEqual(
+    [],
+  )
   const codex = await service.run('preview-sync', {
     targetId: 'codex',
     kinds: ['mcp'],
@@ -281,7 +316,7 @@ test('creates local resources and converts new MCP connections for targets', asy
   ])
 })
 
-test('imports AGENTS.md and installs the same instructions under the native target name', async () => {
+test('imports AGENTS.md and installs fenced block under native target name', async () => {
   const { home, service } = await fixture()
   await mkdir(join(home, '.codex'))
   const instructions = '# Team rules\n\nKeep changes focused.\n'
@@ -301,11 +336,11 @@ test('imports AGENTS.md and installs the same instructions under the native targ
   ])
   await service.run('apply-sync', { ...scope, revision: plan.revision })
   expect(await readFile(join(home, '.claude', 'CLAUDE.md'), 'utf8')).toBe(
-    instructions,
+    '<!-- agentweave:start -->\n# Team rules\n\nKeep changes focused.\n<!-- agentweave:end -->\n',
   )
 })
 
-test('syncs the active Codex instructions and previews clearing both fallback paths', async () => {
+test('syncs the active Codex instructions via fenced block and removes only the managed block on clear', async () => {
   const { home, service } = await fixture()
   await mkdir(join(home, '.codex'))
   const fallback = join(home, '.codex/AGENTS.md')
@@ -327,14 +362,30 @@ test('syncs the active Codex instructions and previews clearing both fallback pa
     ['overwrite', override],
   ])
   await service.run('apply-sync', { ...scope, revision: plan.revision })
-  expect(await readFile(override, 'utf8')).toBe('Central rules\n')
+  expect(await readFile(override, 'utf8')).toBe(
+    'Override rules\n<!-- agentweave:start -->\nCentral rules\n<!-- agentweave:end -->\n',
+  )
   expect(await readFile(fallback, 'utf8')).toBe('Fallback rules\n')
-  await service.run('delete-resource', { key: 'instructions:team' })
-  const cleanup = await service.run('preview-sync', scope)
-  expect(cleanup.changes.map(({ action, path }) => [action, path])).toEqual([
-    ['delete', override],
-    ['delete', fallback],
-  ])
-  await service.run('apply-sync', { ...scope, revision: cleanup.revision })
-  expect((await scan()).candidates).toEqual([])
+  const overview = await service.run('overview', { checkDrift: false })
+  const rule = overview.resources.find(({ kind }) => kind === 'instructions')!
+  await service.run('save-resource', {
+    resource: { ...rule, text: '' },
+    replace: true,
+    revision: overview.resourceRevisions['instructions:team'],
+  })
+  const cleanupScope = {
+    ...scope,
+    mode: 'selected',
+    keys: ['instructions:team'],
+  }
+  const cleanup = await service.run('preview-sync', cleanupScope)
+  expect(
+    cleanup.changes.map(({ action, path, key }) => [action, path, key]),
+  ).toEqual([['overwrite', override, 'instructions:team']])
+  await service.run('apply-sync', {
+    ...cleanupScope,
+    revision: cleanup.revision,
+  })
+  expect(await readFile(override, 'utf8')).toBe('Override rules\n')
+  expect(await readFile(fallback, 'utf8')).toBe('Fallback rules\n')
 })

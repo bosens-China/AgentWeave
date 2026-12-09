@@ -1,4 +1,10 @@
-import type { PluginFormat, Resource } from '@agentweave/protocol'
+import { AGENTWEAVE_CONFIG_FILES } from '@agentweave/core'
+import type {
+  ExternalMcpVariant,
+  ExternalPluginSpec,
+  PluginFormat,
+  Resource,
+} from '@agentweave/protocol'
 import type { Tree } from '../adapters/types.js'
 import { errorMessage } from '../errors.js'
 import { posix } from 'node:path'
@@ -10,13 +16,9 @@ export { discoverResources, readPlugin } from './plugin-discover.js'
 
 export const nativeManifests = {
   codex: ['.codex-plugin/plugin.json'],
-  copilot: ['.plugin/plugin.json', '.github/plugin/plugin.json'],
   claude: ['.claude-plugin/plugin.json'],
   cursor: ['.cursor-plugin/plugin.json'],
-  antigravity: [
-    '.antigravity-plugin/plugin.json',
-    '.gemini-plugin/plugin.json',
-  ],
+  antigravity: ['plugin.json'],
 }
 export const nativeManifestPaths = Object.values(nativeManifests).flat()
 const portableSchema =
@@ -105,14 +107,18 @@ export function findSkills(
 
 export function mcpResources(
   document: Record<string, unknown>,
-  format?: PluginFormat,
+  format?: PluginFormat | ExternalMcpVariant,
   onInvalid?: (message: string) => void,
+  sectionKey?: string,
 ): Resource[] {
-  const servers = Object.hasOwn(document, 'mcpServers')
-    ? document.mcpServers
-    : Object.hasOwn(document, 'mcp_servers')
-      ? document.mcp_servers
-      : document
+  const servers =
+    sectionKey && Object.hasOwn(document, sectionKey)
+      ? document[sectionKey]
+      : Object.hasOwn(document, 'mcpServers')
+        ? document.mcpServers
+        : Object.hasOwn(document, 'mcp_servers')
+          ? document.mcp_servers
+          : document
   if (!objectRecord(servers)) throw new Error('MCP 配置必须包含服务器对象')
   const resources: Resource[] = []
   for (const [id, value] of Object.entries(servers)) {
@@ -120,7 +126,8 @@ export function mcpResources(
       if (!validResourceId(id) || !objectRecord(value))
         throw new Error('需要有效的名称和配置对象')
       const config = decodeServer(value, {
-        id: format === 'portable' ? '' : (format ?? ''),
+        id:
+          format === 'portable' || format === 'standard' ? '' : (format ?? ''),
         name: 'MCP',
         mcp: { variant: format ?? 'portable' },
       })
@@ -167,31 +174,61 @@ function pluginMcp(
 function readManifest(
   files: Tree['files'],
   preferredFormat?: PluginFormat,
+  extraPrivateDirs?: ReadonlySet<string>,
 ): { manifest: Record<string, unknown>; format: PluginFormat } | null {
   const root = jsonAt(files, 'plugin.json')
   if (typeof root?.$schema === 'string' && portableSchema.test(root.$schema))
     return { manifest: root, format: 'portable' }
+  const hasNativeAntigravityMarker =
+    Object.hasOwn(files, 'mcp_config.json') ||
+    Object.hasOwn(files, 'rules/AGENTS.md')
+  const hasStandardMarker = Object.keys(files).some((path) => {
+    if (
+      AGENTWEAVE_CONFIG_FILES.some((cfg) => path === cfg) ||
+      path === 'mcp.json' ||
+      path.startsWith('agents/') ||
+      (path.startsWith('rules/') && path !== 'rules/AGENTS.md') ||
+      /^\.(codex|claude|cursor|antigravity)\//.test(path)
+    ) {
+      return true
+    }
+    if (extraPrivateDirs?.size && path.includes('/')) {
+      return extraPrivateDirs.has(path.split('/')[0])
+    }
+    return false
+  })
+  const hasSkills = Object.keys(files).some((path) =>
+    path.startsWith('skills/'),
+  )
+  if (
+    (!preferredFormat || preferredFormat === 'portable') &&
+    root &&
+    validResourceId(root.name) &&
+    (hasStandardMarker || (hasSkills && !hasNativeAntigravityMarker))
+  ) {
+    return { manifest: root, format: 'portable' }
+  }
   const formats = preferredFormat
     ? [preferredFormat]
     : (Object.keys(nativeManifests) as (keyof typeof nativeManifests)[])
   for (const format of formats) {
-    if (format === 'pi' || format === 'portable') continue
+    if (format === 'portable') continue
+    if (
+      format === 'antigravity' &&
+      !preferredFormat &&
+      !hasNativeAntigravityMarker &&
+      !hasSkills
+    ) {
+      // Avoid swallowing arbitrary root plugin.json files belonging to external adapters.
+      continue
+    }
     for (const path of nativeManifests[format]) {
       const manifest = jsonAt(files, path)
       if (manifest) return { manifest, format }
     }
   }
-  if (preferredFormat === 'copilot' && files['.claude-plugin/plugin.json'])
-    return {
-      manifest: jsonAt(files, '.claude-plugin/plugin.json')!,
-      format: 'claude',
-    }
-  if (
-    (preferredFormat === 'copilot' || preferredFormat === 'antigravity') &&
-    root &&
-    validResourceId(root.name)
-  )
-    return { manifest: root, format: preferredFormat }
+  if (preferredFormat === 'antigravity' && root && validResourceId(root.name))
+    return { manifest: root, format: 'antigravity' }
   return null
 }
 
@@ -205,12 +242,14 @@ function unsupportedComponents(
     'hooks',
     'apps',
     'agents',
+    'rules',
     'commands',
     'lspServers',
     'outputStyles',
     'monitors',
   ]
   const defaults: Record<string, string> = {
+    hooks: 'hooks.json',
     apps: '.app.json',
     lspServers: '.lsp.json',
   }
@@ -231,8 +270,9 @@ export function pluginFromFiles(
   modes: Record<string, number> = {},
   expectedFormat?: PluginFormat,
   validate = false,
+  extraPrivateDirs?: ReadonlySet<string>,
 ): Resource | null {
-  const result = readManifest(files, expectedFormat)
+  const result = readManifest(files, expectedFormat, extraPrivateDirs)
   if (!result) return null
   const { manifest, format } = result
   if (!validResourceId(manifest.name))
@@ -279,9 +319,11 @@ export function pluginFromFiles(
   const mcp =
     format === 'portable'
       ? 'mcp.json'
-      : manifest.mcpServers === undefined
-        ? '.mcp.json'
-        : manifest.mcpServers
+      : format === 'antigravity'
+        ? (manifest.mcpServers ?? 'mcp_config.json')
+        : manifest.mcpServers === undefined
+          ? '.mcp.json'
+          : manifest.mcpServers
   for (const server of pluginMcp(
     files,
     mcp,
@@ -290,17 +332,6 @@ export function pluginFromFiles(
     format !== 'portable' && Object.hasOwn(manifest, 'mcpServers'),
   ))
     components.set(`mcp:${server.id}`, server)
-  if (Object.hasOwn(files, 'AGENTS.md')) {
-    components.set('instructions:agents', {
-      kind: 'instructions',
-      id: 'agents',
-      name: 'AGENTS.md',
-      text: validate
-        ? utf8Text(Buffer.from(files['AGENTS.md'], 'base64'))
-        : toText(files['AGENTS.md']),
-      ...(validate && { sourcePath: 'AGENTS.md' }),
-    })
-  }
   const plugin: Resource = {
     kind: 'plugin',
     id: manifest.name,
@@ -309,6 +340,53 @@ export function pluginFromFiles(
     files,
     components: [...components.values()],
     unsupported: unsupportedComponents(files, manifest, extension),
+  }
+  if (Object.keys(modes).length) plugin.modes = modes
+  return plugin
+}
+
+export function pluginFromFilesWithSpec(
+  files: Tree['files'],
+  modes: Record<string, number> = {},
+  spec: ExternalPluginSpec,
+  validate = false,
+): Resource | null {
+  const manifestPath = spec.manifestPath ?? 'plugin.json'
+  const manifest = jsonAt(files, manifestPath)
+  if (!manifest) return null
+  if (!validResourceId(manifest.name))
+    throw new Error('插件清单需要有效的 name')
+  const components = new Map<string, Resource>()
+  for (const { directory, resource } of findSkills(files, modes, 'skills')) {
+    components.set(
+      `skill:${resource.id}`,
+      validate
+        ? {
+            ...resource,
+            sourcePath: posix.join('skills', directory, 'SKILL.md'),
+          }
+        : resource,
+    )
+  }
+  const mcpPath = spec.mcpPath ?? 'mcp.json'
+  const mcpFormat: PluginFormat =
+    spec.mcpVariant === 'claude' ||
+    spec.mcpVariant === 'cursor' ||
+    spec.mcpVariant === 'antigravity' ||
+    spec.mcpVariant === 'codex'
+      ? spec.mcpVariant
+      : 'portable'
+  for (const server of pluginMcp(files, mcpPath, mcpFormat, validate, false)) {
+    components.set(`mcp:${server.id}`, server)
+  }
+  const plugin: Resource = {
+    kind: 'plugin',
+    id: manifest.name,
+    name: manifest.name,
+    format: 'portable',
+    files,
+    components: [...components.values()],
+    unsupported: unsupportedComponents(files, manifest, manifest),
   }
   if (Object.keys(modes).length) plugin.modes = modes
   return plugin

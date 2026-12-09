@@ -10,6 +10,7 @@ import {
   readTree,
   validFilePath,
 } from '../adapters/files.js'
+import { loadExternalAdapters } from '../adapters/external.js'
 import { discoverResources } from './plugin.js'
 import { sameContent, normalizeResource } from './resource.js'
 import { utf8Text } from './validation.js'
@@ -61,12 +62,14 @@ export async function readNpmBundle(from: string, root: string) {
   })
   const warnings: string[] = []
   const resources = new Map<string, Resource>()
+  const externalAdapters = await loadExternalAdapters(root)
   const discovered = discoverResources(
     tree.files,
     tree.modes ?? {},
     packageSlug,
     undefined,
     warnings,
+    externalAdapters,
   )
   let runtime: string | undefined
   function adapt(resource: Resource) {

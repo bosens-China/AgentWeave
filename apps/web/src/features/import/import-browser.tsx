@@ -1,16 +1,15 @@
 import { useState } from 'react'
+import { resourcesMatch } from '@agentweave/protocol'
 import type { ResourceKind, Scan, Scope, Selection } from '@agentweave/protocol'
-import { Card, Input, Segmented, Switch } from 'antd'
+import { Card, Input, Segmented } from 'antd'
 import { SearchOutlined } from '@ant-design/icons'
 import { resourceKinds, useConfirmDiscard } from '../../lib/resource-kinds'
-import { ImportPlatformSidebar } from './import-platform-sidebar'
 import { ImportSourceDrawer } from './import-source-drawer'
 import {
   buildFlatImportRows,
   countImportKinds,
-  candidateLabels,
-  isCollapsibleDuplicate,
   isInRepository,
+  toggleMergedRowSelection,
   type ImportFilter,
 } from './import-selection'
 import { LocalImportList } from './local-import-list'
@@ -26,6 +25,7 @@ export function ImportBrowser({
   chosen,
   setChosen,
   onImport,
+  onOverwriteCandidate,
   onScan,
   onDirtyChange,
   onRestore,
@@ -38,6 +38,7 @@ export function ImportBrowser({
   chosen: Selection[]
   setChosen: (value: Selection[]) => void
   onImport: (kind: ResourceKind, selections: Selection[]) => void
+  onOverwriteCandidate: (candidateId: string, kind: ResourceKind) => void
   onScan: (scan: Scan) => void
   onDirtyChange: (dirty: boolean) => void
   onRestore: (scope: Scope) => void
@@ -45,12 +46,8 @@ export function ImportBrowser({
   const confirmDiscard = useConfirmDiscard()
   const totalCounts = countImportKinds(scan)
 
-  const [selectedTarget, setSelectedTarget] = useState<string | null>(null)
-  const [filter, setFilter] = useState<ImportFilter>('all')
+  const [filter, setFilter] = useState<ImportFilter>('importable')
   const [query, setQuery] = useState('')
-  const [hideDuplicates, setHideDuplicates] = useState(true)
-  const [hideInRepo, setHideInRepo] = useState(true)
-  const [hideBuiltin, setHideBuiltin] = useState(true)
 
   const {
     active,
@@ -81,86 +78,28 @@ export function ImportBrowser({
   const issueById = new Map(scan.issues.map((item) => [item.id, item]))
   const targetNames = new Map(scan.targets.map(({ id, name }) => [id, name]))
 
-  const kindCandidates = scan.candidates.filter(
-    ({ resource }) => resource.kind === kind,
-  )
   const kindIssues = scan.issues.filter((item) => item.kind === kind)
   const kindRemoved = scan.localChanges.removed.filter(
     (item) => item.kind === kind,
   )
 
-  const platforms = scan.targets.map((target) => {
-    const entries = kindCandidates.filter(
-      (item) =>
-        item.readers?.includes(target.id) || item.targetId === target.id,
-    )
-    const issuesCount = kindIssues.filter(
-      ({ targetId }) => targetId === target.id,
-    ).length
-    const removedCount = kindRemoved.filter(
-      ({ targetId }) => targetId === target.id,
-    ).length
-    const inRepoCount = entries.filter(isInRepository).length
-    const importableCount = entries.length - inRepoCount
-    const selectedCount = entries.filter(
-      (item) => !isInRepository(item) && selectedSet.has(item.id),
-    ).length
-    const total = entries.length + issuesCount + removedCount
-    return {
-      ...target,
-      total,
-      inRepoCount,
-      importableCount,
-      selectedCount,
-    }
-  })
-
-  const activeTargetId =
-    selectedTarget === '__all__'
-      ? null
-      : selectedTarget && platforms.some(({ id }) => id === selectedTarget)
-        ? selectedTarget
-        : ((platforms.find(({ total }) => total > 0) ?? platforms[0])?.id ??
-          null)
-
-  const scopedCandidates = kindCandidates.filter(
-    (item) =>
-      !activeTargetId ||
-      item.readers?.includes(activeTargetId) ||
-      item.targetId === activeTargetId,
-  )
-  const scopedIssues = kindIssues.filter(
-    ({ targetId }) => !activeTargetId || targetId === activeTargetId,
-  )
-  const scopedRemoved = kindRemoved.filter(
-    ({ targetId }) => !activeTargetId || targetId === activeTargetId,
-  )
-  const totalDuplicatesInScope = scopedCandidates.filter((item) =>
-    isCollapsibleDuplicate(candidateLabels(item, scan.candidates, chosen)),
-  ).length
-  const totalBuiltinInScope =
-    scopedCandidates.filter((item) => item.builtin).length +
-    scopedIssues.filter((item) => item.builtin).length
-
-  const { rows, visibleCandidates, labels, hiddenDuplicateCount } =
+  const { rows, visibleCandidateRows, mergedCandidates, labels } =
     buildFlatImportRows({
       scan,
       kind,
-      targetId: activeTargetId,
       filter,
       query,
-      hideDuplicates,
-      hideInRepo,
-      hideBuiltin,
       chosen,
     })
 
-  const reviewableIds = rows
-    .filter(
-      (row) =>
-        row.type === 'candidate' || (row.type === 'issue' && row.item.editable),
-    )
-    .map((row) => row.key)
+  const reviewableIds = rows.flatMap((row) => {
+    if (row.type === 'conflict-group') {
+      return row.children.map((child) => child.key)
+    }
+    if (row.type === 'candidate' || (row.type === 'issue' && row.item.editable))
+      return [row.key]
+    return []
+  })
   const activeReviewIndex = active ? reviewableIds.indexOf(active) : -1
 
   async function switchKind(next: ResourceKind) {
@@ -168,15 +107,8 @@ export function ImportBrowser({
     if (!(await guardDiscard())) return
     closePreview()
     onKindChange(next)
-    setFilter('all')
+    setFilter('importable')
     setQuery('')
-  }
-
-  async function selectPlatform(next: string) {
-    if (!(await guardDiscard())) return
-    closePreview()
-    setSelectedTarget(next)
-    setFilter('all')
   }
 
   const kindChosen = chosen.filter(({ id }) => {
@@ -189,32 +121,47 @@ export function ImportBrowser({
   })
   const kindLabel = resourceKinds[kind].label
 
-  const importableCount = scopedCandidates.filter(
-    (item) => !isInRepository(item),
-  ).length
-  const inRepoCount = scopedCandidates.length - importableCount
-  const addedCount = scopedCandidates.filter(
-    ({ localChange }) => localChange === 'added',
-  ).length
-  const updatedCount = scopedCandidates.filter(
-    ({ localChange }) => localChange === 'updated',
-  ).length
+  const countLogical = (list: typeof mergedCandidates) => {
+    const groups: typeof mergedCandidates = []
+    for (const row of list) {
+      if (
+        !groups.some((existing) =>
+          resourcesMatch(existing.item.resource, row.item.resource),
+        )
+      )
+        groups.push(row)
+    }
+    return groups.length
+  }
 
-  const actionableIssuesCount = scopedIssues.filter(
+  const inRepoCount = countLogical(
+    mergedCandidates.filter((row) => isInRepository(row.item)),
+  )
+  const importableCount = countLogical(
+    mergedCandidates.filter((row) => !isInRepository(row.item)),
+  )
+  const addedCount = countLogical(
+    mergedCandidates.filter((row) => row.item.localChange === 'added'),
+  )
+  const updatedCount = countLogical(
+    mergedCandidates.filter((row) => row.item.localChange === 'updated'),
+  )
+
+  const actionableIssuesCount = kindIssues.filter(
     (item) => !item.builtin,
   ).length
   const filterOptions: { label: string; value: ImportFilter }[] = [
-    { label: '全部', value: 'all' },
     { label: `可导入 ${importableCount}`, value: 'importable' },
     { label: `已在仓库 ${inRepoCount}`, value: 'inRepo' },
+    { label: '全部', value: 'all' },
     ...(addedCount > 0
       ? [{ label: `新增 ${addedCount}`, value: 'added' as const }]
       : []),
     ...(updatedCount > 0
       ? [{ label: `修改 ${updatedCount}`, value: 'updated' as const }]
       : []),
-    ...(scopedRemoved.length > 0
-      ? [{ label: `已移除 ${scopedRemoved.length}`, value: 'removed' as const }]
+    ...(kindRemoved.length > 0
+      ? [{ label: `已移除 ${kindRemoved.length}`, value: 'removed' as const }]
       : []),
     ...(actionableIssuesCount > 0
       ? [{ label: `需处理 ${actionableIssuesCount}`, value: 'issues' as const }]
@@ -222,20 +169,33 @@ export function ImportBrowser({
   ]
   const effectiveFilter = filterOptions.some(({ value }) => value === filter)
     ? filter
-    : 'all'
+    : 'importable'
 
-  const activeCandidate = active ? candidateById.get(active) : undefined
+  const activeMergedRow = active
+    ? mergedCandidates.find(
+        (row) => row.key === active || row.memberIds.includes(active),
+      )
+    : undefined
+  const activeCandidate =
+    activeMergedRow?.item ?? (active ? candidateById.get(active) : undefined)
   const activeIssue = active ? issueById.get(active) : undefined
   const activeTitle =
     activeCandidate?.resource.name ??
     activeIssue?.name ??
     source?.name ??
     '原文件审阅'
-  const activePlatformName = activeCandidate
-    ? (targetNames.get(activeCandidate.targetId) ?? activeCandidate.targetId)
-    : activeIssue
-      ? (targetNames.get(activeIssue.targetId) ?? activeIssue.targetId)
-      : ''
+  const activePlatformNames = activeMergedRow
+    ? activeMergedRow.platforms.map((id) => targetNames.get(id) ?? id)
+    : activeCandidate
+      ? [targetNames.get(activeCandidate.targetId) ?? activeCandidate.targetId]
+      : activeIssue
+        ? [targetNames.get(activeIssue.targetId) ?? activeIssue.targetId]
+        : []
+  const activeChecked = activeMergedRow
+    ? activeMergedRow.memberIds.some((id) => selectedSet.has(id))
+    : activeCandidate
+      ? selectedSet.has(activeCandidate.id)
+      : false
 
   const busy = loading || saving || importing
 
@@ -257,104 +217,54 @@ export function ImportBrowser({
         onSwitchKind={(next) => void switchKind(next)}
       />
 
-      <div className="grid grid-cols-1 lg:grid-cols-[224px_minmax(0,1fr)] gap-4 flex-1 min-h-0 items-stretch">
-        <ImportPlatformSidebar
-          platforms={platforms}
-          activeTargetId={activeTargetId}
-          loading={loading}
-          busy={busy}
-          totalChosen={kindChosen.length}
-          totalCandidates={kindCandidates.length}
-          onSelect={(targetId) => void selectPlatform(targetId)}
-        />
-
-        <Card
-          styles={{
-            body: {
-              padding: 0,
-              flex: 1,
-              minHeight: 0,
-              display: 'flex',
-              flexDirection: 'column',
-            },
-          }}
-          className="min-w-0 flex flex-col h-auto lg:h-[calc(100vh-236px)] lg:min-h-[380px] lg:max-h-[760px] overflow-hidden"
-        >
-          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-b-solid border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-container)]">
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <Input
-                prefix={<SearchOutlined className="text-muted" />}
-                placeholder="搜索名称或描述"
-                aria-label="搜索资源名称或描述"
-                className="w-52 max-w-full"
-                allowClear
-                value={query}
-                disabled={loading}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <Segmented
-                aria-label={`按状态筛选 ${kindLabel}`}
-                options={filterOptions}
-                value={effectiveFilter}
-                disabled={busy}
-                onChange={(value) => setFilter(value)}
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-4">
-              {inRepoCount > 0 && (
-                <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
-                  <Switch
-                    size="small"
-                    checked={hideInRepo}
-                    disabled={busy}
-                    onChange={setHideInRepo}
-                  />
-                  隐藏已在仓库（{inRepoCount}）
-                </label>
-              )}
-              {totalBuiltinInScope > 0 && (
-                <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
-                  <Switch
-                    size="small"
-                    checked={hideBuiltin}
-                    disabled={busy}
-                    onChange={setHideBuiltin}
-                  />
-                  隐藏内置（{totalBuiltinInScope}）
-                </label>
-              )}
-              {totalDuplicatesInScope > 0 && (
-                <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer select-none">
-                  <Switch
-                    size="small"
-                    checked={hideDuplicates}
-                    disabled={busy}
-                    onChange={setHideDuplicates}
-                  />
-                  隐藏同内容重复（{totalDuplicatesInScope}）
-                </label>
-              )}
-            </div>
+      <Card
+        styles={{
+          body: {
+            padding: 0,
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+          },
+        }}
+        className="min-w-0 flex flex-col flex-1 min-h-0 overflow-hidden"
+      >
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-b-solid border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-container)]">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <Input
+              prefix={<SearchOutlined className="text-muted" />}
+              placeholder="搜索名称、描述或平台"
+              aria-label="搜索资源名称、描述或平台"
+              className="w-56 max-w-full"
+              allowClear
+              value={query}
+              disabled={loading}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <Segmented
+              aria-label={`按状态筛选 ${kindLabel}`}
+              options={filterOptions}
+              value={effectiveFilter}
+              disabled={busy}
+              onChange={(value) => setFilter(value)}
+            />
           </div>
-          <LocalImportList
-            scan={scan}
-            loading={loading}
-            kind={kind}
-            targetId={activeTargetId}
-            rows={rows}
-            visibleCandidates={visibleCandidates}
-            labels={labels}
-            hiddenDuplicateCount={hiddenDuplicateCount}
-            onShowDuplicates={() => setHideDuplicates(false)}
-            chosen={chosen}
-            setChosen={setChosen}
-            active={active}
-            disabled={busy}
-            onOpen={open}
-            onRestore={onRestore}
-          />
-        </Card>
-      </div>
+        </div>
+        <LocalImportList
+          scan={scan}
+          loading={loading}
+          kind={kind}
+          rows={rows}
+          visibleCandidateRows={visibleCandidateRows}
+          labels={labels}
+          chosen={chosen}
+          setChosen={setChosen}
+          active={active}
+          disabled={busy}
+          onOpen={open}
+          onRestore={onRestore}
+        />
+      </Card>
 
       <ImportSourceDrawer
         active={active}
@@ -369,8 +279,26 @@ export function ImportBrowser({
         importing={importing}
         busy={busy}
         activeTitle={activeTitle}
-        activePlatformName={activePlatformName}
+        activePlatformNames={activePlatformNames}
         activeCandidate={activeCandidate}
+        activeChecked={activeChecked}
+        onOverwriteCandidate={(candidate) => {
+          onOverwriteCandidate(candidate.id, kind)
+          closePreview()
+        }}
+        onToggleActive={
+          activeMergedRow
+            ? (checked) =>
+                setChosen(
+                  toggleMergedRowSelection(
+                    activeMergedRow,
+                    scan.candidates,
+                    chosen,
+                    checked,
+                  ),
+                )
+            : undefined
+        }
         activeIssue={activeIssue}
         activeReviewIndex={activeReviewIndex}
         reviewableIds={reviewableIds}

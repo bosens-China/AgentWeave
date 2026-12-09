@@ -1,4 +1,19 @@
 import type {
+  AdapterBuildContext,
+  CompileResult,
+  CoreTree,
+  MarketplaceBuildContext,
+  PluginSource,
+  TargetCompileSpec,
+  UnifiedAdapter,
+  createPortablePluginManifest,
+  encodeJson,
+  extractSkillEntries,
+} from '@agentweave/core'
+import type {
+  ExternalAdapterConfig,
+  ExternalPluginSpec,
+  PluginSupport,
   Resource,
   SyncRequest,
   SyncNotice,
@@ -12,24 +27,89 @@ export type McpLocation = {
   format: 'jsonc' | 'toml'
   variant: string
 }
-export type NativePluginKind =
-  | 'codex'
-  | 'claude'
-  | 'cursor'
-  | 'antigravity'
-  | 'pi'
-  | 'copilot'
-export type PluginLocation = { kind: NativePluginKind; root: string }
+export type NativePluginKind = 'codex' | 'claude' | 'cursor' | 'antigravity'
+export type PluginLocation =
+  | { kind: NativePluginKind; root: string }
+  | { kind: 'custom'; root: string; spec: ExternalPluginSpec }
+export type ExternalPluginSnapshot = {
+  entries: (PluginEntry & { provided?: Resource[] })[]
+  warnings: string[]
+  unavailable?: Set<string>
+  unreadableProtected?: SyncNotice[]
+  warningSources?: { warning: string; pluginRoot: string; builtin?: boolean }[]
+  state?: unknown
+}
+export type ExternalPluginHelpers = {
+  pathState: (path: string) => Promise<string | null>
+  fingerprint: (value: unknown) => string
+  readTree: (directory: string) => Promise<Tree>
+}
+export type ExternalPluginDriver = {
+  pluginSupport?: Exclude<PluginSupport, 'none'>
+  privateDir?: string
+  readPlugins?: (ctx: {
+    target: NativeTarget
+    home: string
+    validate: boolean
+    helpers: ExternalPluginHelpers
+  }) => Promise<ExternalPluginSnapshot>
+  planPlugins?: (ctx: {
+    target: NativeTarget
+    home: string
+    snapshot: ExternalPluginSnapshot
+    desired: Map<string, Resource>
+    selective: boolean
+    warnings: string[]
+    helpers: ExternalPluginHelpers
+  }) => Promise<SectionPlan>
+  compile?: (
+    source: PluginSource,
+    ctx: AdapterBuildContext,
+  ) => CompileResult | Promise<CompileResult>
+  transformOverlay?: (
+    overlay: CoreTree,
+    source: PluginSource,
+    target: TargetCompileSpec,
+  ) => CoreTree | Promise<CoreTree>
+  buildMarketplace?: (
+    ctx: MarketplaceBuildContext,
+  ) => Record<string, string> | Promise<Record<string, string>>
+  buildInstallPlan?: UnifiedAdapter['buildInstallPlan']
+  discoverPlugin?: (ctx: {
+    files: Record<string, string>
+    modes: Record<string, number>
+    helpers: {
+      toText: (base64: string) => string
+      subtree: <T>(
+        record: Record<string, T> | undefined,
+        directory: string,
+      ) => Record<string, T>
+      encodeJson: typeof encodeJson
+      extractSkills: typeof extractSkillEntries
+      createPortableManifest: typeof createPortablePluginManifest
+    }
+  }) => Resource | Resource[] | null
+}
 export type TargetConfig = Pick<Target, 'id' | 'name'> & {
   root: string
+  builtin?: boolean
+  pluginSupport?: PluginSupport
+  usesSharedSkills?: boolean
+  privateSkills?: string
   skills?: string
   sharedSkills?: string[]
   flatSkills?: boolean
   instructions?: string
+  instructionsPaths?: string[]
   instructionsLimit?: number
+  instructionsBlockId?: string
+  privateDir?: string
   mcp?: McpLocation
-  legacyMcp?: McpLocation
   plugin?: PluginLocation
+  pluginDriver?: ExternalPluginDriver
+  adapterConfig?: ExternalAdapterConfig
+  detectCommands?: string[]
+  detectPaths?: string[]
 }
 export type NativeTarget = TargetConfig &
   Target & { home: string; skills: string; sharedSkills: string[] }
@@ -80,6 +160,7 @@ export type SectionPlan = {
 export type SyncBaselines = Record<string, { local: string; central: string }>
 export type SyncOptions = SyncRequest & {
   home?: string
+  repositoryRoot?: string
   baselines?: SyncBaselines
   resources: Resource[]
   builtinMcps?: Resource[]

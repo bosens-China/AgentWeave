@@ -1,60 +1,71 @@
 # 支持的 Agent
 
-以下能力适用于本机的用户级全局配置。CLI 用下表的标识选择目标，网页显示 Agent 名称。
+以下能力适用于本机的用户级全局配置。CLI 用下表的标识选择目标，网页显示平台名称。
 
-| Agent              | CLI 标识      | Skills | MCP  | 全局指令 | 完整插件 |
-| ------------------ | ------------- | ------ | ---- | -------- | -------- |
-| Codex              | `codex`       | 支持   | 支持 | 支持     | 支持     |
-| Claude Code        | `claude`      | 支持   | 支持 | 支持     | 支持     |
-| Pi                 | `pi`          | 支持   | 支持 | 支持     | 本地包   |
-| OpenCode           | `opencode`    | 支持   | 支持 | 支持     | —        |
-| Cursor             | `cursor`      | 支持   | 支持 | —        | 支持     |
-| Antigravity 桌面版 | `antigravity` | 支持   | 支持 | 支持     | 支持     |
-| Cline              | `cline`       | 支持   | 支持 | 支持     | —        |
-| Windsurf           | `windsurf`    | 支持   | 支持 | 支持     | —        |
-| Qwen Code          | `qwen`        | 支持   | 支持 | 支持     | —        |
-| OpenClaw           | `openclaw`    | 支持   | —    | —        | —        |
-| Kiro               | `kiro`        | 支持   | 支持 | 支持     | —        |
-| GitHub Copilot CLI | `copilot`     | 支持   | 支持 | 支持     | 支持     |
-| Kimi Code          | `kimi-code`   | 支持   | 支持 | 支持     | —        |
+## 内置核心平台
 
-Codex、Claude Code 和 GitHub Copilot CLI 的完整插件安装与卸载需要各自的 CLI。Pi 由 AgentWeave 管理可读取的本地包，Pi 自己管理 npm 和 Git 包。
+内置核心聚焦 4 个全插件主力平台：
 
-运行 `agentweave targets` 可查看当前版本的支持情况，指定 Agent（如 `agentweave targets claude`）可查看 MCP 连接方式和本机的全局指令路径。网页的「同步状态」也会显示这些信息。
+| Agent           | CLI 标识      | Skills 目录                  | MCP  |                       全局规则（区块托管）                       |                 完整插件                  |
+| :-------------- | :------------ | :--------------------------- | :--: | :--------------------------------------------------------------: | :---------------------------------------: |
+| **Codex**       | `codex`       | `~/.agents/skills`（共享池） | 支持 |         `~/.codex/AGENTS.md`（或 `AGENTS.override.md`）          |                支持（CLI）                |
+| **Claude Code** | `claude`      | `~/.claude/skills`           | 支持 |                      `~/.claude/CLAUDE.md`                       |                支持（CLI）                |
+| **Cursor**      | `cursor`      | `~/.agents/skills`（共享池） | 支持 | `~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true`） |             支持（本地目录）              |
+| **Antigravity** | `antigravity` | `~/.gemini/config/skills`    | 支持 |                      `~/.gemini/GEMINI.md`                       | 支持（`plugin.json` + `mcp_config.json`） |
 
-## 插件分发的验证范围
+Codex 与 Claude Code 的完整插件安装与卸载调用各自 CLI；Cursor（`~/.cursor/plugins/local/`）与 Antigravity（`~/.gemini/config/plugins/`）直接写入插件目录。
 
-| 目标                                                  | 已验证的行为                                                                                |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Codex、Claude Code                                    | 在隔离用户目录中调用真实 CLI 安装、更新、卸载插件。客户端安装列表可见，重复分发无额外写入。 |
-| GitHub Copilot CLI                                    | 真实 CLI 完成插件安装、更新和卸载，技能列表能读到包内 Skill。                               |
-| Pi                                                    | 客户端列出转换后的本地包，命令列表能读到包内 Skill，独立补发的示例 MCP 显示已连接。         |
-| OpenCode                                              | 客户端技能列表能读到拆出的 Skill，MCP 列表显示拆出的本地服务已连接。                        |
-| Cursor、Antigravity 桌面版                            | 适配器验证插件目录与目标清单。桌面客户端实际加载仍待验证。                                  |
-| Cline、Windsurf、Qwen Code、OpenClaw、Kiro、Kimi Code | 验证范围为适配器的目标文件或配置。按上表支持的类型拆分，其中 OpenClaw 只接收 Skill。        |
+## 外部平台插件（纯 TypeScript 统一协议）
+
+内置 4 家之外的平台通过纯 TypeScript 外部插件接入（保存在中央仓库 `adapters/`，运行时通过 `jiti` 直接加载 `.ts`，无需预编译为 JS，不再支持 `.json` / `adapter.json` 适配器），按插件能力分为三档：
+
+1. **支持完整插件（`pluginSupport: "full"`）**：通过 `defineAdapter(...)` 声明 `pluginSpec`（或自定义驱动），自动享有跨平台 7 项能力编译、`agentweave-build.json` 声明式安装步骤与 `.<targetId>/` 叠加。
+2. **支持部分插件（`pluginSupport: "partial"`）**：如仓库示例 `examples/pi-adapter/index.ts`，由 TS 驱动交付其支持的组件（Pi 本地包承载 Skills），其余组件（MCP）由核心自动按 `parent` 拆包补发。
+3. **拆包分发（`pluginSupport: "none"`）**：声明平台基础目录、`mcp` 与 `instructions` 路径，核心自动提取插件里的 Skills 与 MCP 按 `parent` 拆包分发，随插件最新版同步增删。
+
+### 示例：纯 TypeScript 外部平台插件
+
+```ts
+import { defineAdapter } from '@agentweave/core'
+
+export default defineAdapter({
+  id: 'opencode',
+  name: 'OpenCode',
+  root: '~/.config/opencode',
+  usesSharedSkills: true,
+  skills: '~/.config/opencode/skills',
+  flatSkills: true,
+  instructions: '~/.config/opencode/AGENTS.md',
+  mcp: {
+    path: '~/.config/opencode/opencode.json',
+    key: 'mcp',
+    format: 'jsonc',
+    variant: 'opencode',
+  },
+  detectCommands: ['opencode'],
+})
+```
+
+### 安装与管理外部平台插件
+
+- **npm 平台插件**：支持从 npm 搜索并一键安装（解压源码并加载 TypeScript 入口，不执行 npm 生命周期脚本），按包名前缀区分 **`内置`**（`@agentweave/adapter-*`）与 **`外部`**（`agentweave-adapter-*`）：
+  - CLI：`agentweave adapter search [KEYWORD]`、`agentweave adapter add @agentweave/adapter-<name>`
+  - 网页：在「平台」页点击「添加平台插件」搜索并一键安装。
+- **本地 TS 插件**：`agentweave adapter add ./examples/pi-adapter` 或单文件 `agentweave adapter add ./my-adapter.ts`。
+- **实时热刷新**：通过 CLI 或网页增删外部平台插件后，打开的网页会自动通过 WebSocket 刷新平台列表与同步状态，并同步启用该平台的本机发现、GitHub 兜底发现与跨平台分发。
+
+## 全局规则区块（`AGENTS.md`）
+
+AgentWeave 仅读写目标全局规则文件中的专属注释区块，区块外内容（第三方工具注入或平台专属规则）保持原样：
+
+```markdown
+<!-- agentweave:start -->
+
+统一的个人全局规则
+
+<!-- agentweave:end -->
+```
 
 ## MCP 连接方式
 
-AgentWeave 以 MCP `2026-07-28` 规范的两种标准连接方式为基准。本地服务使用启动命令（stdio），远程服务使用 Streamable HTTP。Agent 与服务在连接时决定使用的协议版本。[MCP 官方规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)
-
-Claude Code、Cursor、Cline、Windsurf、Qwen Code 和 Kimi Code 的适配器也可转换旧版 HTTP + SSE 配置。无法转换的连接方式和字段会在同步预览中提示。
-
-## 用户级全局指令
-
-中央仓库存放 Markdown 正文。以下是各目标的默认路径。配置目录可由对应 Agent 的环境变量调整，实际路径以「同步状态」为准。
-
-| Agent              | 默认路径                                              |
-| ------------------ | ----------------------------------------------------- |
-| Codex              | `~/.codex/AGENTS.override.md` 或 `~/.codex/AGENTS.md` |
-| Claude Code        | `~/.claude/CLAUDE.md`                                 |
-| Pi                 | `~/.pi/agent/AGENTS.md`                               |
-| OpenCode           | `~/.config/opencode/AGENTS.md`                        |
-| Antigravity 桌面版 | `~/.gemini/GEMINI.md`                                 |
-| Cline              | `~/.agents/AGENTS.md`                                 |
-| Windsurf           | `~/.codeium/windsurf/memories/global_rules.md`        |
-| Qwen Code          | `~/.qwen/QWEN.md`                                     |
-| Kiro               | `~/.kiro/steering/AGENTS.md`                          |
-| GitHub Copilot CLI | `~/.copilot/copilot-instructions.md`                  |
-| Kimi Code          | `~/.kimi-code/AGENTS.md`                              |
-
-Codex 优先读有内容的 `AGENTS.override.md`，同步时写入当前生效的文件。中央仓库没有指令且选择整类同步时，两处已有文件都会列在删除预览中，清理后 Codex 也就无法从另一份文件回退读到旧指令。[Codex 全局指令说明](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+AgentWeave 中央仓库使用独立中立 JSON 格式（`store/mcp.json`），以 MCP `2026-07-28` 规范的两种标准连接方式为基准：本地启动命令（stdio）与远程地址（Streamable HTTP），兼容旧版 SSE 并在导入与分发时自动完成跨平台转换。[MCP 官方规范](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)

@@ -1,10 +1,12 @@
-import type {
-  Candidate,
-  ComparedCandidate,
-  PluginFormat,
-  Resource,
-  ResourceKind,
-  Selection,
+import {
+  compareVersions,
+  type Candidate,
+  type ComparedCandidate,
+  type PluginFormat,
+  type RepositoryComparison,
+  type Resource,
+  type ResourceKind,
+  type Selection,
 } from '@agentweave/protocol'
 import {
   object,
@@ -222,6 +224,64 @@ export function normalizeCandidates(candidates: Candidate[]): Candidate[] {
   })
 }
 
+function mcpEnvRecord(resource: Resource): Record<string, string> {
+  if (resource.kind !== 'mcp' || !resource.config) return {}
+  const env = resource.config.env
+  if (!env || typeof env !== 'object' || Array.isArray(env)) return {}
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v
+  }
+  return out
+}
+
+function buildRepositoryComparison(
+  localResource: Resource,
+  localVersion: string | undefined,
+  repoResource: Resource,
+): RepositoryComparison {
+  const repoMeta = resourceMetadata(repoResource)
+  const repoVersion = repoMeta.version
+  let versionRelation: RepositoryComparison['versionRelation'] = 'unknown'
+  const directCmp = compareVersions(localVersion, repoVersion)
+  if (directCmp !== null) {
+    versionRelation =
+      directCmp > 0 ? 'local-newer' : directCmp < 0 ? 'repo-newer' : 'same'
+  }
+
+  let envVersionDifferences: RepositoryComparison['envVersionDifferences']
+  if (localResource.kind === 'mcp' && repoResource.kind === 'mcp') {
+    const localEnv = mcpEnvRecord(localResource)
+    const repoEnv = mcpEnvRecord(repoResource)
+    const keys = [
+      ...new Set([...Object.keys(localEnv), ...Object.keys(repoEnv)]),
+    ].filter((key) => /version/i.test(key) && localEnv[key] !== repoEnv[key])
+    if (keys.length) {
+      envVersionDifferences = keys.map((key) => ({
+        key,
+        ...(localEnv[key] !== undefined && { local: localEnv[key] }),
+        ...(repoEnv[key] !== undefined && { repository: repoEnv[key] }),
+      }))
+      if (versionRelation === 'unknown') {
+        const cmps = envVersionDifferences
+          .map((diff) => compareVersions(diff.local, diff.repository))
+          .filter((cmp): cmp is -1 | 0 | 1 => cmp !== null && cmp !== 0)
+        if (cmps.length > 0 && cmps.every((cmp) => cmp > 0)) {
+          versionRelation = 'local-newer'
+        } else if (cmps.length > 0 && cmps.every((cmp) => cmp < 0)) {
+          versionRelation = 'repo-newer'
+        }
+      }
+    }
+  }
+
+  return {
+    ...(repoVersion && { version: repoVersion }),
+    versionRelation,
+    ...(envVersionDifferences && { envVersionDifferences }),
+  }
+}
+
 export function compared(
   candidates: Candidate[],
   resources: Resource[],
@@ -250,6 +310,10 @@ export function compared(
           ? mcpFields(already)
           : undefined
       const meta = resourceMetadata(candidate.resource)
+      const repositoryComparison =
+        already && status === 'conflict'
+          ? buildRepositoryComparison(candidate.resource, meta.version, already)
+          : undefined
       return {
         ...candidate,
         status,
@@ -269,7 +333,10 @@ export function compared(
           },
         }),
         ...(already &&
-          status === 'conflict' && { conflictWithRepository: true }),
+          status === 'conflict' && {
+            conflictWithRepository: true,
+            repositoryComparison,
+          }),
       }
     }),
   }

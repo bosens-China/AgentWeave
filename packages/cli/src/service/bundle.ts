@@ -16,6 +16,7 @@ function deliveryChoices(body: Record<string, unknown>) {
 
 export async function parseSyncArgs(
   home: string,
+  repositoryRoot: string,
   body: Record<string, unknown>,
   emptyAllowed = false,
 ) {
@@ -31,7 +32,9 @@ export async function parseSyncArgs(
     throw new RequestError('同步模式无效。')
   const keys =
     mode === 'selected' ? stringList(body.keys, '资源标识', true) : undefined
-  const target = (await listTargets({ home })).find(({ id }) => id === targetId)
+  const target = (await listTargets({ home, repositoryRoot })).find(
+    ({ id }) => id === targetId,
+  )
   if (!target) throw new RequestError(`未知 Agent ${targetId}。`)
   if (
     kinds.some(
@@ -46,21 +49,11 @@ export async function parseSyncArgs(
     throw new RequestError('请选择至少一种资源类型。')
   if (mode === 'selected' && !keys?.length)
     throw new RequestError('请至少选择一项要分发的资源。')
-  if (
-    body.removePiOverride !== undefined &&
-    typeof body.removePiOverride !== 'boolean'
-  )
-    throw new RequestError('Pi 自定义指令删除选项无效。')
-  if (
-    body.removePiOverride &&
-    (targetId !== 'pi' || !kinds.includes('instructions'))
-  )
-    throw new RequestError('只能在同步 Pi 全局指令时删除自定义指令。')
   return {
     home,
+    repositoryRoot,
     targetId,
     ...deliveryChoices(body),
-    removePiOverride: body.removePiOverride === true,
     kinds: kinds as ResourceKind[],
     mode: mode as 'selected' | 'reconcile',
     keys,
@@ -81,7 +74,9 @@ export async function buildBundlePlan({
   body: Record<string, unknown>
 }) {
   const targetId = requiredString(body.targetId, '目标 Agent')
-  const target = (await listTargets({ home })).find(({ id }) => id === targetId)
+  const target = (await listTargets({ home, repositoryRoot })).find(
+    ({ id }) => id === targetId,
+  )
   if (!target) throw new RequestError(`未知 Agent ${targetId}。`)
   const bundle = await readNpmBundle(
     requiredString(body.from, 'npm 包目录'),
@@ -114,6 +109,7 @@ export async function buildBundlePlan({
   const options = resources.length
     ? {
         home,
+        repositoryRoot,
         targetId,
         resources,
         ...deliveryChoices(body),

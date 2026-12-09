@@ -23,6 +23,7 @@ const spaRoutes = new Set([
   '/',
   '/local',
   '/resources',
+  '/instructions',
   '/agents',
   '/github',
   '/settings',

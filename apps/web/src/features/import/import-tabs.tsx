@@ -1,7 +1,7 @@
 import { Button, Tabs, Tooltip } from 'antd'
 import { CloudDownloadOutlined } from '@ant-design/icons'
 import type { ResourceKind, Selection } from '@agentweave/protocol'
-import { kindOptions } from '../../lib/resource-kinds'
+import { centralKindOptions } from '../../lib/resource-kinds'
 
 export function ImportTabs({
   kind,
@@ -33,7 +33,7 @@ export function ImportTabs({
       activeKey={kind}
       className="shrink-0"
       onChange={(key) => {
-        const option = kindOptions.find(({ value }) => value === key)
+        const option = centralKindOptions.find(({ value }) => value === key)
         if (option) onSwitchKind(option.value)
       }}
       tabBarExtraContent={
@@ -52,7 +52,7 @@ export function ImportTabs({
           </span>
         </Tooltip>
       }
-      items={kindOptions.map(({ value, label }) => ({
+      items={centralKindOptions.map(({ value, label }) => ({
         key: value,
         label: (
           <span className="inline-flex items-center gap-2">

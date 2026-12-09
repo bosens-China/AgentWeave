@@ -84,45 +84,32 @@ export function AppShell({
     })
   }
 
-  const detectedTargets = (data?.targets ?? []).filter((t) => t.detected)
-  const activeAgent =
-    route.section === 'agent'
-      ? (detectedTargets.find((t) => t.id === route.targetId) ??
-        detectedTargets[0] ??
-        null)
-      : null
-
-  const breadcrumb: [string, string] =
+  const pageTitle =
     route.section === 'resources'
-      ? ['中央仓库', resourceKinds[route.kind].label]
-      : route.section === 'agent'
-        ? ['平台', activeAgent?.name ?? 'Agent']
-        : route.section === 'github'
-          ? ['来源与采集', 'GitHub 来源']
-          : route.section === 'settings'
-            ? ['系统', '设置']
-            : ['来源与采集', '本机发现']
+      ? `资源库 · ${resourceKinds[route.kind].label}`
+      : route.section === 'instructions'
+        ? '全局规则'
+        : route.section === 'agent'
+          ? '平台与插件'
+          : route.section === 'github'
+            ? '发现与导入 · GitHub 来源'
+            : route.section === 'settings'
+              ? '设置'
+              : '发现与导入 · 本机发现'
 
   return (
-    <div
-      className={`flex min-h-screen bg-[var(--aw-bg)] text-[var(--aw-text)] ${route.section === 'agent' ? 'lg:h-screen lg:overflow-hidden' : ''}`}
-    >
+    <div className="flex min-h-screen bg-[var(--aw-bg)] text-[var(--aw-text)]">
       <AppSidebar
         route={route}
         data={data}
-        syncStatuses={syncStatuses}
         githubStatus={githubStatus}
         onNavigate={(to) => void navigate(to)}
       />
 
       <div className="flex-1 min-w-0 min-h-0 flex flex-col">
         <header className="sticky top-0 z-10 h-13 shrink-0 px-6 lg:px-8 flex items-center justify-between gap-4 border-b border-b-solid border-[var(--aw-divider)] bg-[var(--aw-bg)]/90 backdrop-blur">
-          <div className="flex items-center gap-2 text-sm min-w-0">
-            <span className="text-[var(--aw-text-muted)]">{breadcrumb[0]}</span>
-            <span className="opacity-35">/</span>
-            <span className="font-medium text-[var(--aw-text)] truncate">
-              {breadcrumb[1]}
-            </span>
+          <div className="text-sm font-medium text-[var(--aw-text)] truncate">
+            {pageTitle}
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -156,9 +143,7 @@ export function AppShell({
           </div>
         </header>
 
-        <main
-          className={`flex-1 px-6 lg:px-8 py-6 ${route.section === 'agent' ? 'lg:min-h-0 lg:flex lg:flex-col' : ''}`}
-        >
+        <main className="flex-1 px-6 lg:px-8 py-6">
           {error && (
             <div className="mb-4">
               <PageFailure error={error} onRetry={() => load()} />

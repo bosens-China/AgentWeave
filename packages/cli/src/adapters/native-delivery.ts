@@ -1,17 +1,18 @@
 import type { Resource } from '@agentweave/protocol'
-import { pluginFromFiles } from '../central/plugin.js'
+import { pluginFromFiles, pluginFromFilesWithSpec } from '../central/plugin.js'
 import type { openComponentLedger } from './component-ledger.js'
-import { keyOf } from './files.js'
-import { convertedPiTree, piPackageResource } from './pi-plugins.js'
+import { hasRuntimePluginDriver } from './external.js'
+import { fingerprint, keyOf, pathState, readTree } from './files.js'
 import { convertPlugin, planPlugins, readPlugins } from './plugins.js'
 import { syncHash } from './sync-baseline.js'
 import type { NativeTarget } from './types.js'
 
 function projectPackage(resource: Resource, target: NativeTarget) {
   try {
-    if (target.plugin?.kind === 'pi')
-      return piPackageResource(convertedPiTree(resource, []), resource.id)
     const tree = convertPlugin(resource, target, [])
+    if (target.plugin?.kind === 'custom') {
+      return pluginFromFilesWithSpec(tree.files, tree.modes, target.plugin.spec)
+    }
     return pluginFromFiles(tree.files, tree.modes, target.plugin?.kind)
   } catch {
     // The package planner reports conversion errors. Independent components can still be delivered.
@@ -19,15 +20,8 @@ function projectPackage(resource: Resource, target: NativeTarget) {
   }
 }
 
-function matchesPackage(
-  installed: Resource,
-  projected: Resource,
-  target: NativeTarget,
-) {
-  if (target.id !== 'pi') return syncHash(installed) === syncHash(projected)
-  const files = { ...installed.files }
-  delete files['.agentweave-package.json']
-  return syncHash({ ...installed, files }) === syncHash(projected)
+function matchesPackage(installed: Resource, projected: Resource) {
+  return syncHash(installed) === syncHash(projected)
 }
 
 export async function planNativeDelivery({
@@ -58,6 +52,30 @@ export async function planNativeDelivery({
   const protectedPlugins = new Set<string>()
   const snapshot = await readPlugins(target)
   warnings.push(...snapshot.warnings)
+  if (hasRuntimePluginDriver(target.pluginDriver)) {
+    const section = await target.pluginDriver.planPlugins({
+      target,
+      home: target.home,
+      snapshot,
+      desired,
+      selective,
+      warnings,
+      helpers: { pathState, fingerprint, readTree },
+    })
+    for (const item of section.changes) {
+      if (item.action === 'delete') retiring.add(item.key)
+      else packaged.add(item.key.slice('plugin:'.length))
+    }
+    for (const item of section.aligned ?? []) packaged.add(item.id)
+    return {
+      section,
+      snapshot,
+      retiring,
+      packaged,
+      protectedPlugins,
+      intactPackages: new Set<string>(),
+    }
+  }
   // Only block installations that would introduce a new shadowing provider.
   const candidates = [...desired.values()]
   const keepInstalled = new Set<string>()
@@ -102,8 +120,7 @@ export async function planNativeDelivery({
       snapshot.entries.some(
         (e) => e.resource.id === plugin.id && 'managedBy' in e && e.managedBy,
       ) ||
-      (snapshot.kind !== 'pi' &&
-        snapshot.unavailable.has(plugin.id.toLowerCase()))
+      snapshot.unavailable.has(plugin.id.toLowerCase())
     ) {
       protectedPlugins.add(plugin.id)
       continue
@@ -120,8 +137,37 @@ export async function planNativeDelivery({
     }
     const projectedPackage = projected.get(plugin.id)
     if (!projectedPackage) continue
-    if (existing && matchesPackage(existing.resource, projectedPackage, target))
+    if (existing && matchesPackage(existing.resource, projectedPackage))
       continue
+    if (existing) {
+      const oldComponents = existing.resource.components ?? []
+      const newComponents = projectedPackage.components ?? []
+      const oldKeys = new Set(oldComponents.map(keyOf))
+      const newKeys = new Set(newComponents.map(keyOf))
+      const removed = oldComponents
+        .filter((item) => !newKeys.has(keyOf(item)))
+        .map(keyOf)
+      const addedMcps = newComponents
+        .filter((item) => item.kind === 'mcp' && !oldKeys.has(keyOf(item)))
+        .map((item) => item.id)
+      if (removed.length) {
+        warnings.push(`${plugin.name} 更新将移除旧组件：${removed.join('、')}`)
+      }
+      if (addedMcps.length) {
+        warnings.push(
+          `注意：${plugin.name} 更新包含新增 MCP 服务：${addedMcps.join('、')}，请确认安全后再应用`,
+        )
+      }
+    } else {
+      const addedMcps = (projectedPackage.components ?? [])
+        .filter((item) => item.kind === 'mcp')
+        .map((item) => item.id)
+      if (addedMcps.length) {
+        warnings.push(
+          `注意：${plugin.name} 包含新增 MCP 服务：${addedMcps.join('、')}，请确认安全后再应用`,
+        )
+      }
+    }
     const collision = (projectedPackage.components ?? []).find((item) => {
       if (item.kind !== 'skill' && item.kind !== 'mcp') return false
       if (target.id === 'claude' && item.kind === 'skill') return false
@@ -175,8 +221,7 @@ export async function planNativeDelivery({
   for (const change of [...section.changes]) {
     if (change.action !== 'overwrite' || retiring.has(change.key)) continue
     const old = ledger.records.get(change.key)
-    if (old && old.origin !== 'reused' && old.hash === change.beforeHash)
-      continue
+    if (old && old.origin !== 'reused') continue
     choices.add(change.key)
     if (preferred.has(change.key)) continue
     const reason =
@@ -199,11 +244,7 @@ export async function planNativeDelivery({
     candidates
       .filter((p) => {
         const converted = projected.get(p.id)
-        return (
-          packaged.has(p.id) &&
-          converted &&
-          matchesPackage(p, converted, target)
-        )
+        return packaged.has(p.id) && converted && matchesPackage(p, converted)
       })
       .map((p) => p.id),
   )

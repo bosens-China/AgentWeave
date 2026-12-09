@@ -75,22 +75,15 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       ...shared,
       ...duplicates,
       ...preferences.map((p) => p.id),
-      ...(values['remove-pi-override'] ? ['pi'] : []),
     ])
       if (!ids.includes(id))
         throw new Error('同步选项指定了未选中的目标：' + id)
   }
-  function decisions(id: string, kinds: ResourceKind[]) {
+  function decisions(id: string) {
     const preferred = [
       ...(values['prefer-component'] ?? []),
       ...preferences.filter((p) => p.id === id).map((p) => p.key),
     ]
-    if (
-      id === 'pi' &&
-      values['remove-pi-override'] &&
-      !kinds.includes('instructions')
-    )
-      throw new Error('清理 Pi 覆盖文件需要选中全局指令。')
     return {
       ...((values['clean-shared'] || shared.includes(id)) && {
         cleanShared: true,
@@ -99,8 +92,6 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
         cleanDuplicates: true,
       }),
       ...(preferred.length && { preferComponents: preferred }),
-      ...(id === 'pi' &&
-        values['remove-pi-override'] && { removePiOverride: true }),
     }
   }
   const targetFlags = values.target ?? []
@@ -164,7 +155,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
         continue
       }
       const plan = await run('preview-sync', {
-        ...decisions(target.id, kinds),
+        ...decisions(target.id),
         targetId: target.id,
         kinds,
         mode,
@@ -232,7 +223,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     for (const { targetId, kinds, keys: targetKeys, plan } of actionable) {
       try {
         const applied = await run('apply-sync', {
-          ...decisions(targetId, kinds),
+          ...decisions(targetId),
           targetId,
           kinds,
           mode,
@@ -248,7 +239,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
         ) {
           try {
             const refreshed = await run('preview-sync', {
-              ...decisions(targetId, kinds),
+              ...decisions(targetId),
               targetId,
               kinds,
               mode,
@@ -265,7 +256,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
             }
             if (isSubsetOfConfirmed(refreshed.changes, plan.changes)) {
               const applied = await run('apply-sync', {
-                ...decisions(targetId, kinds),
+                ...decisions(targetId),
                 targetId,
                 kinds,
                 mode,
@@ -327,7 +318,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     inferredKinds = target.deliveryKinds ?? target.kinds
   }
   const request = {
-    ...decisions(targetId, inferredKinds),
+    ...decisions(targetId),
     targetId,
     kinds: inferredKinds,
     mode: values.resource ? 'selected' : 'reconcile',

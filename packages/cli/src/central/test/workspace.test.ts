@@ -1,15 +1,19 @@
-import { mkdtemp, mkdir, rm, readFile, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdtemp, mkdir, rm, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
+import { parseGithubUrl } from '../github.js'
 import { createRepository } from '../index.js'
+import { discoverResources } from '../plugin-discover.js'
 import { pluginFromFiles } from '../plugin.js'
 
 const bytes = (text: string) => Buffer.from(text).toString('base64')
 const skillText =
   '---\nname: review\ndescription: Review changes\n---\nLocal workflow\n'
-test('migrates SQLite into editable Codex files with source bindings and native plugin payloads', async () => {
+
+test('migrates SQLite into neutral store/ with unified mcp.json and untouched plugin payloads', async () => {
   const root = await mkdtemp(join(tmpdir(), 'agentweave-migration-'))
   try {
     const plugin = pluginFromFiles(
@@ -62,30 +66,36 @@ test('migrates SQLite into editable Codex files with source bindings and native 
     db.exec('CREATE TABLE state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
     db.prepare('INSERT INTO state VALUES (1,?)').run(JSON.stringify(data))
     db.close()
-    const before = await readFile(legacy),
-      repo = createRepository(root),
-      dir = join(root, 'codex')
+
+    const before = await readFile(legacy)
+    const repo = createRepository(root)
+    const dir = join(root, 'store')
+
     expect(await repo.list()).toHaveLength(4)
     expect(await readFile(join(dir, 'AGENTS.md'), 'utf8')).toBe('Initial rules')
     expect(await readFile(join(dir, 'skills/review/SKILL.md'), 'utf8')).toBe(
       skillText,
     )
-    expect(await readFile(join(dir, 'config.toml'), 'utf8')).toContain('node')
-    expect(
-      JSON.parse(
-        await readFile(
-          join(dir, 'plugins/bundle/.codex-plugin/plugin.json'),
-          'utf8',
-        ),
-      ).skills,
-    ).toEqual(['./custom/review'])
+    const storedMcp = JSON.parse(await readFile(join(dir, 'mcp.json'), 'utf8'))
+    expect(storedMcp.mcpServers.server).toEqual({ command: 'node' })
+    // Must not generate fake .codex-plugin/plugin.json or config.toml
+    await expect(
+      stat(join(dir, 'plugins/bundle/.codex-plugin/plugin.json')),
+    ).rejects.toThrow()
+    await expect(stat(join(dir, 'config.toml'))).rejects.toThrow()
     expect(
       await readFile(join(dir, 'plugins/bundle/scripts/check.sh'), 'utf8'),
     ).toBe('echo check')
+
+    // Direct edits on disk under neutral `store/` are picked up cleanly
     await writeFile(join(dir, 'AGENTS.md'), 'Edited rules')
     await writeFile(
-      join(dir, 'config.toml'),
-      'model = "personal"\n[mcp_servers.server]\ncommand = "python"\n',
+      join(dir, 'mcp.json'),
+      JSON.stringify(
+        { mcpServers: { server: { command: 'python' } } },
+        null,
+        2,
+      ),
     )
     await writeFile(
       join(dir, 'plugins/bundle/custom/review/SKILL.md'),
@@ -97,6 +107,7 @@ test('migrates SQLite into editable Codex files with source bindings and native 
       join(dir, 'skills/another/SKILL.md'),
       skillText.replace('name: review', 'name: another'),
     )
+
     const current = await repo.list()
     expect(current.map((r) => r.id)).toEqual([
       'rules',
@@ -110,9 +121,7 @@ test('migrates SQLite into editable Codex files with source bindings and native 
       bytes(skillText + 'Edited\n'),
     )
     await repo.remove('mcp:server')
-    expect(await readFile(join(dir, 'config.toml'), 'utf8')).toContain(
-      'personal',
-    )
+    await expect(stat(join(dir, 'mcp.json'))).rejects.toThrow()
     expect((await repo.listSources())[0].keys).toEqual(['skill:review'])
     expect(await readFile(legacy)).toEqual(before)
   } finally {
@@ -120,22 +129,129 @@ test('migrates SQLite into editable Codex files with source bindings and native 
   }
 })
 
-test('removes the actual edited MCP file when its new transport has a different canonical path', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'agentweave-file-edit-'))
+test('stores SSE and all neutral MCP configs directly in unified store/mcp.json', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agentweave-mcp-neutral-'))
   try {
     const repo = createRepository(root)
     await repo.save({
       kind: 'mcp',
       id: 'remote',
       name: 'remote',
-      config: { type: 'sse', url: 'https://example.org/sse' },
+      config: { type: 'sse', url: 'https://example.test/sse' },
     })
-    const file = join(root, 'codex/mcp/remote.json')
-    await writeFile(file, JSON.stringify({ command: 'node' }))
-    await repo.remove('mcp:remote')
-    expect(await repo.list()).toEqual([])
-    await expect(readFile(file)).rejects.toMatchObject({ code: 'ENOENT' })
+    const doc = JSON.parse(await readFile(join(root, 'store/mcp.json'), 'utf8'))
+    expect(doc.mcpServers.remote).toEqual({
+      type: 'sse',
+      url: 'https://example.test/sse',
+    })
+    expect((await repo.list())[0].config).toEqual({
+      type: 'sse',
+      url: 'https://example.test/sse',
+    })
   } finally {
     await rm(root, { recursive: true, force: true })
   }
 })
+
+test('automatically migrates legacy codex/ folder and config.toml into neutral store/', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agentweave-legacy-codex-'))
+  try {
+    const legacyDir = join(root, 'codex')
+    await mkdir(join(legacyDir, 'skills/hello'), { recursive: true })
+    await writeFile(join(legacyDir, 'AGENTS.md'), 'Legacy rules')
+    await writeFile(
+      join(legacyDir, 'config.toml'),
+      '[mcp_servers.docs]\nurl = "https://docs.example.test/mcp"\n',
+    )
+    await writeFile(
+      join(legacyDir, 'skills/hello/SKILL.md'),
+      '---\nname: hello\ndescription: Hello\n---\nHi\n',
+    )
+
+    const repo = createRepository(root)
+    const resources = await repo.list()
+    expect(resources.map((r) => `${r.kind}:${r.id}`).sort()).toEqual([
+      'instructions:agents',
+      'mcp:docs',
+      'skill:hello',
+    ])
+
+    const mcpDoc = JSON.parse(
+      await readFile(join(root, 'store/mcp.json'), 'utf8'),
+    )
+    expect(mcpDoc.mcpServers.docs).toEqual({
+      url: 'https://docs.example.test/mcp',
+    })
+    expect(await readFile(join(root, 'store/AGENTS.md'), 'utf8')).toBe(
+      'Legacy rules',
+    )
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test.each([false, true])(
+  'preserves a tracked plugin when another format is discovered (legacy binding: %s)',
+  async (legacy) => {
+    const root = await mkdtemp(join(tmpdir(), 'agentweave-binding-'))
+    try {
+      const source = {
+        ...parseGithubUrl('https://github.com/example/resources'),
+        revision: 'initial',
+        path: '',
+      }
+      const files: Record<string, string> = {
+        'plugins/bundle/.claude-plugin/plugin.json': bytes(
+          '{"name":"bundle","version":"1.0.0"}',
+        ),
+        'skills/review/SKILL.md': bytes(skillText),
+      }
+      const repository = createRepository(root, {
+        github: {
+          inspect: async () => ({ ...source }),
+          read: async () => ({
+            resources: discoverResources(files, {}, 'resources'),
+            warnings: [],
+          }),
+        },
+      })
+      const preview = await repository.previewGithub(source.url)
+      const pluginCandidate = preview.candidates.find(
+        ({ resource }) => resource.kind === 'plugin',
+      )!
+      await repository.addGithub(source.url, [{ id: pluginCandidate.id }])
+
+      if (legacy) {
+        const indexPath = join(root, 'store/.agentweave-index.json')
+        const catalog = JSON.parse(await readFile(indexPath, 'utf8'))
+        const legacyId = createHash('sha256')
+          .update(
+            JSON.stringify([source.id, 'plugins/bundle', 'plugin:bundle']),
+          )
+          .digest('hex')
+          .slice(0, 24)
+        catalog.sources[0].bindings = { [legacyId]: 'plugin:bundle' }
+        await writeFile(indexPath, JSON.stringify(catalog))
+      }
+
+      source.revision = 'updated'
+      files['plugins/bundle/.cursor-plugin/plugin.json'] = bytes(
+        '{"name":"bundle","version":"2.0.0"}',
+      )
+      const update = await repository.previewGithubUpdate(source.id)
+      expect(update.changes).not.toContainEqual({
+        key: 'plugin:bundle',
+        action: 'delete',
+      })
+      await repository.syncGithub(source.id, undefined, update.token)
+      expect(await repository.list()).toEqual([
+        expect.objectContaining({ id: 'bundle', format: 'claude' }),
+      ])
+      expect((await repository.listSources())[0].keys).toEqual([
+        'plugin:bundle',
+      ])
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

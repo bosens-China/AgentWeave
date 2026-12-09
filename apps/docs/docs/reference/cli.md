@@ -8,15 +8,33 @@
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `agentweave ui`                                                              | 打开本地网页。                                                                                                |
 | `agentweave init [--skip]`                                                   | 扫描本机资源并选择导入。`--skip` 可直接跳过首次导入。                                                         |
-| `agentweave scan [AGENT ...]`                                                | 查看可导入资源、异常项（`issues`）与相对上次扫描的移除项（`localChanges.removed`）及共享路径的读取平台。      |
+| `agentweave scan [AGENT ...] [--all]`                                        | 查看待导入资源、异常项（`issues`）与已移除项；默认隐藏已导入且一致及内置项，`--all` 展示全部。                |
 | `agentweave source files ID`                                                 | 查看扫描到的插件文件列表。                                                                                    |
 | `agentweave source read ID [--path FILE]`                                    | 查看扫描资源或异常项对应的本机原始文件内容。                                                                  |
 | `agentweave source save ID --file FILE [--path FILE] --revision REV [--yes]` | 编辑并保存本机 Agent 原始文件（如修复异常项后再导入）。                                                       |
 | `agentweave import ID ...`                                                   | 导入选定项目。使用 `--replace ID` 可明确选择覆盖的版本。                                                      |
-| `agentweave list`                                                            | 列出中央仓库中的资源。                                                                                        |
+| `agentweave list [KIND]`                                                     | 列出中央仓库中的资源，可按 `plugin` / `skill` / `mcp` / `instructions` 过滤。                                 |
 | `agentweave show KIND:ID [--file FILE]`                                      | 查看中央资源详情、插件子组件或导出完整 JSON（`--json`）。                                                     |
 | `agentweave save FILE`                                                       | 从 JSON 文件保存资源。覆盖时使用 `--overwrite` 和导出文件中的版本，也可用 `--revision REV` 指定编辑时的版本。 |
 | `agentweave remove KIND:ID`                                                  | 确认后从中央仓库删除资源。                                                                                    |
+
+## 全局规则（`rules`）
+
+| 命令                                                   | 用途                                                         |
+| ------------------------------------------------------ | ------------------------------------------------------------ |
+| `agentweave rules show`                                | 查看中央仓库全局规则（`store/AGENTS.md`）。                  |
+| `agentweave rules set (--file FILE \| --text TEXT)`    | 创建或更新中央仓库全局规则。                                 |
+| `agentweave rules import AGENT [--save]`               | 从指定平台导入全局规则；加 `--save` 直接存入中央仓库。       |
+| `agentweave rules sync [--target AGENT ...] [--apply]` | 预览或分发全局规则到本机已安装平台（无规则文件时自动创建）。 |
+
+## 独立安装器 CLI（`@agentweave/install`）
+
+如果只需要从包含 `agentweave-build.json` 的仓库直接安装构建成品到本地全局目录，无需安装管理型 CLI，可直接使用：
+
+```sh
+npx @agentweave/install owner/repo -t codex -t cursor
+npx @agentweave/install ./dist --all --dry-run --json
+```
 
 ## 新建本地资源
 

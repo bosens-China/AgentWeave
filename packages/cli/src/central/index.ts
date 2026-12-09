@@ -6,11 +6,11 @@ import type {
   Selection,
 } from '@agentweave/protocol'
 import { errorMessage } from '../errors.js'
+import { loadExternalAdapters } from '../adapters/external.js'
 import { fingerprint } from '../adapters/files.js'
 import { workspaceState } from './workspace.js'
 import { inspectGithub, readGithub } from './github.js'
-import { piPackageResource } from '../adapters/pi-plugins.js'
-import { pluginFromFiles } from './plugin.js'
+import { parsePluginWithAdapters } from './plugin-discover.js'
 import { resourceMetadata } from './resource-description.js'
 import { validateImport } from './validation.js'
 import {
@@ -25,6 +25,8 @@ import {
 } from './resource.js'
 import {
   githubCandidates,
+  githubUpdateCandidates,
+  preferredGithubCandidates,
   importGithubResources,
   sourceSummary,
   type RepositoryState,
@@ -34,7 +36,10 @@ import {
 export function createRepository(
   root: string,
   {
-    github = { inspect: inspectGithub, read: readGithub },
+    github = {
+      inspect: inspectGithub,
+      read: (snapshot) => readGithub(snapshot, { repositoryRoot: root }),
+    },
   }: {
     github?: { inspect: typeof inspectGithub; read: typeof readGithub }
   } = {},
@@ -70,7 +75,6 @@ export function createRepository(
       throw new Error(
         `GitHub 更新未通过格式校验，中央仓库已保留原版本。\n${warnings.join('\n')}`,
       )
-    const candidates = githubCandidates(snapshot, found)
     return state((data) => {
       const source = data.sources.find((entry) => entry.id === id)
       if (!source || JSON.stringify(source) !== JSON.stringify(original))
@@ -87,10 +91,10 @@ export function createRepository(
       )
       let shared: GithubUpdatePreview['shared']
       const keysBefore = new Set(Object.values(source.bindings))
-      const eligible = candidates.filter(
-        ({ id }) =>
-          !source.excluded.includes(id) &&
-          (source.watchAll || Object.hasOwn(source.bindings, id)),
+      const { eligible, bindings } = githubUpdateCandidates(
+        source,
+        found,
+        before,
       )
       const owners = new Map<string, TrackedSource[]>()
       for (const other of data.sources) {
@@ -131,7 +135,7 @@ export function createRepository(
       } else if (replaceShared) {
         throw new Error('GitHub 更新已变化，请重新确认。')
       }
-      const remaining = new Set(eligible.map(({ id }) => source.bindings[id]))
+      const remaining = new Set(eligible.map(({ id }) => bindings.get(id)))
       for (const key of keysBefore) {
         if (remaining.has(key)) continue
         const resource = data.resources.find(
@@ -147,7 +151,7 @@ export function createRepository(
         eligible,
         eligible.map(({ id }) => ({
           id,
-          replace: Object.hasOwn(source.bindings, id) || approved.has(id),
+          replace: bindings.has(id) || approved.has(id),
         })),
         data.sources,
       )
@@ -259,10 +263,14 @@ export function createRepository(
       if (fromFile) {
         if (clean.kind === 'plugin') {
           const files = clean.files ?? {}
-          const plugin =
-            clean.format === 'pi'
-              ? piPackageResource({ files, modes: clean.modes ?? {} }, clean.id)
-              : pluginFromFiles(files, clean.modes, clean.format, true)
+          const externalAdapters = await loadExternalAdapters(root)
+          const plugin = parsePluginWithAdapters(
+            files,
+            clean.modes,
+            clean.format,
+            true,
+            externalAdapters,
+          )
           if (!plugin) throw new Error('无法识别插件清单')
           clean = normalizeResource({
             ...plugin,
@@ -322,7 +330,10 @@ export function createRepository(
       return state(({ sources, resources }) => {
         if (sources.some((source) => source.id === snapshot.id))
           throw new Error('这个 GitHub 地址已添加，请同步已有来源')
-        const choices = selections ?? candidates.map(({ id }) => ({ id }))
+        const defaultChoices = preferredGithubCandidates(candidates).map(
+          ({ id }) => ({ id }),
+        )
+        const choices = selections ?? defaultChoices
         if (!choices.length) throw new Error('请至少选择一个 GitHub 资源')
         const imported = importGithubResources(
           resources,
@@ -339,7 +350,8 @@ export function createRepository(
           revision: snapshot.revision,
           bindings,
           excluded: [],
-          watchAll: Object.keys(bindings).length === candidates.length,
+          watchAll:
+            new Set(Object.values(bindings)).size === defaultChoices.length,
         }
         sources.push(source)
         return sourceSummary(source)

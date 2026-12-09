@@ -1,22 +1,27 @@
 import type { SyncNotice } from '@agentweave/protocol'
 import type { ParseError } from 'jsonc-parser'
 import { errorMessage } from '../errors.js'
-import type { NativePluginKind, NativeTarget, PluginEntry } from './types.js'
+import type { NativeTarget, PluginEntry, PluginLocation } from './types.js'
 import { readFile, readdir } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, isAbsolute, join } from 'node:path'
 import { parse as parseJsonc } from 'jsonc-parser'
 import { parse as parseToml } from 'smol-toml'
-import { MissingPluginSkillsError, readPlugin } from '../central/plugin.js'
+import {
+  MissingPluginSkillsError,
+  pluginFromFilesWithSpec,
+  readPlugin,
+} from '../central/plugin.js'
+import { hasRuntimePluginDriver } from './external.js'
 import {
   assertParents,
   checkName,
+  fingerprint,
   object,
   optional,
   pathState,
-  validFilePath,
+  readTree,
 } from './files.js'
-import { executable, runNative, safeNativeId } from './plugin-install.js'
-import { readPiPlugins } from './pi-plugins.js'
+import { safeNativeId } from './plugin-install.js'
 import {
   codexBuiltinMarkets,
   isCodexBuiltinMarket,
@@ -97,62 +102,6 @@ async function readInventory(target: NativeTarget) {
         )
       }
     }
-  } else if (kind === 'copilot') {
-    const raw = await optional(readFile, join(root, 'config.json'))
-    const errors: ParseError[] = []
-    const config = raw
-      ? parseJsonc(raw.toString(), errors, { allowTrailingComma: true })
-      : {}
-    if (
-      errors.length ||
-      !object(config) ||
-      (config.installedPlugins !== undefined &&
-        !Array.isArray(config.installedPlugins))
-    )
-      throw new Error('Copilot 插件安装记录无法读取')
-    for (const entry of config.installedPlugins ?? []) {
-      if (
-        !object(entry) ||
-        typeof entry.cache_path !== 'string' ||
-        typeof entry.name !== 'string'
-      )
-        throw new Error('Copilot 插件安装记录缺少路径或名称')
-      const base = join(root, 'installed-plugins')
-      if (
-        !isAbsolute(entry.cache_path) ||
-        !validFilePath(relative(base, entry.cache_path).split('\\\\').join('/'))
-      )
-        throw new Error('Copilot 插件缓存位于配置目录之外')
-      await assertParents(target.home, join(entry.cache_path, 'plugin.json'))
-      records.push({
-        nativeId: entry.marketplace
-          ? entry.name + '@' + entry.marketplace
-          : entry.name,
-        path: entry.cache_path,
-        enabled: entry.enabled !== false,
-      })
-    }
-    const bin = await executable(target)
-    if (bin) {
-      const list = await runNative(target, bin, ['list', '--json'])
-      for (const item of list.trim() ? JSON.parse(list) : []) {
-        if (!object(item) || typeof item.name !== 'string') continue
-        if (item.source === 'builtin') {
-          // Built-ins have no filesystem payload exposed by Copilot.
-          builtins.add(item.name)
-        }
-        if (item.source !== 'live' || typeof item.rootPath !== 'string')
-          continue
-        const existing = records.find((entry) => entry.path === item.rootPath)
-        if (existing) existing.enabled = item.enabled !== false
-        else
-          records.push({
-            nativeId: item.name + '@' + item.marketplace,
-            path: item.rootPath,
-            enabled: item.enabled !== false,
-          })
-      }
-    }
   } else if (kind === 'claude') {
     const contents = await optional(
       readFile,
@@ -224,10 +173,24 @@ async function readInventory(target: NativeTarget) {
 async function readInstalledPlugin(
   home: string,
   record: InventoryRecord,
-  kind: Exclude<NativePluginKind, 'pi'>,
+  pluginLocation: PluginLocation,
   validate: boolean,
 ) {
-  const options = { format: kind, validate }
+  if (pluginLocation.kind === 'custom') {
+    const { files, modes } = await readTree(record.path, {
+      maxFiles: Infinity,
+    })
+    return {
+      path: record.path,
+      resource: pluginFromFilesWithSpec(
+        files,
+        modes,
+        pluginLocation.spec,
+        validate,
+      ),
+    }
+  }
+  const options = { format: pluginLocation.kind, validate }
   try {
     return {
       path: record.path,
@@ -276,14 +239,25 @@ export async function readPlugins(
   target: NativeTarget,
   { validate = false } = {},
 ) {
-  if (!target.plugin) throw new Error(`${target.name} 不支持完整插件`)
-  const { kind } = target.plugin
-  if (kind === 'pi')
+  if (hasRuntimePluginDriver(target.pluginDriver)) {
+    const external = await target.pluginDriver.readPlugins({
+      target,
+      home: target.home,
+      validate,
+      helpers: { pathState, fingerprint, readTree },
+    })
     return {
-      ...(await readPiPlugins(target)),
-      kind: 'pi' as const,
-      warningSources: [] as PluginWarningSource[],
+      entries: external.entries,
+      warnings: external.warnings,
+      warningSources: external.warningSources ?? ([] as PluginWarningSource[]),
+      unavailable: external.unavailable ?? new Set<string>(),
+      unreadableProtected: external.unreadableProtected ?? ([] as SyncNotice[]),
+      state: external.state,
+      kind: 'external' as const,
     }
+  }
+  if (!target.plugin) throw new Error(`${target.name} 不支持完整插件`)
+  const pluginLocation = target.plugin
   const { records, warnings, builtins } = await readInventory(target)
   const warningSources: PluginWarningSource[] = []
   const entries: PluginEntry[] = []
@@ -301,7 +275,7 @@ export async function readPlugins(
       const { resource, path } = await readInstalledPlugin(
         target.home,
         record,
-        kind,
+        pluginLocation,
         validate,
       )
       if (resource) {
@@ -328,7 +302,7 @@ export async function readPlugins(
       if (record.nativeId)
         unavailable.add(record.nativeId.split('@')[0].toLowerCase())
       const warning = `${target.name} 的插件 ${record.nativeId ?? basename(record.path)}（${record.path}）：${errorMessage(error)}`
-      warnings.push(warning)
+      if (validate || record.managedBy !== 'builtin') warnings.push(warning)
       if (validate)
         warningSources.push({
           warning,

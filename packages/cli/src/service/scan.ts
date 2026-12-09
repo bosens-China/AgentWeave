@@ -28,11 +28,13 @@ import {
 
 export function createScanHelpers({
   home,
+  repositoryRoot,
   listResources,
   readSettings,
   saveSettings,
 }: {
   home: string
+  repositoryRoot: string
   listResources: () => Promise<Resource[]>
   readSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<void>
@@ -41,7 +43,7 @@ export function createScanHelpers({
 
   async function scan(body: Record<string, unknown>, edited?: ScanSource) {
     const targetIds = stringList(body.targetIds, 'Agent', true)
-    const result = await scanTargets({ home, targetIds })
+    const result = await scanTargets({ home, repositoryRoot, targetIds })
     const { candidates, warnings, issues, sources, targets } = result
     const resources = await listResources()
     const settings = await readSettings()
@@ -210,10 +212,11 @@ export function createScanHelpers({
     }
     let snapshot: Awaited<ReturnType<typeof readMcp>> | undefined
     if (source.mcpId !== undefined) {
-      const target = targetFor(await resolveTargets({ home }), source.targetId)
-      const location = [target.mcp, target.legacyMcp].find(
-        (item) => item?.path === path,
+      const target = targetFor(
+        await resolveTargets({ home, repositoryRoot }),
+        source.targetId,
       )
+      const location = target.mcp?.path === path ? target.mcp : undefined
       if (!location) throw new RequestError('MCP 配置位置已变化，请重新扫描。')
       snapshot = await readMcp(target, location)
     }

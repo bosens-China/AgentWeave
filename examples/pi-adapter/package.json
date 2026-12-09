@@ -1,0 +1,14 @@
+{
+  "name": "agentweave-adapter-pi",
+  "version": "1.0.0",
+  "description": "Pi external platform adapter for AgentWeave (pure TypeScript, no JS compilation required)",
+  "type": "module",
+  "main": "./index.ts",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "files": [
+    "index.ts",
+    "README.md"
+  ]
+}

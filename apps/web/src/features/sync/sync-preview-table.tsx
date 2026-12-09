@@ -1,8 +1,8 @@
 import { Button, Table, Tag } from 'antd'
-import type { SyncChange, SyncNotice, SyncPlan } from '@agentweave/protocol'
+import type { SyncChange, SyncPlan } from '@agentweave/protocol'
 import { KindTag } from '../../components/shared'
 import { actionNames } from './sync-shared'
-import { ChangeFlags, RiskTag } from './sync-plan-details'
+import { ChangeFlags } from './sync-plan-details'
 
 type Preview = {
   targetId: string
@@ -18,16 +18,6 @@ type Row = {
   content: React.ReactNode
 }
 
-const management = {
-  builtin: '平台内置，保留',
-  account: '账号管理，保留',
-  'unverified-bundle': '随附清单无法核实，保留',
-} as const
-const retained = {
-  'local-differs': '本地副本不同，保留',
-  shared: '其他平台仍在使用，保留',
-  'plugin-conflict': '与插件冲突，保留',
-} as const
 const methods = {
   package: '整包交付',
   components: '独立分发组件',
@@ -37,23 +27,30 @@ const results = {
   package: '随包提供',
   write: '写入',
   reuse: '复用已有',
-  conflict: '冲突，保留现状',
+  conflict: '冲突',
   skip: '跳过',
 } as const
 
-function noticeText(notice: SyncNotice) {
-  if (notice.reason === 'protected') return management[notice.management]
-  return notice.reason === 'pluginConflict'
-    ? `与插件 ${notice.plugins.join('、')} 版本不同，保留现状`
-    : `由插件 ${notice.plugins.join('、')} 提供，跳过独立分发`
+function isBuiltinOrRetainedWarning(warning: string): boolean {
+  return (
+    warning.includes('平台内置插件') ||
+    warning.includes('同名内置 MCP') ||
+    warning.includes('由平台维护，本次保留') ||
+    warning.includes('保留已有或共享副本') ||
+    warning.includes('共享 Skill 默认保留') ||
+    warning.includes('保留其他平台正在读取的') ||
+    warning.includes('引用并保留文件')
+  )
 }
 
 function Resource({ change }: { change: SyncChange }) {
   return (
-    <div className="wrap-anywhere">
-      <span className="font-medium">{change.name}</span>{' '}
-      <KindTag kind={change.kind} />
-      <div className="text-muted text-xs mt-0.5 font-mono">{change.path}</div>
+    <div className="wrap-anywhere flex flex-col gap-1">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <span className="font-medium">{change.name}</span>
+        <KindTag kind={change.kind} />
+      </div>
+      <div className="text-muted text-xs font-mono">{change.path}</div>
       {change.detail === 'unregister' && (
         <div className="text-xs text-muted">仅取消加载，不删除本地文件</div>
       )}
@@ -74,6 +71,7 @@ export function SyncPreviewTable({
   const rows: Row[] = []
   for (const preview of previews) {
     const { targetId, targetName, plan, error } = preview
+    const startCount = rows.length
     const add = (action: string, content: React.ReactNode, color?: string) =>
       rows.push({
         id: `${targetId}:${rows.length}`,
@@ -107,26 +105,13 @@ export function SyncPreviewTable({
         actionNames[change.action].color,
       )
     }
-    for (const notice of plan.notices ?? []) {
-      add(
-        '保留',
-        <div className="wrap-anywhere">
-          <span className="font-medium">{notice.name}</span>{' '}
-          <KindTag kind={notice.kind} /> <RiskTag risk={notice.localRisk} />
-          <div className="text-xs text-muted">
-            {noticeText(notice)}
-            {notice.retained ? ` · ${retained[notice.retained]}` : ''}
-            {notice.affectedTargets?.length
-              ? ` · 影响 ${notice.affectedTargets.map(nameOf).join('、')}`
-              : ''}
-          </div>
-          {notice.path && (
-            <div className="text-xs text-muted font-mono">{notice.path}</div>
-          )}
-        </div>,
-      )
-    }
+    // Retained notices (`保留`) and platform built-in items are intentionally hidden
     for (const delivery of plan.deliveries ?? []) {
+      if (delivery.method === 'protected') continue
+      const notableItems = delivery.items.filter(
+        (item) => item.result === 'skip' || item.result === 'conflict',
+      )
+      if (!notableItems.length) continue
       add(
         '插件',
         <div className="wrap-anywhere">
@@ -134,7 +119,7 @@ export function SyncPreviewTable({
         </div>,
         'cyan',
       )
-      for (const item of delivery.items)
+      for (const item of notableItems)
         add(
           results[item.result],
           <div className="wrap-anywhere">
@@ -149,7 +134,10 @@ export function SyncPreviewTable({
           item.result === 'conflict' ? 'orange' : undefined,
         )
     }
-    for (const warning of plan.warnings) add('注意', warning, 'orange')
+    for (const warning of plan.warnings) {
+      if (isBuiltinOrRetainedWarning(warning)) continue
+      add('注意', warning, 'orange')
+    }
     if (plan.affectedTargets.length > 1)
       add(
         '共享配置',
@@ -158,17 +146,7 @@ export function SyncPreviewTable({
       )
     if (!plan.changes.length && plan.tracking)
       add('记录', '应用后将记录组件来源')
-    if (
-      !plan.changes.length &&
-      !plan.tracking &&
-      !(
-        plan.notices?.length ||
-        plan.deliveries?.length ||
-        plan.warnings.length ||
-        plan.affectedTargets.length > 1
-      )
-    )
-      add('无需写入', '没有文件变更')
+    if (rows.length === startCount) add('无需写入', '没有文件变更')
   }
   return (
     <Table<Row>

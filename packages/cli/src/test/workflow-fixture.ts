@@ -62,14 +62,7 @@ const fixtureDirectories: string[] = []
 export async function fixture() {
   const home = await mkdtemp(join(tmpdir(), 'agentweave-workflow-'))
   fixtureDirectories.push(home)
-  await installFixtureAgents(
-    home,
-    'cursor',
-    'codex',
-    'claude',
-    'qwen',
-    'opencode',
-  )
+  await installFixtureAgents(home, 'cursor', 'codex', 'claude', 'antigravity')
   return {
     home,
     service: createService({ home, root: join(home, 'AgentWeave') }),

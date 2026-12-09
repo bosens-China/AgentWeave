@@ -65,13 +65,15 @@ test('an undeliverable resource is separate from pending changes', () => {
     <AppSidebar
       data={data}
       route={{ section: 'agent', targetId: 'pi' }}
-      syncStatuses={[status]}
       githubStatus={[]}
       onNavigate={noop}
     />,
   )
-  expect(sidebar).toContain('存在无法分发的资源')
-  expect(sidebar).not.toContain('bg-[#10b981]')
+  expect(sidebar).toContain('资源库')
+  expect(sidebar).toContain('全局规则')
+  expect(sidebar).toContain('发现与导入')
+  expect(sidebar).toContain('平台')
+  expect(sidebar).toContain('设置')
   expect(detail(false, '', status)).toContain('待处理 (0)')
   expect(detail(false, '', status)).toContain('无法分发 (1)')
 })

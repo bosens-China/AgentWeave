@@ -1,5 +1,6 @@
 import type { Resource } from '@agentweave/protocol'
 import { sameContent } from '../central/resource.js'
+import { matchBuiltinMcpRule } from './builtin-rules.js'
 import { readMcp } from './mcp.js'
 import { readPlugins } from './plugins.js'
 import { resolveTargets, targetFor } from './targets.js'
@@ -8,16 +9,8 @@ export function isCodexBuiltinMcp(
   resource: Resource,
   builtinPlugins: Set<string>,
 ) {
-  const config = resource.config
-  return (
-    resource.kind === 'mcp' &&
-    resource.id === 'computer-use' &&
-    builtinPlugins.has('computer-use') &&
-    config?.command ===
-      './Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient' &&
-    Array.isArray(config.args) &&
-    config.args.length === 1 &&
-    config.args[0] === 'mcp'
+  return Boolean(
+    matchBuiltinMcpRule(resource, { targetId: 'codex', builtinPlugins }),
   )
 }
 
@@ -25,22 +18,25 @@ export async function readCodexBuiltinMcps(home: string): Promise<Resource[]> {
   try {
     const target = targetFor(await resolveTargets({ home }), 'codex')
     const snapshot = await readMcp(target)
-    const candidates = [...snapshot.entries.values()]
-      .map((entry) => entry.resource)
-      .filter((resource) =>
-        isCodexBuiltinMcp(resource, new Set(['computer-use'])),
-      )
-    if (!candidates.length) return []
-    const plugins = await readPlugins(target)
-    const builtinPlugins = new Set(
-      plugins.entries
-        .filter(
-          (entry) => 'managedBy' in entry && entry.managedBy === 'builtin',
-        )
-        .map((entry) => entry.resource.id),
+    const allMcps = [...snapshot.entries.values()].map(
+      (entry) => entry.resource,
     )
-    if (!builtinPlugins.has('computer-use')) return []
-    return candidates.filter((resource) =>
+    if (!allMcps.length) return []
+    const needsPluginCheck = allMcps.some(
+      (resource) => resource.kind === 'mcp' && resource.id === 'computer-use',
+    )
+    let builtinPlugins = new Set<string>()
+    if (needsPluginCheck) {
+      const plugins = await readPlugins(target)
+      builtinPlugins = new Set(
+        plugins.entries
+          .filter(
+            (entry) => 'managedBy' in entry && entry.managedBy === 'builtin',
+          )
+          .map((entry) => entry.resource.id),
+      )
+    }
+    return allMcps.filter((resource) =>
       isCodexBuiltinMcp(resource, builtinPlugins),
     )
   } catch {
@@ -49,7 +45,15 @@ export async function readCodexBuiltinMcps(home: string): Promise<Resource[]> {
 }
 
 export function matchesBuiltinMcp(resource: Resource, builtins: Resource[]) {
-  return builtins.some(
-    (builtin) => resource.id === builtin.id && sameContent(resource, builtin),
+  return (
+    builtins.some(
+      (builtin) => resource.id === builtin.id && sameContent(resource, builtin),
+    ) ||
+    Boolean(
+      matchBuiltinMcpRule(resource, {
+        targetId: 'codex',
+        builtinPlugins: new Set(),
+      })?.ignoreAcrossPlatforms,
+    )
   )
 }

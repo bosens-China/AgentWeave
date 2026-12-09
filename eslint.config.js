@@ -59,6 +59,7 @@ export default tseslint.config(
     files: [
       'packages/**/*.ts',
       'scripts/**/*.ts',
+      'examples/**/*.ts',
       'examples/**/*.mjs',
       'apps/web/vite.config.ts',
       'vitest.config.ts',

@@ -150,7 +150,15 @@ export function SyncTargetPicker({
                 className={`${cardClass} cursor-pointer transition-colors ${checked ? 'border-[var(--ant-color-primary)] bg-[var(--ant-color-primary-bg)]' : 'border-[var(--ant-color-border-secondary)] bg-[var(--ant-color-bg-container)] hover:border-[var(--ant-color-border)]'}`}
               >
                 {content}
-                {summary?.known && pending > 0 && (
+                {!target.detected ? (
+                  <Tag
+                    variant="filled"
+                    color="default"
+                    className="m-0! text-xs"
+                  >
+                    未检测到
+                  </Tag>
+                ) : summary?.known && pending > 0 ? (
                   <Tag
                     variant="filled"
                     color="warning"
@@ -159,7 +167,16 @@ export function SyncTargetPicker({
                   >
                     {pending} 项待处理
                   </Tag>
-                )}
+                ) : summary?.known && summary.synced > 0 ? (
+                  <Tag
+                    variant="filled"
+                    color="success"
+                    icon={<CheckCircleOutlined />}
+                    className="m-0! text-xs"
+                  >
+                    已同步
+                  </Tag>
+                ) : null}
               </button>
             )
           })}

@@ -21,9 +21,22 @@ export async function handleLocalCommands(
       print(result)
       return true
     }
+    const visibleCandidates = values.all
+      ? result.candidates
+      : result.candidates.filter(
+          (item) =>
+            item.resource.kind !== 'instructions' &&
+            !item.builtin &&
+            item.status !== 'same',
+        )
+    const visibleIssues = values.all
+      ? result.issues
+      : result.issues.filter(
+          (item) => item.kind !== 'instructions' && !item.builtin,
+        )
     print([
       ...result.warnings.map((warning) => `提示  ${warning}`),
-      ...result.candidates.map(
+      ...visibleCandidates.map(
         ({
           id,
           status,
@@ -37,7 +50,7 @@ export async function handleLocalCommands(
         }) =>
           `${id}  ${readers?.join('、') || targetId}  ${resource.name}  ${status}${localChange ? '  ' + { added: '本机新增', updated: '本机已修改' }[localChange] : ''}${physicalPath ? '  ' + physicalPath : ''}${builtin ? '  内置' : ''}${componentConflict?.length ? `  组件版本不同：${componentConflict.join('、')}` : ''}`,
       ),
-      ...result.issues.map(
+      ...visibleIssues.map(
         ({ id, targetId, kind, name, reason, editable, builtin }) =>
           `需处理  ${id}  ${targetId}  ${name ?? kind}  ${reason}${builtin ? '  内置' : ''}${editable ? '  可编辑' : ''}`,
       ),
@@ -205,10 +218,13 @@ export async function handleResourceCommands(
       print(preview)
       return true
     }
+    const visibleGithubCandidates = values.all
+      ? preview.candidates
+      : preview.candidates.filter((item) => item.status !== 'same')
     print([
       `版本  ${preview.revision.slice(0, 8)}`,
       ...preview.warnings.map((warning) => `提示  ${warning}`),
-      ...preview.candidates.map(
+      ...visibleGithubCandidates.map(
         ({ id, status, resource }) =>
           `${id}  ${resource.kind}  ${resource.name}  ${status}`,
       ),

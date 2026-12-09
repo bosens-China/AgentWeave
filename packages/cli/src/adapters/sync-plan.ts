@@ -5,6 +5,7 @@ import { errorMessage } from '../errors.js'
 import { sharedConsumers } from './shared-paths.js'
 import { planNativeDelivery } from './native-delivery.js'
 import { openComponentLedger, type Entry } from './component-ledger.js'
+import { openSharedSkillsLedger } from './shared-skills-ledger.js'
 import {
   planSyncComponents,
   installedProviders,
@@ -21,7 +22,14 @@ import type {
   SyncBaselines,
   SyncOptions,
 } from './types.js'
-import { keyOf, object, validResourceId } from './files.js'
+import { hasRuntimePluginDriver } from './external.js'
+import {
+  actualPath,
+  fingerprint,
+  keyOf,
+  object,
+  validResourceId,
+} from './files.js'
 import { planInstructions, readInstructions } from './instructions.js'
 import { planMcp, readMcp } from './mcp.js'
 import { readPlugins } from './plugins.js'
@@ -30,6 +38,7 @@ import { resolveTargets, targetFor } from './targets.js'
 
 export async function buildSyncPlan({
   home = homedir(),
+  repositoryRoot,
   targetId,
   kinds,
   keys,
@@ -39,11 +48,10 @@ export async function buildSyncPlan({
   cleanShared = false,
   cleanDuplicates = false,
   preferComponents = [],
-  removePiOverride = false,
   builtinMcps,
 }: SyncOptions) {
   home = resolve(home)
-  const targets = await resolveTargets({ home })
+  const targets = await resolveTargets({ home, repositoryRoot })
   const target = targetFor(targets, targetId)
   const builtins = builtinMcps ?? (await readCodexBuiltinMcps(home))
   const protectedKeys = new Set(
@@ -65,6 +73,7 @@ export async function buildSyncPlan({
   const choices = new Set<string>()
   const preferred = new Set(preferComponents)
   const ledger = await openComponentLedger(home, targetId)
+  const sharedLedger = await openSharedSkillsLedger(home)
   const extraKinds = new Set<Resource['kind']>()
   if (kinds.includes('plugin')) {
     for (const kind of ['skill', 'mcp'] as const) {
@@ -88,8 +97,11 @@ export async function buildSyncPlan({
   const warnings: string[] = []
   // 其他平台的提示可能在同一批分发中变化，不能让已确认的写入计划失效。
   const advisoryWarnings: string[] = []
+  const supportsNativePlugin = Boolean(
+    target.plugin || hasRuntimePluginDriver(target.pluginDriver),
+  )
   for (const plugin of requestedPlugins) {
-    if (!target.plugin) {
+    if (!supportsNativePlugin) {
       warnings.push(plugin.name + ' → ' + target.name + '：拆分为独立组件')
       for (const name of plugin.unsupported ?? [])
         warnings.push(plugin.name + '：跳过 ' + name)
@@ -101,7 +113,7 @@ export async function buildSyncPlan({
         selectedKeys.add(keyOf(plugin) + '/' + keyOf(c))
         if (!target.kinds.includes(c.kind))
           warnings.push(plugin.name + '：目标无法加载 ' + keyOf(c))
-      } else if (!target.plugin)
+      } else if (!supportsNativePlugin)
         warnings.push(plugin.name + '：跳过 ' + keyOf(c))
     }
   }
@@ -132,7 +144,7 @@ export async function buildSyncPlan({
     .filter((r) => r.kind === 'plugin')
     .sort((a, b) => a.id.localeCompare(b.id))
   if (
-    target.plugin &&
+    supportsNativePlugin &&
     !syncKinds.includes('plugin') &&
     syncKinds.some((kind) => kind === 'skill' || kind === 'mcp')
   ) {
@@ -163,7 +175,7 @@ export async function buildSyncPlan({
   for (const kind of [...syncKinds].sort(
     (a, b) => Number(b === 'plugin') - Number(a === 'plugin'),
   )) {
-    if (kind === 'plugin' && !target.plugin) continue
+    if (kind === 'plugin' && !supportsNativePlugin) continue
     const desired = new Map<string, Resource>()
     for (const resource of selectedResources) {
       if (extraKinds.has(kind) || !object(resource) || resource.kind !== kind)
@@ -255,16 +267,50 @@ export async function buildSyncPlan({
         skipped,
         warnings,
       })
+      const activeTargetIds = new Set(
+        targets.filter((t) => t.detected).map((t) => t.id),
+      )
+      const targetNames = new Map(targets.map((t) => [t.id, t.name]))
+      if (target.usesSharedSkills) {
+        for (const [id, resource] of desired) {
+          sharedLedger.markUsed(id, targetId, owners.get(keyOf(resource)))
+        }
+      }
       section = await planSkills(
         target,
         snapshot,
         desired,
         (entry) => {
           if (!allow(entry)) return false
-          if (
-            affected.get(entry.path)?.length ||
-            target.skills === join(home, '.agents/skills')
-          ) {
+          if (target.usesSharedSkills) {
+            const { tracked, stillUsedBy } = sharedLedger.release(
+              entry.resource.id,
+              targetId,
+              activeTargetIds,
+            )
+            if (!tracked && affected.get(entry.path)?.length && !cleanShared) {
+              sharedCleanupPaths.push(entry.path)
+              warnings.push(
+                '保留其他平台正在读取的未登记共享 Skill：' + entry.path,
+              )
+              return false
+            }
+            if (stillUsedBy.length && !cleanShared) {
+              sharedCleanupPaths.push(entry.path)
+              const otherNames = stillUsedBy
+                .map((id) => targetNames.get(id) ?? id)
+                .join('、')
+              warnings.push(
+                `共享 Skill「${entry.resource.name}」仍被 ${otherNames} 使用，已移除 ${target.name} 引用并保留文件：${entry.path}`,
+              )
+              return false
+            }
+            if (stillUsedBy.length && cleanShared) {
+              sharedLedger.drop(entry.resource.id)
+            }
+            return true
+          }
+          if (affected.get(entry.path)?.length) {
             sharedCleanupPaths.push(entry.path)
             if (!cleanShared) {
               warnings.push('共享 Skill 默认保留：' + entry.path)
@@ -275,6 +321,53 @@ export async function buildSyncPlan({
         },
         warnings,
       )
+      if (target.privateSkills) {
+        const privateSnapshot = await readSkills(target.privateSkills, target)
+        warnings.push(...privateSnapshot.warnings)
+        const sharedSkillIds = new Set(
+          [...desired.keys()].map((id) => id.toLowerCase()),
+        )
+        const sharedLocations = new Set<string>()
+        for (const entry of snapshot.entries) {
+          const id = entry.resource.id.toLowerCase()
+          if (!selective) sharedSkillIds.add(id)
+          if (sharedSkillIds.has(id))
+            sharedLocations.add(await actualPath(entry.path))
+        }
+        for (const dup of privateSnapshot.entries) {
+          if (!sharedSkillIds.has(dup.resource.id.toLowerCase())) continue
+          const sharedPath = join(target.skills, dup.resource.id)
+          const privatePath = await actualPath(dup.path)
+          if (
+            sharedLocations.has(privatePath) ||
+            privatePath === (await actualPath(sharedPath))
+          )
+            continue
+          if (cleanDuplicates) {
+            section.changes.push({
+              action: 'delete',
+              key: keyOf(dup.resource),
+              name: dup.resource.name,
+              kind: 'skill',
+              beforeHash: dup.physicalHash,
+              path: dup.path,
+            })
+            section.operations.push({
+              path: dup.path,
+              expected: dup.expected,
+              beforeFingerprint: fingerprint({
+                files: dup.resource.files,
+                modes: dup.resource.modes ?? {},
+              }),
+              verifyTree: !dup.flat,
+            })
+          } else {
+            warnings.push(
+              `${target.name} 的私有目录 ${dup.path} 与共享目录 ${sharedPath} 存在同名 Skill「${dup.resource.name}」，可勾选清理重复副本`,
+            )
+          }
+        }
+      }
       advisoryWarnings.push(
         ...(await sharedSkillWarnings(
           target,
@@ -283,29 +376,9 @@ export async function buildSyncPlan({
           desired,
         )),
       )
-      if (target.sharedSkills.length) {
-        warnings.push(
-          `${target.name} 还会读取共享的 Skills。本次同步对齐 ${target.skills}，共享位置为 ${target.sharedSkills.join('、')}`,
-        )
-      }
     } else if (kind === 'mcp') {
       const snapshot = await mcpRead()
       warnings.push(...snapshot.warnings)
-      if (target.legacyMcp) {
-        try {
-          const legacy = await readMcp(target, target.legacyMcp)
-          advisoryWarnings.push(...legacy.warnings)
-          const ids = Object.keys(legacy.section).sort()
-          if (ids.length)
-            advisoryWarnings.push(
-              `Devin 仍可能从旧配置 ${target.legacyMcp.path} 加载 MCP：${ids.join('、')}。本次同步仅修改 ${target.mcp!.path}。`,
-            )
-        } catch (error) {
-          advisoryWarnings.push(
-            `无法核对 Windsurf 的旧 MCP 配置：${errorMessage(error)}`,
-          )
-        }
-      }
       nativeMcp = snapshot.section
       const allowDelete = components([...snapshot.entries.values()], [])
       section = planMcp(
@@ -391,6 +464,7 @@ export async function buildSyncPlan({
     targetId,
     target,
     ledger,
+    sharedLedger,
     kinds,
     syncKinds,
     requestedPlugins,
@@ -399,7 +473,6 @@ export async function buildSyncPlan({
     cleanShared,
     cleanDuplicates,
     preferred,
-    removePiOverride,
     runtimeTrees,
     activeRuntime,
     operations,

@@ -50,12 +50,12 @@ test('converts a Codex plugin and distributes one component without touching adj
 
   const unrelated = await writeSkill(
     home,
-    '.openclaw/skills',
+    '.claude/skills',
     'private',
     'Local Skill',
   )
   const single = {
-    targetId: 'openclaw',
+    targetId: 'claude',
     kinds: ['skill'],
     keys: ['plugin:review-kit/skill:review'],
   }
@@ -68,7 +68,7 @@ test('converts a Codex plugin and distributes one component without touching adj
     revision: components.revision,
   })
   expect(
-    await readFile(join(home, '.openclaw/skills/review/SKILL.md'), 'utf8'),
+    await readFile(join(home, '.claude/skills/review/SKILL.md'), 'utf8'),
   ).toBe(skill)
   expect(await readFile(unrelated, 'utf8')).toContain('Local Skill')
 })

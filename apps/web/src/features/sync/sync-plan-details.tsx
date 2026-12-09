@@ -75,7 +75,7 @@ export function ChangeFlags({ change }: { change: SyncChange }) {
   )
     return null
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1.5">
       {change.detail === 'unregister' && (
         <Tooltip title="仅从平台配置中取消加载注册，不删除本地文件">
           <Tag variant="filled" className="m-0! text-xs" tabIndex={0}>

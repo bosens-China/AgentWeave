@@ -17,7 +17,7 @@ import type {
   TargetSyncStatus,
 } from '@agentweave/protocol'
 import { KindIcon, KindTag, PageFailure } from '../../components/shared'
-import { kindOptions } from '../../lib/resource-kinds'
+import { centralKindOptions } from '../../lib/resource-kinds'
 import { transportNames, type SyncRequest } from './sync-shared'
 import { StatusBadge } from './status-badge'
 
@@ -93,7 +93,7 @@ export function AgentDetailPage({
       </div>
     )
 
-  const supportedKindOptions = kindOptions.filter(({ value }) =>
+  const supportedKindOptions = centralKindOptions.filter(({ value }) =>
     (target.deliveryKinds ?? target.kinds).includes(value),
   )
 

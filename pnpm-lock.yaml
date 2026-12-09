@@ -117,6 +117,9 @@ importers:
       hono:
         specifier: ^4.13.22
         version: 4.13.22
+      jiti:
+        specifier: ^2.7.0
+        version: 2.7.0
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
@@ -133,6 +136,9 @@ importers:
         specifier: ^2.9.1
         version: 2.9.1
     devDependencies:
+      '@agentweave/core':
+        specifier: workspace:*
+        version: link:../core
       '@agentweave/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -142,6 +148,31 @@ importers:
       '@types/ws':
         specifier: ^8.18.2
         version: 8.18.2
+      tsdown:
+        specifier: ^0.23.7
+        version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
+
+  packages/core:
+    dependencies:
+      jiti:
+        specifier: ^2.7.0
+        version: 2.7.0
+    devDependencies:
+      '@agentweave/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      tsdown:
+        specifier: ^0.23.7
+        version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
+
+  packages/installer:
+    devDependencies:
+      '@agentweave/core':
+        specifier: workspace:*
+        version: link:../core
+      '@agentweave/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       tsdown:
         specifier: ^0.23.7
         version: 0.23.7(tsx@4.23.15)(typescript@6.0.3)
