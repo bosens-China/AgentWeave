@@ -1,31 +1,93 @@
 import { readFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import process from 'node:process'
 import console from 'node:console'
 
-const [sha, pullsFile, packageFile, manifestFile] = process.argv.slice(2)
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+
+const [sha, pullsFile, configFile, manifestFile, rootDir = '.'] =
+  process.argv.slice(2)
 const pulls = JSON.parse(readFileSync(pullsFile, 'utf8'))
-const packageVersion = JSON.parse(readFileSync(packageFile, 'utf8')).version
-const manifestVersion = JSON.parse(readFileSync(manifestFile, 'utf8'))['.']
+const config = JSON.parse(readFileSync(configFile, 'utf8'))
+const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
+
+const isReleaseHead = (ref) =>
+  ref === 'release-please--branches--main' ||
+  (typeof ref === 'string' &&
+    ref.startsWith('release-please--branches--main--'))
+
 const candidates = pulls.filter(
   (pr) =>
     pr.merged_at &&
     pr.merge_commit_sha === sha &&
     pr.base?.ref === 'main' &&
-    pr.head?.ref === 'release-please--branches--main' &&
+    isReleaseHead(pr.head?.ref) &&
     pr.labels?.some((label) => label.name === 'autorelease: pending'),
 )
+
 if (candidates.length > 1) throw new Error('多个发布 PR 指向同一提交')
+
 if (candidates.length === 0) {
   console.log('release=false')
-} else {
-  if (
-    typeof packageVersion !== 'string' ||
-    !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(packageVersion) ||
-    packageVersion !== manifestVersion ||
-    candidates[0].title !== `chore(main): release ${packageVersion}`
+  process.exit(0)
+}
+
+const pr = candidates[0]
+const configuredPackages = Object.entries(config.packages ?? {}).map(
+  ([releasePath, entry]) => {
+    // The CLI tracks the repo root because it ships code from multiple workspaces.
+    const pkgPath = releasePath === '.' ? 'packages/cli' : releasePath
+    const pkgJson = JSON.parse(
+      readFileSync(join(rootDir, pkgPath, 'package.json'), 'utf8'),
+    )
+    const component =
+      typeof entry?.component === 'string' && entry.component
+        ? entry.component
+        : basename(pkgPath)
+    const manifestVersion = manifest[releasePath]
+    if (
+      typeof pkgJson.version !== 'string' ||
+      !SEMVER_RE.test(pkgJson.version) ||
+      pkgJson.version !== manifestVersion
+    ) {
+      throw new Error(`包 ${pkgPath} 的 package.json 与 manifest 版本不一致`)
+    }
+    return {
+      path: pkgPath,
+      name: pkgJson.name,
+      component,
+      version: pkgJson.version,
+      tag: `${component}-v${pkgJson.version}`,
+    }
+  },
+)
+
+const titleMatch =
+  /^chore\(main\): release ([a-z0-9-]+) (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
+    pr.title ?? '',
   )
-    throw new Error('发布 PR 标题与版本文件不一致')
-  console.log(
-    `release=true\nversion=${packageVersion}\npr=${candidates[0].number}`,
+
+if (!titleMatch) {
+  throw new Error(`无法识别的发布 PR 标题：${pr.title ?? ''}`)
+}
+
+const [, titleComponent, titleVersion] = titleMatch
+const target = configuredPackages.find(
+  (pkg) => pkg.component === titleComponent,
+)
+if (!target) {
+  throw new Error(`发布 PR 指向未配置的组件：${titleComponent}`)
+}
+if (target.version !== titleVersion) {
+  throw new Error(
+    `发布 PR 版本（${titleVersion}）与包 ${target.path} 版本（${target.version}）不一致`,
   )
 }
+
+console.log(
+  [
+    'release=true',
+    `pr=${pr.number}`,
+    `packages=${JSON.stringify([target])}`,
+  ].join('\n'),
+)

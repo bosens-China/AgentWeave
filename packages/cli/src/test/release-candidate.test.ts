@@ -1,11 +1,12 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 
 const directories: string[] = []
 const script = resolve('.github/scripts/release-candidate.mjs')
+
 afterEach(async () => {
   await Promise.all(
     directories
@@ -14,43 +15,111 @@ afterEach(async () => {
   )
 })
 
-test('only allows a pending release PR merged at the checked commit', async () => {
+async function createFixture() {
   const dir = await mkdtemp(join(tmpdir(), 'agentweave-release-'))
   directories.push(dir)
+  for (const [pkgPath, name, version] of [
+    ['packages/core', '@agentweave/core', '0.1.1'],
+    ['packages/installer', '@agentweave/install', '0.1.0'],
+    ['packages/adapter-pi', '@agentweave/adapter-pi', '1.0.1'],
+    ['packages/cli', '@agentweave/cli', '0.4.1'],
+  ] as const) {
+    await mkdir(join(dir, pkgPath), { recursive: true })
+    await writeFile(
+      join(dir, pkgPath, 'package.json'),
+      JSON.stringify({ name, version }),
+    )
+  }
+  const config = join(dir, 'release-please-config.json')
+  const manifest = join(dir, '.release-please-manifest.json')
   const pulls = join(dir, 'pulls.json')
-  const pkg = join(dir, 'package.json')
-  const manifest = join(dir, 'manifest.json')
-  await writeFile(pkg, JSON.stringify({ version: '1.2.3' }))
-  await writeFile(manifest, JSON.stringify({ '.': '1.2.3' }))
-  const pr = {
-    number: 7,
-    title: 'chore(main): release 1.2.3',
+  await copyFile(resolve('release-please-config.json'), config)
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      'packages/core': '0.1.1',
+      'packages/installer': '0.1.0',
+      'packages/adapter-pi': '1.0.1',
+      '.': '0.4.1',
+    }),
+  )
+  const run = (sha: string) =>
+    execFileSync(
+      process.execPath,
+      [script, sha, pulls, config, manifest, dir],
+      {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+  return { dir, pulls, manifest, run }
+}
+
+test('identifies package releases with separate versions and the root CLI component', async () => {
+  const { pulls, manifest, run } = await createFixture()
+  const cliPr = {
+    number: 12,
+    title: 'chore(main): release cli 0.4.1',
     merged_at: '2026-01-01T00:00:00Z',
-    merge_commit_sha: 'checked-sha',
+    merge_commit_sha: 'cli-sha',
     base: { ref: 'main' },
-    head: { ref: 'release-please--branches--main' },
+    head: { ref: 'release-please--branches--main--components--cli' },
     labels: [{ name: 'autorelease: pending' }],
   }
-  const run = (sha: string) =>
-    execFileSync(process.execPath, [script, sha, pulls, pkg, manifest], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-  await writeFile(pulls, JSON.stringify([pr]))
-  expect(run('checked-sha')).toContain('release=true\nversion=1.2.3\npr=7')
-  expect(run('later-sha')).toBe('release=false\n')
-  await writeFile(pulls, JSON.stringify([{ ...pr, merged_at: null }]))
-  expect(run('checked-sha')).toBe('release=false\n')
-  await writeFile(pulls, JSON.stringify([{ ...pr, head: { ref: 'feature' } }]))
-  expect(run('checked-sha')).toBe('release=false\n')
+  const corePr = {
+    number: 13,
+    title: 'chore(main): release core 0.1.1',
+    merged_at: '2026-01-02T00:00:00Z',
+    merge_commit_sha: 'core-sha',
+    base: { ref: 'main' },
+    head: { ref: 'release-please--branches--main--components--core' },
+    labels: [{ name: 'autorelease: pending' }],
+  }
+
+  const piPr = {
+    ...corePr,
+    number: 14,
+    title: 'chore(main): release adapter-pi 1.0.1',
+    head: { ref: 'release-please--branches--main--components--adapter-pi' },
+    merge_commit_sha: 'pi-sha',
+  }
+
+  await writeFile(pulls, JSON.stringify([cliPr, corePr, piPr]))
+  expect(run('cli-sha')).toContain(
+    'release=true\npr=12\npackages=[{"path":"packages/cli","name":"@agentweave/cli","component":"cli","version":"0.4.1","tag":"cli-v0.4.1"}]',
+  )
+  expect(run('core-sha')).toContain(
+    'release=true\npr=13\npackages=[{"path":"packages/core","name":"@agentweave/core","component":"core","version":"0.1.1","tag":"core-v0.1.1"}]',
+  )
+  expect(run('pi-sha')).toContain(
+    'release=true\npr=14\npackages=[{"path":"packages/adapter-pi","name":"@agentweave/adapter-pi","component":"adapter-pi","version":"1.0.1","tag":"adapter-pi-v1.0.1"}]',
+  )
+  expect(run('other-sha')).toBe('release=false\n')
+
+  await writeFile(pulls, JSON.stringify([{ ...cliPr, merged_at: null }]))
+  expect(run('cli-sha')).toBe('release=false\n')
+
+  await writeFile(pulls, JSON.stringify([{ ...cliPr, head: { ref: 'feat' } }]))
+  expect(run('cli-sha')).toBe('release=false\n')
+
   await writeFile(
     pulls,
-    JSON.stringify([{ ...pr, labels: [{ name: 'autorelease: tagged' }] }]),
+    JSON.stringify([{ ...cliPr, labels: [{ name: 'autorelease: tagged' }] }]),
   )
-  expect(run('checked-sha')).toBe('release=false\n')
-  await writeFile(pulls, JSON.stringify([pr, pr]))
-  expect(() => run('checked-sha')).toThrow()
-  await writeFile(pulls, JSON.stringify([pr]))
-  await writeFile(manifest, JSON.stringify({ '.': '1.2.4' }))
-  expect(() => run('checked-sha')).toThrow()
+  expect(run('cli-sha')).toBe('release=false\n')
+
+  await writeFile(pulls, JSON.stringify([cliPr, cliPr]))
+  expect(() => run('cli-sha')).toThrow()
+
+  await writeFile(pulls, JSON.stringify([cliPr]))
+  await writeFile(
+    manifest,
+    JSON.stringify({
+      'packages/core': '0.1.1',
+      'packages/installer': '0.1.0',
+      'packages/adapter-pi': '1.0.1',
+      '.': '0.4.2',
+    }),
+  )
+  expect(() => run('cli-sha')).toThrow()
 })

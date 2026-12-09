@@ -10,11 +10,11 @@
   "packageManager": "pnpm@11.17.0",
   "scripts": {
     "setup": "pnpm install && tsx scripts/install-hooks.ts",
-    "build": "pnpm --filter @agentweave/core run build && pnpm --filter @agentweave/install run build && pnpm --filter agentweave-cli run build && pnpm --filter @agentweave/web run build",
-    "cli": "pnpm --filter agentweave-cli run cli",
-    "ui": "pnpm --filter agentweave-cli run cli ui",
-    "dev": "pnpm -r --parallel --filter agentweave-cli --filter @agentweave/web run dev",
-    "dev:api": "pnpm --filter agentweave-cli run dev",
+    "build": "pnpm --filter @agentweave/core run build && pnpm --filter @agentweave/install run build && pnpm --filter @agentweave/cli run build && pnpm --filter @agentweave/web run build",
+    "cli": "pnpm --filter @agentweave/cli run cli",
+    "ui": "pnpm --filter @agentweave/cli run cli ui",
+    "dev": "pnpm -r --parallel --filter @agentweave/cli --filter @agentweave/web run dev",
+    "dev:api": "pnpm --filter @agentweave/cli run dev",
     "dev:web": "pnpm --filter @agentweave/web run dev",
     "docs:dev": "pnpm --filter @agentweave/docs run dev",
     "docs:build": "pnpm --filter @agentweave/docs run build",
@@ -23,7 +23,11 @@
     "lint": "eslint .",
     "test": "vitest run",
     "format": "prettier --write apps packages scripts docs README.md package.json pnpm-workspace.yaml tsconfig.json vitest.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
-    "pack:cli": "pnpm --filter agentweave-cli pack --pack-destination dist"
+    "pack:core": "pnpm --filter @agentweave/core pack --pack-destination dist",
+    "pack:install": "pnpm --filter @agentweave/install pack --pack-destination dist",
+    "pack:cli": "pnpm --filter @agentweave/cli pack --pack-destination dist",
+    "pack:adapter-pi": "pnpm --filter @agentweave/adapter-pi pack --pack-destination dist",
+    "pack:all": "pnpm run pack:core && pnpm run pack:install && pnpm run pack:cli && pnpm run pack:adapter-pi"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
