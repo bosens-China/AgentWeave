@@ -1,12 +1,12 @@
-# AgentWeave 插件开发、构建与安装多场景实战手册
+# AgentWeave Core 插件开发、构建与安装实战手册
 
-本文档面向开发者与 AI Agent，提供可直接套用的完整配置、纯 TypeScript 平台插件模板、多场景命令与排错方案。
+本文档面向 AI Agent 与插件作者，提供可直接套用的插件模板、社区平台适配器三档实现、版本契约、CI 构建流水线与排错清单。
 
 ---
 
 ## 场景 1：从零创建单插件仓库并本地验证安装
 
-适合团队或个人维护一套跨平台工具包（同时包含 Skills、MCP、子智能体、规则与平台专属 Hooks）。
+适合团队或个人维护一套跨平台插件（同时包含 Skills、MCP、子智能体、常驻规则与平台专属 Hooks）。
 
 ### 1.1 初始化目录
 
@@ -36,7 +36,9 @@ my-team-kit/
   "name": "my-team-kit",
   "version": "1.0.0",
   "description": "团队代码审查与安全检查插件",
-  "author": { "name": "team" }
+  "author": { "name": "team" },
+  "license": "MIT",
+  "keywords": ["code-review", "security"]
 }
 ```
 
@@ -52,6 +54,15 @@ description: Review pull requests for correctness, edge cases, and test coverage
 
 1. Check logic bugs and boundary conditions.
 2. Verify unit tests cover the changed paths.
+```
+
+`agentweave/rules/coding-style.md`：
+
+```markdown
+# 团队代码风格
+
+- 优先复用现有模块，保持改动最小化。
+- 提交前完成类型检查与单元测试。
 ```
 
 `agentweave.config.ts`：
@@ -84,14 +95,14 @@ npx @agentweave/install ./dist -t cursor -t antigravity -y
 
 - **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包。
 - **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包。
-- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`。
-- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`）。
+- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为带 `alwaysApply: true` 的 `.mdc`）。
+- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；`rules/*.md` 已合并为 `rules/AGENTS.md`）。
 
 ---
 
 ## 场景 2：Monorepo 多插件仓库与按需安装
 
-适合一个仓库维护多个独立插件，一次性构建出统一索引，安装时可按插件名筛选。
+适合一个仓库维护多个独立插件，一次性构建出统一索引，安装时按插件名筛选。
 
 ### 2.1 支持的两种 Monorepo 结构
 
@@ -152,13 +163,11 @@ npx @agentweave/install owner/my-team-kit --dir release/agents -t antigravity -y
 执行机制：
 
 1. 自动将远程仓库**浅克隆（`git clone --depth 1`）到系统临时目录**。
-2. 定位并校验 `agentweave-build.json`。
-3. 按 `install.steps` 依次执行全局安装，且所有路径强制校验在用户主目录 `~` 内（拦截 `..` 和越权符号链接）。
-4. 无论成功还是失败，在 `finally` 中自动删除临时克隆目录，不留垃圾文件。
+2. 定位并校验 `agentweave-build.json`（含 `version`、`installApiVersion` 与步骤类型白名单）。
+3. 按 `install.steps` 依次执行全局安装，所有目标路径强制校验在用户主目录 `~` 内（拦截 `..` 和越权符号链接）。
+4. 无论成功还是失败，在 `finally` 中自动删除临时克隆目录，不留残留文件。
 
 ### 3.2 AI Agent 推荐的两步安全调用模板
-
-当 AI Agent 帮用户安装远程插件时，强烈建议按「先 `--dry-run --json` 检查 → 再 `-y --json` 执行」两步走：
 
 ```sh
 # 第一步：获取安装计划（不改动本机任何文件）
@@ -171,25 +180,26 @@ npx @agentweave/install owner/my-team-kit --all -y --json
 
 ---
 
-## 场景 4：编写纯 TypeScript 外部平台插件（`defineAdapter`）
+## 场景 4：编写社区平台适配器（`defineAdapter`）
 
-无论是让 `@agentweave/core` 编译出新平台产物，还是让 `agentweave` Web / 管理 CLI 支持新平台的发现与分发，**全部统一用纯 TypeScript 编写**（`defineAdapter(...)`），运行时通过 `jiti` 加载，无需预编译 JS。
+平台适配器统一用 `defineAdapter(...)` 编写，支持直接以纯 TypeScript（运行时 `jiti` 加载）或预编译 `.js`/`.mjs` npm 包形式发布。
 
-### 4.1 三档插件能力对比
+### 4.1 三档插件能力与安装器边界
 
-| 档位     | `pluginSupport` | 适用平台                                                        | 关键配置                                                                                         |
-| :------- | :-------------- | :-------------------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
-| 完整插件 | `'full'`        | 平台原生支持插件目录                                            | 声明 `pluginSpec`，零代码自动享有编译 + `agentweave-build.json` 安装步骤                         |
-| 部分插件 | `'partial'`     | 平台只原生支持部分组件（如 Pi 仅包管理 Skills，MCP 需另行写入） | 自定义 `compile` + `buildInstallPlan`（构建/安装）与 `readPlugins` / `planPlugins`（管理端同步） |
-| 拆包分发 | `'none'`        | 平台无插件概念，只认 Skills 目录 + MCP 配置文件（如 OpenCode）  | 只需声明 `skills` / `mcp` / `instructions`，Core 自动生成 `copy-skills` + `merge-json` 安装步骤  |
+| 档位     | `pluginSupport` | 适用平台                                                   | 构建 & 安装行为                                                                                                                                                              |
+| :------- | :-------------- | :--------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 完整插件 | `'full'`        | 平台原生支持插件目录                                       | 声明 `pluginSpec`，零代码自动编译 + 生成 `copy-dir` 安装步骤，`npx @agentweave/install` 直接支持                                                                             |
+| 部分插件 | `'partial'`     | 平台只原生支持部分组件（如 Pi 仅包管理 Skills）            | 自定义 `compile` + `buildInstallPlan` 支持 `@agentweave/install`，配合 `readPlugins` / `planPlugins` 支持 `@agentweave/cli`                                                  |
+| 散装平台 | `'none'`        | 平台无独立插件包概念，只认散装 Skills + MCP（如 OpenCode） | 声明 `skills` / `mcp` / `instructions` 供 `@agentweave/cli` 管理端按需同步；构建清单中标记 `supported: false` / `method: "unsupported"`，不走 `@agentweave/install` 散装写入 |
 
 ### 4.2 模板 A：零代码完整插件平台（`full` + `pluginSpec`）
 
 ```ts
 // adapters/myagent.ts
-import { defineAdapter } from '@agentweave/core'
+import { ADAPTER_API_VERSION, defineAdapter } from '@agentweave/core'
 
 export default defineAdapter({
+  apiVersion: ADAPTER_API_VERSION,
   id: 'myagent',
   name: 'MyAgent',
   root: '~/.myagent',
@@ -214,13 +224,14 @@ export default defineAdapter({
 })
 ```
 
-### 4.3 模板 B：自动拆包平台（`none`，以 OpenCode 为例）
+### 4.3 模板 B：散装平台（`none`，以 OpenCode 为例）
 
 ```ts
 // adapters/opencode.ts
-import { defineAdapter } from '@agentweave/core'
+import { ADAPTER_API_VERSION, defineAdapter } from '@agentweave/core'
 
 export default defineAdapter({
+  apiVersion: ADAPTER_API_VERSION,
   id: 'opencode',
   name: 'OpenCode',
   root: '~/.config/opencode',
@@ -239,16 +250,17 @@ export default defineAdapter({
 })
 ```
 
-> `@agentweave/core` 会为该平台自动生成 `method: "unpack"` 的声明式安装计划：把 Skills 复制到 `~/.agents/skills`，把转码后的 MCP 合并写入 `~/.config/opencode/opencode.json` 的 `mcp` 字段。下游 `npx @agentweave/install` 即使完全不认识 OpenCode，也能直接安装成功！
+> 该类平台没有独立插件包概念，通过 `agentweave adapter add ./adapters/opencode.ts` 接入 `@agentweave/cli` 后，即可在 Web 界面或 CLI 中按需分发 Skills、MCP 与全局规则。
 
-### 4.4 模板 C：自定义编译与安装步骤（`partial`，以 Pi 为例）
+### 4.4 模板 C：自定义编译与声明式安装步骤（`partial`，以 Pi 为例）
 
-当平台需要自定义目录结构或额外登记步骤（例如写入 `~/.pi/agent/settings.json` 的 `packages` 数组），在 `defineAdapter` 中提供 `compile` 和 `buildInstallPlan`：
+当平台需要自定义产物结构或额外登记步骤（例如写入 `~/.pi/agent/settings.json` 的 `packages` 数组），在 `defineAdapter` 中提供 `compile` 和 `buildInstallPlan`：
 
 ```ts
-import { defineAdapter } from '@agentweave/core'
+import { ADAPTER_API_VERSION, defineAdapter } from '@agentweave/core'
 
 export default defineAdapter({
+  apiVersion: ADAPTER_API_VERSION,
   id: 'pi',
   name: 'Pi',
   root: '~/.pi/agent',
@@ -258,7 +270,7 @@ export default defineAdapter({
 
   compile(source) {
     // 返回编译后的 { tree: { files, modes }, warnings }
-    // 完整参考仓库内 examples/pi-adapter/index.ts
+    // 完整参考仓库内 packages/adapter-pi/index.ts
     return {
       tree: {
         files: {
@@ -305,41 +317,49 @@ export default defineAdapter({
 // agentweave.config.ts
 import { defineConfig } from '@agentweave/core'
 import piAdapter from './adapters/pi.ts'
-import opencodeAdapter from './adapters/opencode.ts'
 
 export default defineConfig({
   outDir: 'dist',
-  targets: ['codex', 'claude', 'cursor', 'antigravity', 'pi', 'opencode'],
-  adapters: [piAdapter, opencodeAdapter],
+  targets: ['codex', 'claude', 'cursor', 'antigravity', 'pi'],
+  adapters: [piAdapter],
 })
 ```
 
-### 4.6 发布为纯 TS npm 平台插件包
+### 4.6 发布社区适配器 npm 包（兼容 TS 与预编译 JS/MJS）
 
 - **包名规范**：
-  - 官方 / 组织内置包：`@agentweave/adapter-<name>`（在 Web/CLI 中自动标记为 **`内置`**）
-  - 社区外部包：`agentweave-adapter-<name>`（在 Web/CLI 中自动标记为 **`外部`**）
-- **`package.json` 写法（无需编译为 JS）**：
+  - 官方内置包：`@agentweave/adapter-<name>`（在 `@agentweave/cli` 搜索中标记 `[内置]`）
+  - 社区外部包：`agentweave-adapter-<name>`（在 `@agentweave/cli` 搜索中标记 `[外部]`）
+- **版本契约与 `package.json` 写法**：
+  - 声明 `agentweave.adapterApi: 1` 与 `peerDependencies["@agentweave/core"]`，加载器在执行代码前即校验版本兼容性；
+  - 既可直接发布纯 TS（`exports: { ".": "./index.ts" }`），也可发布预编译 ESM（`exports: { ".": { "types": "./dist/index.d.mts", "import": "./dist/index.mjs" } }`）。
 
 ```json
 {
   "name": "agentweave-adapter-myagent",
   "version": "1.0.0",
   "type": "module",
-  "main": "./index.ts",
-  "exports": { ".": "./index.ts" },
-  "files": ["index.ts"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    }
+  },
+  "files": ["dist"],
+  "agentweave": {
+    "adapterApi": 1
+  },
   "peerDependencies": {
-    "@agentweave/core": "^0.4.0"
+    "@agentweave/core": "^0.1.0"
   }
 }
 ```
 
 ---
 
-## 场景 5：GitHub Actions CI 自动构建可安装产物
+## 场景 5：GitHub Actions CI 自动构建并验证产物
 
-如果希望用户随时执行 `npx @agentweave/install owner/repo --all -y` 直接装到最新版，可以在 CI 中运行 `agentweave-core build` 并将 `dist/`（含 `dist/agentweave-build.json`）提交到发布分支（如 `dist` 或 `main`）：
+如果希望用户随时执行 `npx @agentweave/install owner/repo --all -y` 安装最新版，可在 CI 中运行 `@agentweave/core build` 并用 `@agentweave/install --dry-run` 校验清单：
 
 ```yaml
 name: Build AgentWeave Artifacts
@@ -355,30 +375,34 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - run: npm ci
       - run: npx @agentweave/core build . --out dist --marketplace
       - name: Verify installer manifest (dry-run)
         run: npx @agentweave/install ./dist -t cursor -t antigravity --dry-run --json
 ```
 
-> 产物推到独立分支（例如 `artifacts`）时，用户只需带 `--ref artifacts`：
+> 产物推到独立分支（例如 `artifacts`）时，用户只需加 `--ref artifacts`：
 > `npx @agentweave/install owner/repo --ref artifacts -t cursor -t codex -y`
 
 ---
 
-## 场景 6：常见问题与排错清单
+## 场景 6：常见报错与边界排查
 
 1. **报错「未找到构建清单 agentweave-build.json」**
-   - 原因：目标仓库没有运行 `@agentweave/core` 构建，或构建产物在非默认子目录。
-   - 解决：先在源码仓库执行 `npx @agentweave/core build .`，或安装时传 `--dir <构建子目录>`。不要指望 `@agentweave/install` 直接编译源码——这是刻意的极简边界。
-2. **报错「该平台插件未声明 buildInstallPlan 安装元数据」**
-   - 原因：第三方自定义 `compile` 适配器没有返回 `buildInstallPlan`，所以构建清单里标为 `supported: false` / `method: "unsupported"`。
-   - 解决：在对应 TS 适配器中补齐 `buildInstallPlan(...)` 返回声明式 `steps`（`copy-dir` / `copy-skills` / `merge-json` / `register-json-array` / `native-cli`），重新构建即可。
-3. **想把插件装到当前项目的 `.cursor/` 或 `.claude/`？**
-   - AgentWeave 只管理**用户级全局配置（`~` 下）**，有意不做项目级安装。
-4. **本地测试时如何不污染自己真实主目录？**
-   - `npx @agentweave/install` 读取 `HOME` 环境变量，临时验证可直接指定：`HOME=/tmp/test-home npx @agentweave/install ./dist -t cursor -y`。
-5. **MCP 中的插件路径和环境变量怎么写最通用？**
-   - 插件内脚本路径统一写 `${PLUGIN_ROOT}/...`，构建时自动按平台替换为目标语法（如 Claude 自动转为 `${CLAUDE_PLUGIN_ROOT}`）。
-   - 敏感密钥统一写成 `${ENV_NAME}` 并在 `envVars` 中声明，不要把明文密钥硬编码进 `mcp.json`。
+   - 原因：目标仓库尚未运行 `@agentweave/core build`，或产物位于非默认子目录。
+   - 解决：先执行 `npx @agentweave/core build .`，或安装时传 `--dir <子目录>`。`@agentweave/install` 有意不做源码编译。
+2. **报错「该平台不支持独立插件包安装」/ `method: "unsupported"`**
+   - 原因：目标平台 `pluginSupport: 'none'`（无插件包概念）或 `partial` 适配器未提供 `buildInstallPlan`。
+   - 解决：散装平台请用 `@agentweave/cli`（Web/CLI）管理同步；部分插件平台请补齐 `buildInstallPlan` 后重新构建。
+3. **报错「构建清单或 installApiVersion 版本高于当前安装器」**
+   - 原因：插件由更高版本 `@agentweave/core` 构建，引入了当前安装器尚不支持的步骤或清单版本。
+   - 解决：改用最新安装器重试：`npx @agentweave/install@latest ...`。
+4. **想把插件装到当前项目的 `.cursor/` 或 `.claude/`？**
+   - AgentWeave 仅面向**用户级全局配置（`~` 下）**，不做项目级安装。
+5. **如何在本地沙盒测试而不污染真实主目录？**
+   - `npx @agentweave/install` 读取 `HOME` 环境变量，临时验证可直接指定：
+     `HOME=/tmp/test-home npx @agentweave/install ./dist -t cursor -y`。
+6. **MCP 中的插件路径和环境变量怎么写最通用？**
+   - 插件内脚本路径统一写 `${PLUGIN_ROOT}/...`，构建时自动按平台转换（如 Claude 转为 `${CLAUDE_PLUGIN_ROOT}`）。
+   - 密钥统一写 `${ENV_NAME}` 并在 `envVars` 中声明，不要硬编码明文。

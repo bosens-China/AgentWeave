@@ -10,12 +10,17 @@ npm run setup
 
 ## Workspace 结构
 
-| 目录                | 内容                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `packages/cli`      | TypeScript CLI、本机 WebSocket 接口、静态网页服务和 Agent 适配。开发时由 `tsx` 运行，发布时由 `tsdown` 构建。 |
-| `apps/web`          | React TSX 管理界面，由 Vite 构建，使用 UnoCSS 和 Ant Design 默认主题。                                        |
-| `packages/protocol` | CLI 和网页共用的 API 类型。                                                                                   |
-| `apps/docs`         | 使用 Rspress 构建的文档站。Markdown 源文件位于 `apps/docs/docs`。                                             |
+仓库维护三个核心 npm 包和独立发布的官方 Pi 适配器。
+
+| 目录                  | 包名 / 可见性                    | 内容                                                                                                                  |
+| --------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`       | `@agentweave/core`（公开）       | 跨平台插件源码规范、编译器、提取器、适配器 SDK 与 `agentweave-core` 构建 CLI。                                        |
+| `packages/installer`  | `@agentweave/install`（公开）    | 零运行时依赖的独立插件安装器 CLI（`agentweave-install`），严格消费 `agentweave-build.json`。                          |
+| `packages/cli`        | `@agentweave/cli`（公开）        | 管理型 CLI（`agentweave`）、本机 WebSocket 接口、静态网页服务（`agentweave ui` 内置 `apps/web` 构建产物）与同步引擎。 |
+| `packages/adapter-pi` | `@agentweave/adapter-pi`（公开） | 独立维护和发布的官方 Pi 平台插件，通过适配器机制按需安装。                                                            |
+| `apps/web`            | `@agentweave/web`（私有）        | React TSX 管理界面，构建直出 `packages/cli/dist/ui/`，随 `@agentweave/cli` 一并发布。                                 |
+| `packages/protocol`   | `@agentweave/protocol`（私有）   | 内部共享协议与类型定义，在构建公开包时内联打包。                                                                      |
+| `apps/docs`           | `@agentweave/docs`（私有）       | 使用 Rspress 构建的文档站。Markdown 源文件位于 `apps/docs/docs`。                                                     |
 
 ## 本地开发
 
@@ -41,25 +46,27 @@ CLI 可独立运行。默认情况下，CLI 和网页读写同一个 `~/AgentWea
 
 运行 `pnpm typecheck` 检查类型，运行 `pnpm test` 验证业务流程。`pnpm format` 可格式化源码和文档。
 
-## 构建 CLI 安装包
+## 构建公开 npm 安装包
 
 ```sh
-npm run pack:cli
-npm install -g ./dist/agentweave-cli-0.1.0.tgz
+pnpm run pack:all
+npm install -g ./dist/agentweave-cli-*.tgz
 agentweave ui
 ```
 
-安装包同时包含编译后的 CLI 和网页。也可以用 `npm run build` 构建仓库里的 CLI 和网页，再用 `npm run ui` 直接打开本地界面。
+`@agentweave/cli` 安装包同时包含编译后的 CLI 和本地网页界面。也可以用 `pnpm run build` 构建全部包，再用 `pnpm run ui` 直接打开本地界面。
 
-## 自动发布 npm 版本
+## 自动发布 npm 版本（独立版本）
 
-代码可直接推送到 `main`。GitHub Actions 检查通过后，Release Please 根据上次发布以来的提交创建或更新发布 PR。确认版本和更新日志后，合并发布 PR；合并后的检查通过时，系统创建 Git 标签和 GitHub Release，并发布 `agentweave-cli`。普通代码推送不会直接发布 npm。
+GitHub Actions 检查通过后，Release Please 为各包独立创建或更新发布 PR。Core、安装器和 Pi 适配器跟踪各自的包目录。CLI 组件跟踪仓库根目录，覆盖随安装包发布的 Web UI 和共享源码，并在发布 PR 中更新 `packages/cli/package.json`。
+
+合并发布 PR 后，工作流会创建对应的 Git 标签（`core-v*`、`install-v*`、`cli-v*` 或 `adapter-pi-v*`）和 GitHub Release，再通过 GitHub OIDC 发布 npm 包。
 
 | 提交消息示例                                         | 版本变化                       |
 | ---------------------------------------------------- | ------------------------------ |
-| `fix(cli): 修复参数处理`                             | 补丁版本，例如 `0.1.0 → 0.1.1` |
-| `perf: 加快资源扫描`                                 | 补丁版本                       |
-| `feat: 支持分发 npm 包`                              | 小版本，例如 `0.1.0 → 0.2.0`   |
+| `fix(cli): 修复参数处理`                             | 补丁版本，例如 `0.4.0 → 0.4.1` |
+| `perf(core): 加快编译速度`                           | 补丁版本                       |
+| `feat(install): 支持按插件筛选安装`                  | 小版本，例如 `0.1.0 → 0.2.0`   |
 | `feat!: 调整分发接口` 或带 `BREAKING CHANGE:` 的提交 | 大版本，例如 `0.1.0 → 1.0.0`   |
 | `docs:`、`chore:` 等常规维护                         | 跳过发版                       |
 
@@ -67,7 +74,7 @@ agentweave ui
 
 ### 发布配置
 
-在 `agentweave-cli` 的 npm 设置中配置 GitHub Actions Trusted Publisher：owner 为 `bosens-China`，仓库为 `AgentWeave`，Workflow filename 为 `release.yml`，Environment name 留空，允许 `npm publish`。参见 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。GitHub 仓库还需要允许 Actions 创建 PR。
+为 `@agentweave/core`、`@agentweave/install`、`@agentweave/cli` 和 `@agentweave/adapter-pi` 各自配置 GitHub Actions Trusted Publisher。owner 为 `bosens-China`，仓库为 `AgentWeave`，Workflow filename 为 `release.yml`，Environment name 留空，并授予 `npm publish` 权限。新包需先手工发布初始版本，再绑定 Trusted Publisher。GitHub 仓库也需允许 Actions 创建 PR。 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
 
 CI 使用 GitHub OIDC 授权。如果 npm 发布任务失败，先确认该版本是否已经出现在 npm；未发布时，在对应的 Actions 运行中重新运行失败的任务。
 

@@ -5,7 +5,7 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 1. **统一标准协议（`@agentweave/protocol`）**：定义中立插件目录规范、标准 MCP 模型、统一纯 TypeScript 平台插件协议（`defineAdapter`）与自描述构建安装清单（`agentweave-build.json`）。
 2. **Core 构建核心（`@agentweave/core`）**：类 Vite 工程体验（`agentweave/` + `agentweave.config.ts`），本地 / CI 阶段一次性编译多平台成品包并产出含声明式安装步骤的 `agentweave-build.json`。
 3. **独立安装器 CLI（`@agentweave/install`）**：零运行时依赖的极简 `npx` 包，拉取远程 Git 仓库（克隆到临时目录并自动清理）或本地构建目录，严格消费 `agentweave-build.json` 安装到 1 个或多个本机全局平台。
-4. **中央仓库、Web 界面与管理型 CLI（`agentweave-cli` + `apps/web`）**：中立存储本机资源，提供简洁流畅的本地 Web 界面与 1:1 对标的管理型 CLI（含非交互与 `--json` 输出）。
+4. **中央仓库、Web 界面与管理型 CLI（`@agentweave/cli`，内置 `apps/web`）**：中立存储本机资源，提供简洁流畅的本地 Web 界面（`agentweave ui`）与 1:1 对标的管理型 CLI（含非交互与 `--json` 输出）。
 
 ## 使用范围与非目标
 
@@ -33,9 +33,10 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
   - **Cursor**（`cursor`）：共享技能池 `~/.agents/skills`、`~/.cursor/mcp.json`、`~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true` 头与区块）、本地目录插件 `~/.cursor/plugins/local/`。
   - **Antigravity**（`antigravity`）：`~/.gemini/config/skills`、`~/.gemini/config/mcp_config.json`、`~/.gemini/GEMINI.md`、目录插件 `~/.gemini/config/plugins/`。
 - **纯 TypeScript 外部平台插件**：
-  - 无论 Core 构建插件还是 Web / CLI 平台插件，统一使用 TypeScript（`defineAdapter(...)`），运行时通过 `jiti` 直接加载 `.ts`（兼容 `node_modules` 内纯 TS npm 包、解压目录及 `@agentweave/core` 别名），不要求预先编译为 JS。
-  - 按插件能力分为三档：`full`（完整目录插件，零代码声明 `pluginSpec` 或自定义驱动）、`partial`（部分插件，如 Pi 示例交付 Skills 本地包，MCP 自动拆包补发）、`none`（自动拆包分发 Skills 与 MCP，按 `parent` 追踪归属）。
-  - **npm 平台插件安装**：按包名前缀区分 **`内置`**（`@agentweave/adapter-*`）与 **`外部`**（`agentweave-adapter-*`），仅下载解压包内源码与 `package.json`，不执行 npm 生命周期脚本。
+  - Core 与 Web / CLI 共用适配器协议，运行时通过 `jiti` 直接加载 TypeScript 入口。
+  - 按插件能力分为三档：`full`（完整目录插件，声明 `pluginSpec` 或提供自定义驱动）、`partial`（部分插件，Pi 通过本地包交付 Skills，MCP 自动拆包补发）、`none`（自动拆包分发 Skills 与 MCP，按 `parent` 追踪归属）。
+  - **npm 平台插件安装**：按包名前缀区分官方插件（`@agentweave/adapter-*`）与社区插件（`agentweave-adapter-*`）。两类插件均从 npm 下载并解压后加载。
+  - **Pi** 由官方维护，在 [独立包目录](../packages/adapter-pi/) 中开发和发版。用户安装 `@agentweave/adapter-pi` 后，Pi 通过外部适配器机制接入。
   - Web「平台」页仅保留已接入平台卡片（兼具发现导入与分发导出能力）与 npm-only「添加平台插件」入口；CLI 提供 `agentweave adapter list|search|add|remove`。
 
 ## 全局规则（区块托管）

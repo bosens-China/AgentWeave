@@ -20,7 +20,7 @@ Codex 与 Claude Code 的完整插件安装与卸载调用各自 CLI；Cursor（
 内置 4 家之外的平台通过纯 TypeScript 外部插件接入（保存在中央仓库 `adapters/`，运行时通过 `jiti` 直接加载 `.ts`，无需预编译为 JS，不再支持 `.json` / `adapter.json` 适配器），按插件能力分为三档：
 
 1. **支持完整插件（`pluginSupport: "full"`）**：通过 `defineAdapter(...)` 声明 `pluginSpec`（或自定义驱动），自动享有跨平台 7 项能力编译、`agentweave-build.json` 声明式安装步骤与 `.<targetId>/` 叠加。
-2. **支持部分插件（`pluginSupport: "partial"`）**：如仓库示例 `examples/pi-adapter/index.ts`，由 TS 驱动交付其支持的组件（Pi 本地包承载 Skills），其余组件（MCP）由核心自动按 `parent` 拆包补发。
+2. **支持部分插件（`pluginSupport: "partial"`）**：官方 Pi 适配器 `@agentweave/adapter-pi` 通过 Pi 本地包交付 Skills，MCP 由核心按 `parent` 拆包补发。Pi 通过插件机制按需接入。
 3. **拆包分发（`pluginSupport: "none"`）**：声明平台基础目录、`mcp` 与 `instructions` 路径，核心自动提取插件里的 Skills 与 MCP 按 `parent` 拆包分发，随插件最新版同步增删。
 
 ### 示例：纯 TypeScript 外部平台插件
@@ -48,10 +48,11 @@ export default defineAdapter({
 
 ### 安装与管理外部平台插件
 
-- **npm 平台插件**：支持从 npm 搜索并一键安装（解压源码并加载 TypeScript 入口，不执行 npm 生命周期脚本），按包名前缀区分 **`内置`**（`@agentweave/adapter-*`）与 **`外部`**（`agentweave-adapter-*`）：
+- **npm 平台插件**：支持从 npm 搜索并安装，按包名前缀区分官方（`@agentweave/adapter-*`）与社区（`agentweave-adapter-*`）插件。
   - CLI：`agentweave adapter search [KEYWORD]`、`agentweave adapter add @agentweave/adapter-<name>`
   - 网页：在「平台」页点击「添加平台插件」搜索并一键安装。
-- **本地 TS 插件**：`agentweave adapter add ./examples/pi-adapter` 或单文件 `agentweave adapter add ./my-adapter.ts`。
+- **Pi**：运行 `agentweave adapter add @agentweave/adapter-pi` 安装。从本仓库开发或试用时，运行 `agentweave adapter add ./packages/adapter-pi`。
+- **本地 TS 插件**：使用 `agentweave adapter add ./my-adapter` 安装插件目录，或传入单个 `.ts` 文件。
 - **实时热刷新**：通过 CLI 或网页增删外部平台插件后，打开的网页会自动通过 WebSocket 刷新平台列表与同步状态，并同步启用该平台的本机发现、GitHub 兜底发现与跨平台分发。
 
 ## 全局规则区块（`AGENTS.md`）

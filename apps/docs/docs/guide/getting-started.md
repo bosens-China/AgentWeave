@@ -7,11 +7,13 @@ AgentWeave 管理这台电脑上的用户级全局资源。CLI 和本地网页�
 安装 CLI 需要 Node.js 22.13 或更高版本。可以通过 npm 安装并打开网页。
 
 ```sh
-npm install -g agentweave-cli
+npm install -g @agentweave/cli
 agentweave ui
 ```
 
-本地构建的 npm 安装包也可以用 `npm install -g ./agentweave-cli-0.1.0.tgz` 安装。
+从旧的全局 npm 包升级时，先执行 `npm uninstall -g agentweave-cli`，再安装 `@agentweave/cli`。
+
+本地构建的 npm 安装包也可以用 `npm install -g ./dist/agentweave-cli-0.4.0.tgz` 安装。
 
 浏览器会打开本地管理界面。手动打开时，使用终端显示的地址，默认是 `http://127.0.0.1:10107`。在终端操作时，可以运行 `agentweave init` 开始导入。
 
