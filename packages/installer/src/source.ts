@@ -1,4 +1,11 @@
-import { BUILD_MANIFEST_FILE, type BuildManifest } from '@agentweave/protocol'
+import {
+  BUILD_MANIFEST_FILE,
+  BUILD_MANIFEST_VERSION,
+  INSTALL_API_VERSION,
+  SUPPORTED_BUILD_MANIFEST_VERSIONS,
+  SUPPORTED_INSTALL_API_VERSIONS,
+  type BuildManifest,
+} from '@agentweave/protocol'
 import { execFile } from 'node:child_process'
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -140,10 +147,37 @@ function validateBuildManifest(
   if (!isRecord(raw)) {
     throw new Error(`构建清单格式无效（不是 JSON 对象）：${manifestPath}`)
   }
-  if (raw.version !== 1 && raw.version !== 2) {
-    throw new Error(
-      `不支持的构建清单版本（version=${String(raw.version)}）：${manifestPath}`,
+  if (
+    typeof raw.version !== 'number' ||
+    !(SUPPORTED_BUILD_MANIFEST_VERSIONS as readonly number[]).includes(
+      raw.version,
     )
+  ) {
+    const upgradeHint =
+      typeof raw.version === 'number' && raw.version > BUILD_MANIFEST_VERSION
+        ? '，请运行 npx @agentweave/install@latest 升级安装器后重试'
+        : ''
+    throw new Error(
+      `不支持的构建清单版本（version=${String(raw.version)}，当前仅支持 v${SUPPORTED_BUILD_MANIFEST_VERSIONS.join(' / v')}）${upgradeHint}：${manifestPath}`,
+    )
+  }
+  if (raw.installApiVersion !== undefined) {
+    if (
+      typeof raw.installApiVersion !== 'number' ||
+      !Number.isInteger(raw.installApiVersion) ||
+      !(SUPPORTED_INSTALL_API_VERSIONS as readonly number[]).includes(
+        raw.installApiVersion,
+      )
+    ) {
+      const upgradeHint =
+        typeof raw.installApiVersion === 'number' &&
+        raw.installApiVersion > INSTALL_API_VERSION
+          ? '，请运行 npx @agentweave/install@latest 升级安装器后重试'
+          : ''
+      throw new Error(
+        `不支持的安装协议版本（installApiVersion=${String(raw.installApiVersion)}，当前仅支持 v${SUPPORTED_INSTALL_API_VERSIONS.join(' / v')}）${upgradeHint}：${manifestPath}`,
+      )
+    }
   }
   if (typeof raw.pluginName !== 'string' || !raw.pluginName.trim()) {
     throw new Error(`构建清单缺少 pluginName：${manifestPath}`)

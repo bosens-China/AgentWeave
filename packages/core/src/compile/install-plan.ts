@@ -3,10 +3,10 @@ import type {
   BuildTargetInstallPlan,
   ExternalMcpVariant,
 } from '@agentweave/protocol'
-import type { UnifiedAdapter } from './adapter.js'
-import type { BuiltinTargetId } from './config.js'
-import { encodeStandardMcpForVariant } from './mcp.js'
-import type { BuildTargetPlugin, PluginSource } from './types.js'
+import type { UnifiedAdapter } from '../adapter.js'
+import type { BuiltinTargetId } from '../config.js'
+import { encodeStandardMcpForVariant } from '../mcp.js'
+import type { BuildTargetPlugin, PluginSource } from '../types.js'
 
 const BUILTIN_INSTALL_META: Record<
   BuiltinTargetId,
@@ -206,36 +206,11 @@ export async function resolveTargetInstallPlan(
     }
   }
 
-  // 3. Unpack-only platform (`pluginSupport: 'none'` or no native plugin package)
-  const hasUnpackTarget = Boolean(
-    adapter.usesSharedSkills || adapter.skills || adapter.mcp || adapter.root,
-  )
-  if (hasUnpackTarget && adapter.pluginSupport !== 'partial') {
-    const steps: BuildInstallStep[] = []
-    if (source.skills.length) {
-      const skillsTo = adapter.usesSharedSkills
-        ? '~/.agents/skills'
-        : adapter.skills
-          ? adapter.skills.replace(/\/+$/u, '')
-          : `${adapter.root!.replace(/\/+$/u, '')}/skills`
-      steps.push({
-        type: 'copy-skills',
-        from: 'skills',
-        to: skillsTo,
-      })
-    }
-    const mcpStep = buildMcpMergeStep(source, adapter, warnings)
-    if (mcpStep) steps.push(mcpStep)
-
-    if (steps.length) {
-      return {
-        ...commonMeta,
-        method: 'unpack',
-        supported: true,
-        steps,
-      }
-    }
-    const reason = `${adapter.name} 无可安装的组件（Skills / MCP）`
+  // 3. Platforms without standalone plugin packages (`pluginSupport: 'none'` or unset)
+  //    are intentionally NOT unpacked by `@agentweave/install`; users should sync
+  //    individual Skills / MCPs via AgentWeave management (Web / CLI) instead.
+  if (adapter.pluginSupport !== 'partial') {
+    const reason = `${adapter.name} 不支持独立插件包，无法通过 @agentweave/install 安装，请使用 AgentWeave 管理端（Web/CLI）按需同步其中的 Skills / MCP`
     warnings.push(`${source.meta.name} → ${adapter.name}：${reason}`)
     return {
       ...commonMeta,

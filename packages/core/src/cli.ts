@@ -1,18 +1,20 @@
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { buildPluginProject } from './build.js'
+import { buildPluginProject } from './build/build.js'
 
 const CORE_CLI_HELP = `agentweave-core — 跨平台 Agent 插件构建工具
 
 用法：
-  agentweave-core build [DIR] [--out DIR] [--target AGENT ...] [--marketplace] [--json]
+  agentweave-core build [DIR] [--out DIR] [--target AGENT ...] [--version VER] [--marketplace|--no-marketplace] [--json]
       从插件源码（自动识别 DIR 下的 agentweave.config.* 与 agentweave/）
       构建各平台成品包与自描述安装清单 agentweave-build.json
 
 选项：
   -t, --target AGENT   指定构建目标平台（可重复传入，如 -t cursor -t claude）
-  --out DIR            构建输出目录（默认读取配置或 dist）
-  --marketplace        构建时一并生成 marketplace 清单
+  --out DIR            构建输出目录（默认读取配置或仓库根目录 .）
+  --version VER        覆盖本次构建的插件版本号（适合 CI 注入如 0.3.0+git.abc123）
+  --marketplace        强制生成 marketplace 清单（outDir 为 . 时默认开启）
+  --no-marketplace     禁用 marketplace 清单生成（outDir 非 . 时默认关闭）
   --json               以 JSON 格式输出构建清单
   -h, --help           显示帮助信息
 
@@ -47,7 +49,9 @@ export async function runCoreCli(
       options: {
         out: { type: 'string' },
         target: { type: 'string', short: 't', multiple: true },
+        version: { type: 'string' },
         marketplace: { type: 'boolean' },
+        'no-marketplace': { type: 'boolean' },
         json: { type: 'boolean' },
         help: { type: 'boolean', short: 'h' },
       },
@@ -56,12 +60,21 @@ export async function runCoreCli(
       log(CORE_CLI_HELP)
       return
     }
+    if (values.marketplace && values['no-marketplace']) {
+      throw new Error('--marketplace 与 --no-marketplace 不能同时传入')
+    }
+    const marketplace = values.marketplace
+      ? true
+      : values['no-marketplace']
+        ? false
+        : undefined
     const from = resolve(cwd, positionals[0] ?? '.')
     const manifest = await buildPluginProject({
       from,
       outDir: values.out,
       targets: values.target,
-      marketplace: values.marketplace,
+      pluginVersion: values.version,
+      marketplace,
     })
     if (values.json) {
       log(JSON.stringify(manifest, null, 2))

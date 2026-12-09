@@ -27,6 +27,11 @@
       }
     }
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bosens-China/AgentWeave.git",
+    "directory": "packages/installer"
+  },
   "engines": {
     "node": ">=22.13.0"
   },

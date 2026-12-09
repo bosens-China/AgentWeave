@@ -1,333 +1,27 @@
-import type {
-  BuildInstallMethod,
-  BuildInstallStep,
-  BuildManifest,
-  BuildTargetSummary,
+import {
+  SUPPORTED_INSTALL_STEP_TYPES,
+  type BuildInstallMethod,
+  type BuildInstallStep,
+  type BuildManifest,
+  type BuildTargetSummary,
 } from '@agentweave/protocol'
-import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import {
-  chmod,
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
-import { promisify } from 'node:util'
+import { dirname, join, resolve } from 'node:path'
+import { resolveSafeHomePath, resolveSafeSubpath } from './detect.js'
+
+import { isRecord, readJsonObjectOrEmpty } from './json.js'
+import { executeNativeCliStep } from './native-install.js'
 import {
-  findExecutable,
-  resolveBuiltinTargetRoot,
-  resolveSafeHomePath,
-  resolveSafeSubpath,
-} from './detect.js'
-
-const exec = promisify(execFile)
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-}
-
-type FileSnapshot = {
-  files: Record<string, Buffer>
-  modes: Record<string, number>
-}
-
-async function readLocalTreeSafe(root: string): Promise<FileSnapshot> {
-  const absRoot = resolve(root)
-  const files: Record<string, Buffer> = {}
-  const modes: Record<string, number> = {}
-
-  async function walk(current: string) {
-    const entries = await readdir(current, { withFileTypes: true })
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const fullPath = join(current, entry.name)
-      const info = await lstat(fullPath)
-      if (info.isSymbolicLink()) {
-        throw new Error(
-          `构建产物包含符号链接，出于安全原因拒绝安装：${fullPath}`,
-        )
-      }
-      if (info.isDirectory()) {
-        await walk(fullPath)
-      } else if (info.isFile()) {
-        const rel = relative(absRoot, fullPath).split(sep).join('/')
-        files[rel] = await readFile(fullPath)
-        if ((info.mode & 0o111) !== 0) {
-          modes[rel] = info.mode & 0o777
-        }
-      }
-    }
-  }
-
-  await walk(absRoot)
-  return { files, modes }
-}
-
-async function writeTreeFiles(
-  destDir: string,
-  snapshot: FileSnapshot,
-): Promise<number> {
-  await rm(destDir, { recursive: true, force: true })
-  await mkdir(destDir, { recursive: true })
-  const entries = Object.entries(snapshot.files)
-  for (const [rel, content] of entries) {
-    const fullPath = join(destDir, rel)
-    await mkdir(dirname(fullPath), { recursive: true })
-    await writeFile(fullPath, content)
-    const mode = snapshot.modes[rel]
-    if (mode !== undefined) {
-      await chmod(fullPath, mode)
-    }
-  }
-  return entries.length
-}
-
-function hashSnapshot(snapshot: FileSnapshot): string {
-  const hash = createHash('sha256')
-  for (const rel of Object.keys(snapshot.files).sort()) {
-    hash.update(rel)
-    hash.update('\0')
-    hash.update(snapshot.files[rel])
-    hash.update(String(snapshot.modes[rel] ?? 0))
-  }
-  return hash.digest('hex')
-}
-
-/**
- * Strip `//` line comments, `/* ... *\/` block comments, and trailing commas
- * outside JSON strings so JSONC config files (like `opencode.json`) parse
- * cleanly with zero runtime dependencies.
- */
-function stripJsonc(input: string): string {
-  let out = ''
-  let i = 0
-  let inString = false
-  let escaped = false
-  while (i < input.length) {
-    const ch = input[i]
-    const next = input[i + 1]
-    if (inString) {
-      out += ch
-      if (escaped) {
-        escaped = false
-      } else if (ch === '\\') {
-        escaped = true
-      } else if (ch === '"') {
-        inString = false
-      }
-      i += 1
-      continue
-    }
-    if (ch === '"') {
-      inString = true
-      out += ch
-      i += 1
-      continue
-    }
-    if (ch === '/' && next === '/') {
-      i += 2
-      while (i < input.length && input[i] !== '\n' && input[i] !== '\r') i += 1
-      continue
-    }
-    if (ch === '/' && next === '*') {
-      i += 2
-      while (i < input.length && !(input[i] === '*' && input[i + 1] === '/')) {
-        i += 1
-      }
-      i += 2
-      continue
-    }
-    out += ch
-    i += 1
-  }
-  // Remove trailing commas before `}` or `]` outside strings.
-  let cleaned = ''
-  inString = false
-  escaped = false
-  for (let j = 0; j < out.length; j += 1) {
-    const ch = out[j]
-    if (inString) {
-      cleaned += ch
-      if (escaped) escaped = false
-      else if (ch === '\\') escaped = true
-      else if (ch === '"') inString = false
-      continue
-    }
-    if (ch === '"') {
-      inString = true
-      cleaned += ch
-      continue
-    }
-    if (ch === ',') {
-      let k = j + 1
-      while (k < out.length && /\s/u.test(out[k])) k += 1
-      if (out[k] === '}' || out[k] === ']') continue
-    }
-    cleaned += ch
-  }
-  return cleaned
-}
-
-async function readJsonObjectOrEmpty(
-  filePath: string,
-): Promise<Record<string, unknown>> {
-  let raw: string
-  try {
-    raw = await readFile(filePath, 'utf8')
-  } catch (error) {
-    if (
-      error &&
-      typeof error === 'object' &&
-      'code' in error &&
-      error.code === 'ENOENT'
-    ) {
-      return {}
-    }
-    throw error
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(stripJsonc(raw.replace(/^\uFEFF/u, '')))
-  } catch (error) {
-    throw new Error(`目标 JSON 配置文件无法解析：${filePath}`, { cause: error })
-  }
-  if (!isRecord(parsed)) {
-    throw new Error(`目标 JSON 配置文件根节点必须是对象：${filePath}`)
-  }
-  return parsed
-}
+  computeSnapshotIntegrity,
+  readLocalTreeSafe,
+  writeTreeFiles,
+} from './snapshot.js'
 
 function arrayEntrySource(entry: unknown): string | undefined {
   if (typeof entry === 'string') return entry
   if (isRecord(entry) && typeof entry.source === 'string') return entry.source
   return undefined
-}
-
-async function executeNativeCliStep(options: {
-  cli: 'codex' | 'claude'
-  home: string
-  pluginName: string
-  builtDir: string
-  dryRun: boolean
-}): Promise<{ paths: string[]; warnings: string[]; filesWritten: number }> {
-  const { cli, home, pluginName, builtDir, dryRun } = options
-  const targetName = cli === 'codex' ? 'Codex' : 'Claude Code'
-  const targetRoot = await resolveBuiltinTargetRoot(cli, home)
-  const snapshot = await readLocalTreeSafe(builtDir)
-  const binary = await findExecutable([cli], home)
-  const market = `agentweave-${pluginName.toLowerCase().slice(0, 36)}-${hashSnapshot(snapshot).slice(0, 16)}`
-  const marketRoot = await resolveSafeHomePath(
-    home,
-    join(targetRoot, 'plugins/agentweave-marketplaces', market),
-    pluginName,
-    'native-cli.marketplace',
-  )
-
-  if (dryRun) {
-    return {
-      paths: [marketRoot],
-      warnings: binary
-        ? []
-        : [
-            `未在 PATH 中找到 ${cli} 命令，实际安装前请先安装 ${targetName} CLI`,
-          ],
-      filesWritten: Object.keys(snapshot.files).length,
-    }
-  }
-
-  if (!binary) {
-    throw new Error(
-      `未找到 ${targetName} 命令行程序（${cli}），无法执行原生插件安装`,
-    )
-  }
-
-  const pluginRel = `plugins/${pluginName}`
-  const bundleFiles: Record<string, Buffer> = {}
-  const bundleModes: Record<string, number> = {}
-  for (const [rel, data] of Object.entries(snapshot.files)) {
-    bundleFiles[`${pluginRel}/${rel}`] = data
-  }
-  for (const [rel, mode] of Object.entries(snapshot.modes)) {
-    bundleModes[`${pluginRel}/${rel}`] = mode
-  }
-  if (cli === 'codex') {
-    bundleFiles['.agents/plugins/marketplace.json'] = Buffer.from(
-      `${JSON.stringify(
-        {
-          name: market,
-          interface: { displayName: `AgentWeave · ${pluginName}` },
-          plugins: [
-            {
-              name: pluginName,
-              source: { source: 'local', path: `./${pluginRel}` },
-              policy: {
-                installation: 'AVAILABLE',
-                authentication: 'ON_INSTALL',
-              },
-            },
-          ],
-        },
-        null,
-        2,
-      )}\n`,
-      'utf8',
-    )
-  } else {
-    bundleFiles['.claude-plugin/marketplace.json'] = Buffer.from(
-      `${JSON.stringify(
-        {
-          name: market,
-          owner: { name: 'AgentWeave' },
-          plugins: [{ name: pluginName, source: `./${pluginRel}` }],
-        },
-        null,
-        2,
-      )}\n`,
-      'utf8',
-    )
-  }
-
-  await writeTreeFiles(marketRoot, { files: bundleFiles, modes: bundleModes })
-
-  const envKey = cli === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'
-  const env = {
-    ...process.env,
-    HOME: home,
-    USERPROFILE: home,
-    [envKey]: targetRoot,
-    CI: '1',
-  }
-  const nativeId = `${pluginName}@${market}`
-  const run = (args: string[]) =>
-    exec(binary, ['plugin', ...args], {
-      cwd: home,
-      env,
-      timeout: 45_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-    })
-
-  await run([
-    'marketplace',
-    'add',
-    marketRoot,
-    ...(cli === 'codex' ? ['--json'] : []),
-  ])
-  await run(
-    cli === 'codex'
-      ? ['add', nativeId, '--json']
-      : ['install', nativeId, '--scope', 'user'],
-  )
-
-  return {
-    paths: [marketRoot],
-    warnings: [],
-    filesWritten: Object.keys(snapshot.files).length,
-  }
 }
 
 async function executeStep(options: {
@@ -450,7 +144,7 @@ async function executeStep(options: {
   }
 
   throw new Error(
-    `不支持的安装步骤类型：${String((step as { type?: unknown }).type)}`,
+    `不支持的安装步骤类型：${String((step as { type?: unknown }).type)}，当前构建产物可能使用了新版安装协议，请运行 npx @agentweave/install@latest 升级后重试`,
   )
 }
 
@@ -536,11 +230,32 @@ export async function installFromBuildManifest(
       )
     }
 
+    for (const step of plan.steps) {
+      const stepType = (step as { type?: unknown }).type
+      if (
+        typeof stepType !== 'string' ||
+        !(SUPPORTED_INSTALL_STEP_TYPES as readonly string[]).includes(stepType)
+      ) {
+        throw new Error(
+          `目标「${plan.targetName} (${entry.targetId})」包含不支持的安装步骤类型「${String(stepType)}」，请运行 npx @agentweave/install@latest 升级安装器后重试`,
+        )
+      }
+    }
+
     const builtDir = resolveSafeSubpath(
       absBuildDir,
       entry.dir,
       `target(${entry.targetId}).dir`,
     )
+    if (entry.integrity) {
+      const builtSnapshot = await readLocalTreeSafe(builtDir)
+      const actualIntegrity = computeSnapshotIntegrity(builtSnapshot.files)
+      if (actualIntegrity !== entry.integrity) {
+        throw new Error(
+          `目标「${plan.targetName} (${entry.targetId})」构建产物完整性校验失败（${entry.dir} 与 agentweave-build.json 记录不一致），请使用 @agentweave/core 重新完整构建`,
+        )
+      }
+    }
     const paths: string[] = []
     const warnings = [...entry.warnings]
     let filesWritten = 0

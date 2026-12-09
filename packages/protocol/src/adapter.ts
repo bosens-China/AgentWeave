@@ -1,3 +1,13 @@
+export const ADAPTER_API_VERSION = 1 as const
+export const SUPPORTED_ADAPTER_API_VERSIONS = [1] as const
+
+export type AdapterPackageMeta = {
+  /** Adapter protocol version implemented by this package (currently `1`). */
+  adapterApi?: number
+  /** Informational target platform version range (e.g. `">=0.5.0"`). */
+  platformVersion?: string
+}
+
 export type PluginFormat =
   | 'codex'
   | 'portable'
@@ -38,6 +48,15 @@ export type CopyRule =
       targets?: string[]
     }
 
+export type ExcludeRule =
+  | string
+  | {
+      pattern: string
+      targets?: string[]
+    }
+
+export type MarketplaceLocation = 'outDir' | 'root'
+
 export type MarketplaceOptions = {
   enabled?: boolean
   name?: string
@@ -45,6 +64,8 @@ export type MarketplaceOptions = {
   description?: string
   owner?: { name: string; email?: string; url?: string }
   category?: string
+  /** Where to emit platform marketplace manifests: inside `outDir` (default) or at repository `root`. */
+  location?: MarketplaceLocation
 }
 
 export type MarketplaceConfig = boolean | MarketplaceOptions
@@ -54,6 +75,7 @@ export type AgentWeaveSourceConfig = {
   targets?: string[]
   marketplace?: MarketplaceConfig
   copy?: CopyRule[]
+  exclude?: ExcludeRule[]
 }
 
 export type ExternalAdapterDiagnostic = {
@@ -70,6 +92,8 @@ export type ExternalAdapterMcpConfig = {
 }
 
 export type ExternalAdapterConfig = {
+  /** Adapter protocol version implemented by this adapter (defaults to `1`). */
+  apiVersion?: number
   id: string
   name: string
   root: string
@@ -85,6 +109,10 @@ export type ExternalAdapterConfig = {
   entry?: string
   npmPackage?: string
   npmVersion?: string
+  /** Informational target platform version range this adapter targets (e.g. `">=0.5.0"`). */
+  platformVersion?: string
+  /** Repository or documentation URL for troubleshooting compatibility. */
+  homepage?: string
   mcp?: ExternalAdapterMcpConfig
   detectCommands?: string[]
   detectPaths?: string[]

@@ -1,5 +1,15 @@
 export const BUILD_MANIFEST_FILE = 'agentweave-build.json'
 export const BUILD_MANIFEST_VERSION = 2 as const
+export const SUPPORTED_BUILD_MANIFEST_VERSIONS = [1, 2] as const
+export const INSTALL_API_VERSION = 1 as const
+export const SUPPORTED_INSTALL_API_VERSIONS = [1] as const
+export const SUPPORTED_INSTALL_STEP_TYPES = [
+  'native-cli',
+  'copy-dir',
+  'copy-skills',
+  'merge-json',
+  'register-json-array',
+] as const
 
 /**
  * Declarative installation steps emitted by `@agentweave/core` at build time
@@ -67,17 +77,23 @@ export type BuildTargetSummary = {
   pluginName?: string
   dir: string
   files: number
+  /** Deterministic SHA-256 digest (`sha256-<hex>`) over all files in `dir` for installer integrity checks. */
+  integrity?: string
   warnings: string[]
   install?: BuildTargetInstallPlan
 }
 
 export type BuildManifest = {
   version: 1 | 2
+  /** Install step protocol version required by `@agentweave/install` (currently `1`). */
+  installApiVersion?: number
   pluginName: string
   plugins?: string[]
   pluginVersion?: string
   sourceDir: string
   outDir: string
   marketplace?: boolean
+  marketplaceLocation?: 'outDir' | 'root'
+  marketplaceFiles?: string[]
   targets: BuildTargetSummary[]
 }

@@ -1,8 +1,9 @@
 import type { ExternalPluginSpec } from '@agentweave/protocol'
-import type { BuiltinTargetId } from './config.js'
-import type { TargetCompileSpec } from './types.js'
+import type { BuiltinTargetId } from '../config.js'
+import type { TargetCompileSpec } from '../types.js'
 
 export const ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS = [
+  '$schema',
   'name',
   'description',
   'logo',
@@ -12,6 +13,10 @@ export const ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS = [
   'author',
   'homepage',
   'repository',
+  'license',
+  'keywords',
+  'skills',
+  'extensions',
   'disabled',
 ]
 

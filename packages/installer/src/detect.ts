@@ -35,6 +35,18 @@ export async function findExecutable(
   for (const rel of ['.local/bin', 'bin', '.bun/bin']) {
     searchDirs.add(join(home, rel))
   }
+  if (process.platform === 'win32') {
+    searchDirs.add(join(home, 'AppData/Roaming/npm'))
+  }
+  if (process.platform === 'darwin' && commands.includes('codex')) {
+    searchDirs.add(join(home, 'Applications/Codex.app/Contents/Resources'))
+    if (currentUser) {
+      searchDirs.add('/Applications/Codex.app/Contents/Resources')
+      searchDirs.add(
+        '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS',
+      )
+    }
+  }
   const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
   for (const dir of searchDirs) {
     for (const cmd of commands) {

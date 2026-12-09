@@ -1,7 +1,6 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import {
   BUILD_MANIFEST_FILE,
   buildPluginProject,
@@ -12,59 +11,7 @@ import {
   runCoreCli,
   type UnifiedAdapter,
 } from '../index.js'
-
-const tempDirs: string[] = []
-
-async function makeTempDir(prefix = 'agentweave-core-manifest-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
-
-afterEach(async () => {
-  await Promise.all(
-    tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
-  )
-})
-
-async function createSamplePluginRepo(root: string) {
-  await mkdir(join(root, 'agentweave/skills/review'), { recursive: true })
-  await mkdir(join(root, 'agentweave/rules'), { recursive: true })
-  await mkdir(join(root, 'agentweave/.pi'), { recursive: true })
-  await writeFile(
-    join(root, 'agentweave/plugin.json'),
-    JSON.stringify({
-      name: 'demo-kit',
-      version: '1.0.0',
-      description: 'Demo plugin',
-    }),
-  )
-  await writeFile(
-    join(root, 'agentweave/skills/review/SKILL.md'),
-    '---\nname: review\ndescription: Review code\n---\n\nCheck diffs.\n',
-  )
-  await writeFile(
-    join(root, 'agentweave/mcp.json'),
-    JSON.stringify({
-      mcpServers: {
-        docs: {
-          url: 'https://docs.example.test/mcp',
-          headers: { Authorization: 'Bearer ${API_TOKEN}' },
-        },
-        runner: {
-          command: 'npx',
-          args: ['-y', '@example/runner'],
-          env: { SECRET: '${env:MY_SECRET}' },
-        },
-      },
-    }),
-  )
-  await writeFile(
-    join(root, 'agentweave/rules/style.md'),
-    'Keep functions small.\n',
-  )
-  await writeFile(join(root, 'agentweave/.pi/pi-note.txt'), 'hello pi\n')
-}
+import { makeTempDir, createSamplePluginRepo } from './manifest-fixture.js'
 
 describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
   it('normalizes neutral MCP servers and encodes per platform variant', () => {
@@ -112,7 +59,7 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
     })
   })
 
-  it('emits v2 build manifest with declarative install plans for builtin, Pi (partial), OpenCode (unpack), and flags unsupported adapters', async () => {
+  it('emits v2 build manifest with declarative install plans for builtin, Pi (partial), and marks non-plugin platforms (OpenCode) as unsupported by standalone installer', async () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'repo')
     await createSamplePluginRepo(repo)
@@ -121,7 +68,7 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
       await loadTsModule<{ default: UnifiedAdapter }>(
         resolve(
           import.meta.dirname,
-          '../../../../examples/pi-adapter/index.ts',
+          '../../../../packages/adapter-pi/index.ts',
         ),
       )
     ).default
@@ -166,6 +113,7 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
     })
 
     expect(manifest.version).toBe(2)
+    expect(manifest.installApiVersion).toBe(1)
 
     const byTarget = new Map(manifest.targets.map((t) => [t.targetId, t]))
 
@@ -217,34 +165,15 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
       ],
     })
 
-    // OpenCode unpack adapter emits shared skills copy + opencode.json merge with opencode variant
+    // OpenCode (`pluginSupport: 'none'`) has no standalone plugin package;
+    // `@agentweave/install` does not unpack into shared global dirs (use AgentWeave management instead).
     const opencodeInstall = byTarget.get('opencode')?.install
     expect(opencodeInstall).toMatchObject({
-      method: 'unpack',
-      supported: true,
+      method: 'unsupported',
+      supported: false,
+      steps: [],
     })
-    expect(opencodeInstall?.steps[0]).toEqual({
-      type: 'copy-skills',
-      from: 'skills',
-      to: '~/.agents/skills',
-    })
-    expect(opencodeInstall?.steps[1]).toEqual({
-      type: 'merge-json',
-      path: '~/.config/opencode/opencode.json',
-      key: 'mcp',
-      entries: {
-        docs: {
-          type: 'remote',
-          url: 'https://docs.example.test/mcp',
-          headers: { Authorization: 'Bearer {env:API_TOKEN}' },
-        },
-        runner: {
-          type: 'local',
-          command: ['npx', '-y', '@example/runner'],
-          environment: { SECRET: '{env:MY_SECRET}' },
-        },
-      },
-    })
+    expect(opencodeInstall?.unsupportedReason).toContain('不支持独立插件包')
 
     // Exotic adapter explicitly recorded as unsupported
     expect(byTarget.get('exotic')?.install).toMatchObject({
@@ -256,7 +185,7 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
 
     // Verify manifest written on disk matches returned object
     const onDisk = JSON.parse(
-      await readFile(join(repo, 'dist', BUILD_MANIFEST_FILE), 'utf8'),
+      await readFile(join(repo, BUILD_MANIFEST_FILE), 'utf8'),
     )
     expect(onDisk).toEqual(manifest)
   })

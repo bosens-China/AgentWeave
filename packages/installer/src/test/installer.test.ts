@@ -1,115 +1,18 @@
-import {
-  buildPluginProject,
-  defineAdapter,
-  loadTsModule,
-  type UnifiedAdapter,
-} from '@agentweave/core'
+import { buildPluginProject } from '@agentweave/core'
 import { BUILD_MANIFEST_FILE, type BuildManifest } from '@agentweave/protocol'
-import { execFile } from 'node:child_process'
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
-import { afterEach, describe, expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { installFromBuildManifest, runInstallerCli } from '../index.js'
-
-const exec = promisify(execFile)
-const tempDirs: string[] = []
-
-async function makeTempDir(prefix = 'agentweave-installer-test-') {
-  const dir = await mkdtemp(join(tmpdir(), prefix))
-  tempDirs.push(dir)
-  return dir
-}
-
-afterEach(async () => {
-  await Promise.all(
-    tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
-  )
-})
-
-async function createAndBuildPluginRepo(root: string) {
-  await mkdir(join(root, 'agentweave/skills/review'), { recursive: true })
-  await mkdir(join(root, 'agentweave/rules'), { recursive: true })
-  await mkdir(join(root, 'agentweave/.pi'), { recursive: true })
-  await writeFile(
-    join(root, 'agentweave/plugin.json'),
-    JSON.stringify({
-      name: 'demo-kit',
-      version: '1.2.0',
-      description: 'Pre-built cross-platform kit',
-    }),
-  )
-  await writeFile(
-    join(root, 'agentweave/skills/review/SKILL.md'),
-    '---\nname: review\ndescription: Review code\n---\n\nCheck diffs.\n',
-  )
-  await writeFile(
-    join(root, 'agentweave/mcp.json'),
-    JSON.stringify({
-      mcpServers: {
-        docs: {
-          url: 'https://docs.example.test/mcp',
-          headers: { Authorization: 'Bearer ${API_TOKEN}' },
-        },
-      },
-    }),
-  )
-  await writeFile(
-    join(root, 'agentweave/rules/style.md'),
-    'Keep functions small.\n',
-  )
-  await writeFile(join(root, 'agentweave/.pi/pi-note.txt'), 'hello pi\n')
-
-  const piAdapter = (
-    await loadTsModule<{ default: UnifiedAdapter }>(
-      resolve(import.meta.dirname, '../../../../examples/pi-adapter/index.ts'),
-    )
-  ).default
-
-  const opencodeAdapter = (
-    await loadTsModule<{ default: UnifiedAdapter }>(
-      resolve(
-        import.meta.dirname,
-        '../../../../examples/opencode-adapter/adapter.ts',
-      ),
-    )
-  ).default
-
-  const unsupportedAdapter = defineAdapter({
-    id: 'exotic',
-    name: 'Exotic',
-    compile(_source, ctx) {
-      return ctx.compileDefault()
-    },
-    buildInstallPlan() {
-      return {
-        method: 'unsupported',
-        supported: false,
-        unsupportedReason: '需要自定义运行时插件安装',
-        steps: [],
-      }
-    },
-  })
-
-  return buildPluginProject({
-    from: root,
-    extraAdapters: [piAdapter, opencodeAdapter, unsupportedAdapter],
-    targets: ['cursor', 'antigravity', 'pi', 'opencode', 'exotic'],
-  })
-}
+import {
+  makeTempDir,
+  createAndBuildPluginRepo,
+  exec,
+} from './installer-fixture.js'
 
 describe('@agentweave/install standalone build-artifact installer', () => {
-  it('installs built packages to Cursor, Antigravity, Pi, and OpenCode purely from agentweave-build.json without any adapter plugins installed', async () => {
+  it('installs built plugin packages to Cursor, Antigravity, and Pi purely from agentweave-build.json and rejects non-plugin platforms (OpenCode)', async () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'repo')
     const home = join(dir, 'home')
@@ -132,16 +35,7 @@ describe('@agentweave/install standalone build-artifact installer', () => {
 
     const logs: string[] = []
     const result = await runInstallerCli({
-      argv: [
-        repo,
-        '-t',
-        'cursor,antigravity',
-        '-t',
-        'pi',
-        '-t',
-        'opencode',
-        '--yes',
-      ],
+      argv: [repo, '-t', 'cursor,antigravity', '-t', 'pi', '--yes'],
       home,
       interactive: false,
       log: (line) => logs.push(line),
@@ -152,7 +46,6 @@ describe('@agentweave/install standalone build-artifact installer', () => {
       ['cursor', 'package'],
       ['antigravity', 'package'],
       ['pi', 'partial'],
-      ['opencode', 'unpack'],
     ])
 
     // Cursor pre-built package copied intact
@@ -197,21 +90,18 @@ describe('@agentweave/install standalone build-artifact installer', () => {
     })
     expect(piMcp.mcpServers.docs.url).toBe('https://docs.example.test/mcp')
 
-    // OpenCode shared skills + opencode.json merge
-    expect(
-      await readFile(join(home, '.agents/skills/review/SKILL.md'), 'utf8'),
-    ).toContain('Check diffs.')
-    const ocConfig = JSON.parse(
-      await readFile(join(home, '.config/opencode/opencode.json'), 'utf8'),
-    )
-    expect(ocConfig.mcp.docs).toEqual({
-      type: 'remote',
-      url: 'https://docs.example.test/mcp',
-      headers: { Authorization: 'Bearer {env:API_TOKEN}' },
-    })
+    // Non-plugin platform (OpenCode) is explicitly rejected by standalone installer with guidance
+    await expect(
+      runInstallerCli({
+        argv: [repo, '-t', 'opencode', '--yes'],
+        home,
+        interactive: false,
+      }),
+    ).rejects.toThrow('不支持独立插件包')
 
-    // Must not create ~/AgentWeave central repository
+    // Must not create ~/AgentWeave central repository or pollute shared ~/.agents/skills
     await expect(stat(join(home, 'AgentWeave'))).rejects.toThrow()
+    await expect(stat(join(home, '.agents/skills/review'))).rejects.toThrow()
   })
 
   it('clones a remote Git repository into a temp dir, installs selected targets, and cleans up', async () => {

@@ -1,17 +1,21 @@
-import type {
-  BuildInstallStep,
-  BuildTargetInstallPlan,
-  ExternalAdapterConfig,
-  ExternalPluginSpec,
-  PluginSupport,
+import {
+  ADAPTER_API_VERSION,
+  SUPPORTED_ADAPTER_API_VERSIONS,
+  type BuildInstallStep,
+  type BuildTargetInstallPlan,
+  type ExternalAdapterConfig,
+  type ExternalPluginSpec,
+  type PluginSupport,
 } from '@agentweave/protocol'
+import { satisfies, valid, validRange } from 'semver'
+import corePackage from '../package.json' with { type: 'json' }
 import {
   decodeBase64,
   encodeBase64,
   encodeJson,
   splitFrontmatter,
   subtree,
-} from './source.js'
+} from './source/source.js'
 import type {
   CompileResult,
   CoreTree,
@@ -20,6 +24,66 @@ import type {
   PluginSource,
   TargetCompileSpec,
 } from './types.js'
+
+export { ADAPTER_API_VERSION, SUPPORTED_ADAPTER_API_VERSIONS }
+
+export const CORE_PACKAGE_VERSION = corePackage.version
+
+/** Check npm peer dependency ranges while preserving legacy fail-open handling. */
+export function isCoreVersionCompatible(
+  range: string,
+  currentVersion: string = CORE_PACKAGE_VERSION,
+): boolean {
+  const trimmed = range.trim()
+  if (!trimmed || trimmed === 'latest' || trimmed.startsWith('workspace:')) {
+    return true
+  }
+  if (!valid(currentVersion) || validRange(trimmed) === null) return true
+  return satisfies(currentVersion, trimmed)
+}
+
+export function assertAdapterApiVersion(input: {
+  id?: string
+  name?: string
+  apiVersion?: unknown
+  npmPackage?: string
+  homepage?: string
+  sourceLabel?: string
+}): number {
+  if (input.apiVersion === undefined || input.apiVersion === null) {
+    return ADAPTER_API_VERSION
+  }
+  const label =
+    input.npmPackage ??
+    input.sourceLabel ??
+    (input.name && input.id
+      ? `${input.name}（${input.id}）`
+      : (input.name ?? input.id ?? '外部平台适配器'))
+  if (
+    typeof input.apiVersion !== 'number' ||
+    !Number.isInteger(input.apiVersion) ||
+    input.apiVersion < 1
+  ) {
+    throw new Error(
+      `平台适配器 ${label} 的 apiVersion 无效（必须为正整数，当前支持：v${SUPPORTED_ADAPTER_API_VERSIONS.join(' / v')}）`,
+    )
+  }
+  if (
+    !(SUPPORTED_ADAPTER_API_VERSIONS as readonly number[]).includes(
+      input.apiVersion,
+    )
+  ) {
+    const upgradeHint =
+      input.apiVersion > ADAPTER_API_VERSION
+        ? '请升级 @agentweave/core 与 @agentweave/cli'
+        : '请升级该社区适配器包'
+    const homeHint = input.homepage ? `（参考：${input.homepage}）` : ''
+    throw new Error(
+      `平台适配器 ${label} 声明使用适配器协议 v${input.apiVersion}，但当前 @agentweave/core 仅支持 v${SUPPORTED_ADAPTER_API_VERSIONS.join(' / v')}，${upgradeHint}${homeHint}`,
+    )
+  }
+  return input.apiVersion
+}
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -173,6 +237,8 @@ export type InstallPlanBuildContext = {
 }
 
 export type UnifiedAdapter = {
+  /** Adapter protocol version implemented by this adapter (defaults to `1`). */
+  apiVersion?: number
   id: string
   name: string
   root?: string
@@ -185,6 +251,10 @@ export type UnifiedAdapter = {
   privateDir?: string
   pluginSupport?: PluginSupport
   pluginSpec?: ExternalPluginSpec
+  /** Informational target platform version range this adapter targets (e.g. `">=0.5.0"`). */
+  platformVersion?: string
+  /** Repository or documentation URL for troubleshooting compatibility. */
+  homepage?: string
   mcp?: ExternalAdapterConfig['mcp']
   detectCommands?: string[]
   detectPaths?: string[]
@@ -234,6 +304,7 @@ export function extractAdapterConfig(
 ): ExternalAdapterConfig | null {
   if (!adapter.root) return null
   return {
+    ...(adapter.apiVersion !== undefined && { apiVersion: adapter.apiVersion }),
     id: adapter.id,
     name: adapter.name,
     root: adapter.root,
@@ -252,6 +323,10 @@ export function extractAdapterConfig(
     ...(adapter.privateDir && { privateDir: adapter.privateDir }),
     ...(adapter.pluginSupport && { pluginSupport: adapter.pluginSupport }),
     ...(adapter.pluginSpec && { pluginSpec: adapter.pluginSpec }),
+    ...(adapter.platformVersion && {
+      platformVersion: adapter.platformVersion,
+    }),
+    ...(adapter.homepage && { homepage: adapter.homepage }),
     ...(adapter.mcp && { mcp: adapter.mcp }),
     ...(adapter.detectCommands && { detectCommands: adapter.detectCommands }),
     ...(adapter.detectPaths && { detectPaths: adapter.detectPaths }),

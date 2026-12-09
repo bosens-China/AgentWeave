@@ -27,6 +27,11 @@
       }
     }
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bosens-China/AgentWeave.git",
+    "directory": "packages/core"
+  },
   "engines": {
     "node": ">=22.13.0"
   },
@@ -36,10 +41,12 @@
     "prepack": "pnpm run build"
   },
   "dependencies": {
-    "jiti": "^2.7.0"
+    "jiti": "^2.7.0",
+    "semver": "^7.8.6"
   },
   "devDependencies": {
     "@agentweave/protocol": "workspace:*",
+    "@types/semver": "^7.8.0",
     "tsdown": "^0.23.7"
   }
 }

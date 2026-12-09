@@ -6,6 +6,7 @@ import type {
   AgentWeaveConfig,
   BuildTargetPlugin,
   ResolvedCopyRule,
+  ResolvedExcludeRule,
   ResolvedMarketplaceConfig,
   ResolvedSourceConfig,
   SourceConfigInput,
@@ -40,11 +41,13 @@ export const FIXED_SOURCE_PATHS = {
 } as const
 
 export const DEFAULT_SOURCE_CONFIG: ResolvedSourceConfig = {
-  outDir: 'dist',
+  outDir: '.',
   targets: [...BUILTIN_TARGET_IDS],
   explicitTargets: false,
-  marketplace: { enabled: false },
+  marketplace: { enabled: true },
+  explicitMarketplace: false,
   copy: [],
+  exclude: [],
   adapters: [],
 }
 
@@ -59,12 +62,14 @@ export function defineConfig(config: AgentWeaveConfig): AgentWeaveConfig {
 }
 
 export function normalizeRelativePath(value: string, label: string): string {
-  const cleaned = value
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/^\.\//u, '')
-    .replace(/\/+$/u, '')
-  if (!cleaned) throw new Error(`${label} 不能为空`)
+  const trimmed = value.trim().replace(/\\/g, '/')
+  if (label === 'outDir' && (trimmed === '.' || trimmed === './')) {
+    return '.'
+  }
+  const cleaned = trimmed.replace(/^\.\//u, '').replace(/\/+$/u, '')
+  if (!cleaned || cleaned === '.') {
+    throw new Error(`${label} 不能为空或指向当前目录`)
+  }
   if (cleaned.startsWith('/') || cleaned.includes('\0'))
     throw new Error(`${label} 必须是相对路径：${value}`)
   const parts = cleaned.split('/')
@@ -79,12 +84,21 @@ function optionalPath(value: unknown, fallback: string, label: string): string {
   return normalizeRelativePath(value, label)
 }
 
-function resolveMarketplace(raw: unknown): ResolvedMarketplaceConfig {
-  if (raw === undefined || raw === null || raw === false) {
-    return { enabled: false }
+function resolveMarketplace(
+  raw: unknown,
+  outDir: string,
+): { marketplace: ResolvedMarketplaceConfig; explicitMarketplace: boolean } {
+  if (raw === undefined || raw === null) {
+    return {
+      marketplace: { enabled: outDir === '.' },
+      explicitMarketplace: false,
+    }
+  }
+  if (raw === false) {
+    return { marketplace: { enabled: false }, explicitMarketplace: true }
   }
   if (raw === true) {
-    return { enabled: true }
+    return { marketplace: { enabled: true }, explicitMarketplace: true }
   }
   if (!isRecord(raw)) {
     throw new Error('marketplace 必须是布尔值或配置对象')
@@ -100,18 +114,65 @@ function resolveMarketplace(raw: unknown): ResolvedMarketplaceConfig {
             raw.owner.url.trim() && { url: raw.owner.url.trim() }),
         }
       : undefined
-  return {
-    enabled,
-    ...(typeof raw.name === 'string' &&
-      raw.name.trim() && { name: raw.name.trim() }),
-    ...(typeof raw.displayName === 'string' &&
-      raw.displayName.trim() && { displayName: raw.displayName.trim() }),
-    ...(typeof raw.description === 'string' &&
-      raw.description.trim() && { description: raw.description.trim() }),
-    ...(owner && { owner }),
-    ...(typeof raw.category === 'string' &&
-      raw.category.trim() && { category: raw.category.trim() }),
+  let location: 'outDir' | 'root' | undefined
+  if (raw.location !== undefined) {
+    if (raw.location !== 'outDir' && raw.location !== 'root') {
+      throw new Error('marketplace.location 仅支持 outDir 或 root')
+    }
+    location = raw.location
   }
+  return {
+    marketplace: {
+      enabled,
+      ...(typeof raw.name === 'string' &&
+        raw.name.trim() && { name: raw.name.trim() }),
+      ...(typeof raw.displayName === 'string' &&
+        raw.displayName.trim() && { displayName: raw.displayName.trim() }),
+      ...(typeof raw.description === 'string' &&
+        raw.description.trim() && { description: raw.description.trim() }),
+      ...(owner && { owner }),
+      ...(typeof raw.category === 'string' &&
+        raw.category.trim() && { category: raw.category.trim() }),
+      ...(location && { location }),
+    },
+    explicitMarketplace: true,
+  }
+}
+
+function resolveExcludeRules(raw: unknown): ResolvedExcludeRule[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) {
+    throw new Error('exclude 必须是规则数组')
+  }
+  return raw.map((item, index) => {
+    if (typeof item === 'string') {
+      const pattern = item.trim().replace(/\\/g, '/')
+      if (!pattern) throw new Error(`exclude[${index}] 不能为空`)
+      return { pattern }
+    }
+    if (!isRecord(item) || typeof item.pattern !== 'string') {
+      throw new Error(`exclude[${index}] 必须是字符串或包含 pattern 的对象`)
+    }
+    const pattern = item.pattern.trim().replace(/\\/g, '/')
+    if (!pattern) throw new Error(`exclude[${index}].pattern 不能为空`)
+    let targets: string[] | undefined
+    if (item.targets !== undefined) {
+      if (
+        !Array.isArray(item.targets) ||
+        !item.targets.length ||
+        item.targets.some(
+          (id) => typeof id !== 'string' || !TARGET_ID_PATTERN.test(id.trim()),
+        )
+      ) {
+        throw new Error(`exclude[${index}].targets 必须是非空平台 ID 列表`)
+      }
+      targets = [...new Set(item.targets.map((id) => id.trim()))]
+    }
+    return {
+      pattern,
+      ...(targets && { targets }),
+    }
+  })
 }
 
 function resolveCopyRules(raw: unknown): ResolvedCopyRule[] {
@@ -208,6 +269,7 @@ export function resolveSourceConfig(
       targets: [...DEFAULT_SOURCE_CONFIG.targets],
       marketplace: { ...DEFAULT_SOURCE_CONFIG.marketplace },
       copy: [],
+      exclude: [],
       adapters: [],
     }
   }
@@ -230,6 +292,15 @@ export function resolveSourceConfig(
       .map((adapter) => adapter.id)
       .filter((id) => !(BUILTIN_TARGET_IDS as readonly string[]).includes(id)),
   ]
+  const priorExplicitTargets =
+    typeof (raw as Partial<ResolvedSourceConfig>).explicitTargets === 'boolean'
+      ? (raw as Partial<ResolvedSourceConfig>).explicitTargets
+      : undefined
+  const priorExplicitMarketplace =
+    typeof (raw as Partial<ResolvedSourceConfig>).explicitMarketplace ===
+    'boolean'
+      ? (raw as Partial<ResolvedSourceConfig>).explicitMarketplace
+      : undefined
   let explicitTargets = false
   if (raw.targets !== undefined) {
     if (
@@ -243,10 +314,17 @@ export function resolveSourceConfig(
       throw new Error('targets 必须是非空平台 ID 列表')
     }
     targets = [...new Set(raw.targets.map((item) => item.trim()))]
-    explicitTargets = true
+    explicitTargets = priorExplicitTargets ?? true
   }
-  const marketplace = resolveMarketplace(raw.marketplace)
+  const { marketplace, explicitMarketplace } =
+    priorExplicitMarketplace === false
+      ? {
+          marketplace: { enabled: outDir === '.' },
+          explicitMarketplace: false,
+        }
+      : resolveMarketplace(raw.marketplace, outDir)
   const copy = resolveCopyRules(raw.copy)
+  const exclude = resolveExcludeRules(raw.exclude)
 
   let plugin: AgentWeaveConfig['plugin']
   if (raw.plugin !== undefined) {
@@ -261,7 +339,9 @@ export function resolveSourceConfig(
     targets,
     explicitTargets,
     marketplace,
+    explicitMarketplace,
     copy,
+    exclude,
     adapters,
     ...(plugin && { plugin }),
   }

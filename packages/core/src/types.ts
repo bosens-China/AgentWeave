@@ -1,6 +1,7 @@
 import type {
   AgentWeaveSourceConfig,
   CopyRule,
+  ExcludeRule,
   ExternalMcpVariant,
   ExternalPluginRulesFormat,
   ExternalPluginSpec,
@@ -21,6 +22,11 @@ export type CoreTree = {
 export type ResolvedCopyRule = {
   from: string
   to: string
+  targets?: string[]
+}
+
+export type ResolvedExcludeRule = {
+  pattern: string
   targets?: string[]
 }
 
@@ -110,7 +116,7 @@ export type CompileResult = {
 }
 
 /**
- * Custom platform build adapter plugin (e.g. an npm package like `agentweave-adapter-pi`).
+ * Custom platform build adapter plugin, such as `@agentweave/adapter-pi`.
  * Can supply a declarative `TargetCompileSpec` / `pluginSpec`, a `compile` function,
  * overlay transforms, or custom marketplace generators — and matches `defineAdapter(...)`.
  */
@@ -152,10 +158,11 @@ export type BuildTargetPlugin =
 
 export type AgentWeaveConfig = Omit<
   AgentWeaveSourceConfig,
-  'marketplace' | 'copy'
+  'marketplace' | 'copy' | 'exclude'
 > & {
   marketplace?: MarketplaceConfig
   copy?: CopyRule[]
+  exclude?: ExcludeRule[]
   /** Extra target platform adapters/plugins (e.g. third-party npm packages) */
   adapters?: BuildTargetPlugin[]
   /** Optional plugin metadata defined directly in TS config (merged over plugin.json) */
@@ -167,7 +174,9 @@ export type ResolvedSourceConfig = {
   targets: string[]
   explicitTargets: boolean
   marketplace: ResolvedMarketplaceConfig
+  explicitMarketplace: boolean
   copy: ResolvedCopyRule[]
+  exclude: ResolvedExcludeRule[]
   adapters: BuildTargetPlugin[]
   plugin?: Partial<Omit<PluginMeta, 'id'>>
 }

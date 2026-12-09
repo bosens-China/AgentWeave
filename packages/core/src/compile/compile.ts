@@ -1,12 +1,12 @@
-import { deepMergeRecords } from './adapter.js'
-import { encodeStandardMcpForVariant } from './mcp.js'
+import { deepMergeRecords } from '../adapter.js'
+import { encodeStandardMcpForVariant } from '../mcp.js'
 import {
   decodeBase64,
   encodeBase64,
   encodeJson,
   stripFrontmatter,
   toCursorAlwaysApplyMdc,
-} from './source.js'
+} from '../source/source.js'
 import type {
   CompileOptions,
   CompileResult,
@@ -14,7 +14,7 @@ import type {
   PluginMeta,
   PluginSource,
   TargetCompileSpec,
-} from './types.js'
+} from '../types.js'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -54,7 +54,12 @@ function buildTargetManifest(
     ...(meta.license && { license: meta.license }),
     ...(meta.keywords && { keywords: meta.keywords }),
     ...(meta.logo && { logo: meta.logo }),
-    ...(meta.suggestedPrompts && { suggestedPrompts: meta.suggestedPrompts }),
+    ...(meta.suggestedPrompts &&
+      target.id !== 'codex' &&
+      target.id !== 'claude' &&
+      target.id !== 'cursor' && {
+        suggestedPrompts: meta.suggestedPrompts,
+      }),
     ...(meta.extra ?? {}),
   }
 
@@ -112,9 +117,11 @@ export function compilePlugin(
   for (const skill of source.skills) {
     const prefix = `skills/${skill.id}/`
     for (const [rel, data] of Object.entries(skill.files)) {
+      if (rel === 'agents/openai.yaml' && target.id !== 'codex') continue
       files[`${prefix}${rel}`] = data
     }
     for (const [rel, mode] of Object.entries(skill.modes ?? {})) {
+      if (rel === 'agents/openai.yaml' && target.id !== 'codex') continue
       modes[`${prefix}${rel}`] = mode
     }
   }
