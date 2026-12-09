@@ -9,7 +9,7 @@ import {
   mergeCandidates,
   mergedTableSelections,
   toggleMergedRowSelection,
-} from '../features/import/import-selection'
+} from '../features/import/selection/import-selection'
 import { describeRepositoryConflict } from '../features/import/repository-conflict'
 
 function skillCandidate(

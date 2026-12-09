@@ -1,7 +1,7 @@
 import { Button, Table, Tag } from 'antd'
 import type { SyncChange, SyncPlan } from '@agentweave/protocol'
-import { KindTag } from '../../components/shared'
-import { actionNames } from './sync-shared'
+import { KindTag } from '../../../components/shared'
+import { describeSyncAction } from '../sync-shared'
 import { ChangeFlags } from './sync-plan-details'
 
 type Preview = {
@@ -54,6 +54,11 @@ function Resource({ change }: { change: SyncChange }) {
       {change.detail === 'unregister' && (
         <div className="text-xs text-muted">仅取消加载，不删除本地文件</div>
       )}
+      {change.detail === 'update-block' && (
+        <div className="text-xs text-muted">
+          仅更新 AgentWeave 受管块，保留区块外原有内容
+        </div>
+      )}
       <ChangeFlags change={change} />
     </div>
   )
@@ -95,15 +100,8 @@ export function SyncPreviewTable({
     }
     if (!plan) continue
     for (const change of plan.changes) {
-      const action =
-        change.detail === 'unregister'
-          ? '取消注册'
-          : actionNames[change.action].name
-      add(
-        action,
-        <Resource change={change} />,
-        actionNames[change.action].color,
-      )
+      const info = describeSyncAction(change)
+      add(info.name, <Resource change={change} />, info.color)
     }
     // Retained notices (`保留`) and platform built-in items are intentionally hidden
     for (const delivery of plan.deliveries ?? []) {

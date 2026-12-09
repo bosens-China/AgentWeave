@@ -8,7 +8,7 @@ import type {
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import { errorMessage, request } from '../../lib/api'
+import { errorMessage, request } from '../../../lib/api'
 import {
   modeOf,
   canSelectTarget,
@@ -16,7 +16,7 @@ import {
   syncArgsFor,
   type SyncRequest,
   type TargetStatusSummary,
-} from './sync-shared'
+} from '../sync-shared'
 
 type TargetPreview = {
   targetId: string

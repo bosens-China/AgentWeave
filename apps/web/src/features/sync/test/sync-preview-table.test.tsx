@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import type { SyncPlan } from '@agentweave/protocol'
-import { SyncPreviewTable } from '../sync-preview-table'
+import { SyncPreviewTable } from '../dialog/sync-preview-table'
 
 test('shows actionable changes, skips, warnings and errors while hiding retained and builtin items', () => {
   const plan: SyncPlan = {
@@ -69,4 +69,34 @@ test('shows actionable changes, skips, warnings and errors while hiding retained
   for (const hidden of ['保留', '平台内置', 'kept', 'browser'])
     expect(html).not.toContain(hidden)
   expect(html).toMatch(/重\s*试/)
+})
+
+test('renders managed instruction block updates distinctly from full file overwrites', () => {
+  const plan: SyncPlan = {
+    revision: '2',
+    affectedTargets: ['codex'],
+    warnings: [],
+    changes: [
+      {
+        action: 'overwrite',
+        detail: 'update-block',
+        kind: 'instructions',
+        key: 'instructions:agents',
+        name: 'AGENTS.md',
+        path: '~/.codex/AGENTS.md',
+      },
+    ],
+    notices: [],
+    deliveries: [],
+  }
+  const html = renderToStaticMarkup(
+    <SyncPreviewTable
+      previews={[{ targetId: 'codex', targetName: 'Codex', plan }]}
+      nameOf={(id) => id}
+      onRetry={() => {}}
+    />,
+  )
+  expect(html).toContain('更新受管块')
+  expect(html).toContain('仅更新 AgentWeave 受管块，保留区块外原有内容')
+  expect(html).not.toContain('>覆盖<')
 })

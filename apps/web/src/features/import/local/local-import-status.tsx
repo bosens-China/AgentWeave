@@ -1,11 +1,11 @@
 import { Tag, Tooltip } from 'antd'
 import { CheckCircleOutlined } from '@ant-design/icons'
 import type { ComparedCandidate } from '@agentweave/protocol'
-import { candidateLabels, isInRepository } from './import-selection'
+import { candidateLabels, isInRepository } from '../selection/import-selection'
 import {
   describeRepositoryConflict,
   mcpFieldLabels,
-} from './repository-conflict'
+} from '../repository-conflict'
 
 export function CandidateStatusTags({
   candidate,

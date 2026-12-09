@@ -4,13 +4,13 @@ import {
   ExclamationCircleOutlined,
 } from '@ant-design/icons'
 import type { Target } from '@agentweave/protocol'
-import { resourceKinds } from '../../lib/resource-kinds'
+import { resourceKinds } from '../../../lib/resource-kinds'
 import {
   scopeForTarget,
   canSelectTarget,
   type SyncRequest,
   type TargetStatusSummary,
-} from './sync-shared'
+} from '../sync-shared'
 
 export function SyncTargetPicker({
   scope,

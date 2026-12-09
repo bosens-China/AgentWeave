@@ -2,7 +2,10 @@ import { useCallback, useRef, useState } from 'react'
 import { App } from 'antd'
 import type { ResourceKind, Scan, Selection } from '@agentweave/protocol'
 import { errorMessage, request } from '../../lib/api'
-import { isInRepository, toggleLocalSelection } from './import-selection'
+import {
+  isInRepository,
+  toggleLocalSelection,
+} from './selection/import-selection'
 import type { ImportSource } from './import-source-drawer'
 
 export function useImportSource({

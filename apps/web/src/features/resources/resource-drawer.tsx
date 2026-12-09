@@ -27,7 +27,7 @@ import {
   type ResourceFields,
 } from './resource-form-helpers'
 import { resourceKinds } from '../../lib/resource-kinds'
-import { PluginDrawer } from './plugin-drawer'
+import { PluginDrawer } from './plugin/plugin-drawer'
 
 export function ResourceDrawer({
   resource,
@@ -44,7 +44,7 @@ export function ResourceDrawer({
   onChanged: () => void | Promise<void>
   onPreview: (resource: Resource, plugin?: Resource) => void
 }) {
-  const { message } = App.useApp()
+  const { message, notification } = App.useApp()
   const [form] = Form.useForm<ResourceFields>()
   const transport = Form.useWatch('transport', form) ?? 'stdio'
   const [files, setFiles] = useState<Record<string, string>>(
@@ -108,10 +108,29 @@ export function ResourceDrawer({
     if (!resource) return
     setRemoving(true)
     try {
-      await request('delete-resource', { key: resourceKey(resource) })
-      message.success('已从中央仓库删除')
+      const removed = resource
+      await request('delete-resource', { key: resourceKey(removed) })
       onClose()
       await onChanged()
+      const noticeKey = `removed:${resourceKey(removed)}`
+      notification.success({
+        key: noticeKey,
+        title: `已从中央仓库删除「${removed.name}」`,
+        description:
+          '仅删除中央副本。如需同时从各 Agent 平台精准移除，可点击下方按钮预览清理。',
+        actions: (
+          <Button
+            size="small"
+            type="primary"
+            onClick={() => {
+              notification.destroy(noticeKey)
+              onPreview(removed)
+            }}
+          >
+            清理各平台副本
+          </Button>
+        ),
+      })
     } catch (error) {
       message.error(errorMessage(error))
     } finally {

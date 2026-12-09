@@ -9,7 +9,7 @@ import type {
 } from '@agentweave/protocol'
 import { KindIcon } from '../../components/shared'
 import { resourceKey, sourceLabel } from '../../lib/api'
-import { formatUpdatedAt } from '../import/import-selection'
+import { formatUpdatedAt } from '../import/selection/import-selection'
 import { PlatformDots } from './platform-dots'
 
 export function CentralResourceRow({

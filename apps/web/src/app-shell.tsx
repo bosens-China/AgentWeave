@@ -19,7 +19,7 @@ const ResourceDrawer = lazy(() =>
   })),
 )
 const SyncDialog = lazy(() =>
-  import('./features/sync/sync-dialog').then(({ SyncDialog }) => ({
+  import('./features/sync/dialog/sync-dialog').then(({ SyncDialog }) => ({
     default: SyncDialog,
   })),
 )

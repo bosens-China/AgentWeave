@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { SyncTargetPicker } from '../sync-target-picker'
+import { SyncTargetPicker } from '../dialog/sync-target-picker'
 import type { Target, TargetSyncStatus } from '@agentweave/protocol'
 import {
   canSelectTarget,

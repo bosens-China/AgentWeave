@@ -224,7 +224,7 @@ export function GlobalInstructionsPage() {
             }
             onClick={() => void handleDistribute()}
           >
-            {text.trim() ? '分发到平台' : '预览清除平台规则'}
+            {existing && !text.trim() ? '预览清除平台规则' : '分发到平台'}
           </Button>
         </div>
       </div>

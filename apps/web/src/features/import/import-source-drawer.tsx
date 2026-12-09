@@ -25,7 +25,7 @@ import {
   fixSkillNameFrontmatter,
   isInRepository,
   toggleLocalSelection,
-} from './import-selection'
+} from './selection/import-selection'
 import { describeRepositoryConflict } from './repository-conflict'
 import { PluginFileTree } from '../../components/plugin-file-tree'
 

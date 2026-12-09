@@ -16,10 +16,11 @@ import type {
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import { KindIcon, KindTag, PageFailure } from '../../components/shared'
-import { centralKindOptions } from '../../lib/resource-kinds'
-import { transportNames, type SyncRequest } from './sync-shared'
-import { StatusBadge } from './status-badge'
+import { KindIcon, KindTag, PageFailure } from '../../../components/shared'
+import { centralKindOptions } from '../../../lib/resource-kinds'
+import type { SyncRequest } from '../sync-shared'
+import { AgentCapabilities } from './agent-capabilities'
+import { StatusBadge } from '../status-badge'
 
 import { useAgentResources, type StatusTab } from './use-agent-resources'
 import { useAgentProfile } from './use-agent-profile'
@@ -387,52 +388,7 @@ export function AgentDetailPage({
         </div>
       )}
 
-      {(target.mcpTransports || target.instructionsPaths) && (
-        <section className="flex flex-col gap-2">
-          <div className="px-1 text-xs font-medium text-[var(--aw-text-muted)]">
-            平台能力
-          </div>
-          <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
-            {target.mcpTransports && (
-              <div className="flex items-center justify-between gap-4 px-4 py-3 text-sm">
-                <span className="text-[var(--aw-text-secondary)]">
-                  MCP 连接方式
-                </span>
-                <Tooltip title={`MCP 协议基准版本 ${data.mcpProtocolBaseline}`}>
-                  <span className="text-[var(--aw-text)]">
-                    {target.mcpTransports
-                      .map((transport) => transportNames[transport])
-                      .join('、')}
-                  </span>
-                </Tooltip>
-              </div>
-            )}
-            {target.instructionsPaths && (
-              <div
-                className={`flex items-start justify-between gap-4 px-4 py-3 text-sm ${
-                  target.mcpTransports
-                    ? 'border-t border-t-solid border-t-[var(--aw-divider)]'
-                    : ''
-                }`}
-              >
-                <span className="text-[var(--aw-text-secondary)] shrink-0">
-                  全局指令路径
-                </span>
-                <div className="flex flex-col items-end gap-1 min-w-0">
-                  {target.instructionsPaths.map((path) => (
-                    <span
-                      key={path}
-                      className="text-xs font-mono text-[var(--aw-text-secondary)] wrap-anywhere text-right"
-                    >
-                      {path}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
+      <AgentCapabilities target={target} baseline={data.mcpProtocolBaseline} />
     </div>
   )
 }

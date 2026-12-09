@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { App } from 'antd'
 import type { ResourceKind, Target } from '@agentweave/protocol'
-import { request, errorMessage } from '../../lib/api'
+import { request, errorMessage } from '../../../lib/api'
 
 export function useAgentProfile(target: Target | null) {
   const { message } = App.useApp()

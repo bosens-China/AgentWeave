@@ -4,7 +4,7 @@ import type { BundlePlan, BundleRequest, Target } from '@agentweave/protocol'
 import { Warnings } from '../../components/shared'
 import { errorMessage, request } from '../../lib/api'
 import { PlanChanges, PluginDeliveries } from '../sync/plan-changes'
-import { PlanRisks, PlanNotices } from '../sync/sync-plan-details'
+import { PlanRisks, PlanNotices } from '../sync/dialog/sync-plan-details'
 
 export function BundleDialog({
   targets,

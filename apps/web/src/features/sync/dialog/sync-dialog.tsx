@@ -1,6 +1,6 @@
 import { Alert, Checkbox, Empty, Modal, Spin } from 'antd'
 import type { Target, TargetSyncStatus } from '@agentweave/protocol'
-import type { SyncRequest } from './sync-shared'
+import type { SyncRequest } from '../sync-shared'
 import { useSyncDialog } from './use-sync-dialog'
 import { SyncPreviewTable } from './sync-preview-table'
 import { SyncTargetPicker } from './sync-target-picker'

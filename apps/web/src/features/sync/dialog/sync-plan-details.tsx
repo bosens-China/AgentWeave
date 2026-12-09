@@ -6,7 +6,7 @@ import type {
   SyncNotice,
   SyncPlan,
 } from '@agentweave/protocol'
-import { KindTag } from '../../components/shared'
+import { KindTag } from '../../../components/shared'
 
 const riskInfo: Record<
   LocalRisk,

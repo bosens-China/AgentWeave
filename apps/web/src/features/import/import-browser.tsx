@@ -11,8 +11,8 @@ import {
   isInRepository,
   toggleMergedRowSelection,
   type ImportFilter,
-} from './import-selection'
-import { LocalImportList } from './local-import-list'
+} from './selection/import-selection'
+import { LocalImportList } from './local/local-import-list'
 import { useImportSource } from './use-import-source'
 import { ImportTabs } from './import-tabs'
 

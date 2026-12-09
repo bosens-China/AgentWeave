@@ -10,7 +10,7 @@ import type {
 } from '@agentweave/protocol'
 import { KindTag } from '../../components/shared'
 import { resourceKinds } from '../../lib/resource-kinds'
-import { ChangeFlags } from './sync-plan-details'
+import { ChangeFlags } from './dialog/sync-plan-details'
 
 export type SyncRequest = Scope & {
   preselectTargetIds?: string[]
@@ -34,16 +34,29 @@ export const actionNames = {
   delete: { name: '删除', color: 'red' },
 }
 
+export function describeSyncAction(change: SyncChange): {
+  name: string
+  color: string
+} {
+  if (change.detail === 'unregister') return { name: '取消注册', color: 'red' }
+  if (change.detail === 'update-block')
+    return { name: '更新受管块', color: 'blue' }
+  return actionNames[change.action] ?? { name: change.action, color: 'default' }
+}
+
 export const syncChangeColumns: TableProps<SyncChange>['columns'] = [
   {
     title: '操作',
     dataIndex: 'action',
-    width: 76,
-    render: (action: SyncChange['action']) => (
-      <Tag variant="filled" color={actionNames[action]?.color} className="m-0!">
-        {actionNames[action]?.name ?? action}
-      </Tag>
-    ),
+    width: 96,
+    render: (_, row) => {
+      const info = describeSyncAction(row)
+      return (
+        <Tag variant="filled" color={info.color} className="m-0!">
+          {info.name}
+        </Tag>
+      )
+    },
   },
   {
     title: '资源',
@@ -52,6 +65,11 @@ export const syncChangeColumns: TableProps<SyncChange>['columns'] = [
         <span className="font-medium">{row.name}</span>{' '}
         <KindTag kind={row.kind} />
         <div className="text-muted text-xs mt-0.5 font-mono">{row.path}</div>
+        {row.detail === 'update-block' && (
+          <div className="text-xs text-muted">
+            仅更新 AgentWeave 受管块，保留区块外原有内容
+          </div>
+        )}
         <ChangeFlags change={row} />
       </div>
     ),

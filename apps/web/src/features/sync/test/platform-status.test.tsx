@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, test } from 'vitest'
 import type { Overview, Target, TargetSyncStatus } from '@agentweave/protocol'
 import { AppSidebar } from '../../../components/app-sidebar'
-import { AgentDetailPage } from '../agent-detail-page'
+import { AgentDetailPage } from '../agent/agent-detail-page'
 
 const target: Target = {
   id: 'pi',

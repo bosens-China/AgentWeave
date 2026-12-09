@@ -6,7 +6,7 @@ import type {
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import { resourceKey } from '../../lib/api'
+import { resourceKey } from '../../../lib/api'
 
 export type StatusTab = 'pending' | 'error' | 'partial' | 'synced' | 'all'
 
