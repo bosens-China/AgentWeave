@@ -1,6 +1,8 @@
 import type {
   Candidate,
   GithubSource,
+  GithubSourceOptions,
+  GithubUpdatePreview,
   Resource,
   Selection,
 } from '@agentweave/protocol'
@@ -24,17 +26,61 @@ export type RepositoryState = {
   sources: TrackedSource[]
 }
 
+export function githubOptionsOf(
+  source: Pick<GithubSource, 'sourceMode' | 'ref' | 'asset' | 'subPath'>,
+): GithubSourceOptions {
+  return {
+    ...(source.sourceMode && { mode: source.sourceMode }),
+    ...(source.ref && { ref: source.ref }),
+    ...(source.asset && { asset: source.asset }),
+    ...(source.subPath && { subPath: source.subPath }),
+  }
+}
+
+export function summarizeGithubUpdateChanges(
+  before: Map<string, Resource>,
+  after: Resource[],
+  keysBefore: Set<string>,
+  bindingsAfter: Record<string, string>,
+): GithubUpdatePreview['changes'] {
+  const boundAfter = new Set(Object.values(bindingsAfter))
+  const changes: GithubUpdatePreview['changes'] = []
+  for (const resource of after) {
+    const key = resourceKey(resource)
+    const previous = before.get(key)
+    if (!previous) changes.push({ key, action: 'add' })
+    else if (!sameContent(previous, resource))
+      changes.push({ key, action: 'overwrite' })
+    else if (!keysBefore.has(key) && boundAfter.has(key))
+      changes.push({ key, action: 'link' })
+    else if (keysBefore.has(key) && !boundAfter.has(key))
+      changes.push({ key, action: 'unlink' })
+  }
+  for (const key of before.keys())
+    if (!after.some((r) => resourceKey(r) === key))
+      changes.push({ key, action: 'delete' })
+  return changes
+}
+
 export function sourceSummary({
   id,
   url,
   revision,
   bindings,
+  sourceMode,
+  ref,
+  asset,
+  subPath,
 }: TrackedSource): GithubSource {
   return {
     id,
     url,
     revision,
     keys: [...new Set(Object.values(bindings))].sort(),
+    ...(sourceMode && { sourceMode }),
+    ...(ref && { ref }),
+    ...(asset && { asset }),
+    ...(subPath && { subPath }),
   }
 }
 

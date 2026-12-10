@@ -153,25 +153,31 @@ it('authoritatively deletes removed plugin skills and updates changed ones via p
   ).toContain('v2')
 })
 
-it('backs up a selected conflicting component and restores it on plugin removal', async () => {
+it('overwrites existing standalone component when unpacking plugin and keeps standalone skill after standalone overwrite', async () => {
   const existing = await file(
     '.config/opencode/skills/review/SKILL.md',
     skill('personal'),
   )
   await service.run('save-resource', { resource: plugin() })
-  const keep = await apply(scope)
-  expect(keep.choices).toContain('plugin:pack/skill:review')
-  expect(await readFile(existing, 'utf8')).toBe(skill('personal'))
-  await apply({ ...scope, preferComponents: ['plugin:pack/skill:review'] })
+  // Plugin unpack directly overwrites existing global skill without blocking conflict
+  await apply(scope)
   expect(await readFile(existing, 'utf8')).toBe(skill('plugin'))
+
+  // Distributing a standalone skill later overwrites the unpacked copy cleanly and detaches plugin ownership
+  await service.run('create-resource', {
+    kind: 'skill',
+    id: 'review',
+    description: 'Standalone review',
+    text: 'standalone-wins',
+  })
+  await apply({ targetId: 'opencode', kinds: ['skill'] })
+  expect(await readFile(existing, 'utf8')).toContain('standalone-wins')
+
+  // Removing the plugin afterwards must NOT delete or overwrite the standalone skill
   service = createService({ home, root: join(home, 'central') })
   await service.run('delete-resource', { key: 'plugin:pack' })
-  const removal: SyncRequest = { targetId: 'opencode', kinds: ['plugin'] }
-  const planned = await service.run('preview-sync', removal)
-  expect(planned.warnings.join(' ')).toContain('恢复')
-  await apply(removal)
-  expect(await readFile(existing, 'utf8')).toBe(skill('personal'))
-  expect((await service.run('preview-sync', removal)).changes).toEqual([])
+  await apply({ targetId: 'opencode', kinds: ['plugin'] })
+  expect(await readFile(existing, 'utf8')).toContain('standalone-wins')
 })
 
 it('keeps reused resources after the final reference is released and removes managed copies', async () => {
@@ -259,14 +265,12 @@ it('keeps a conflicting standalone skill and delivers the rest when the package 
   await service.run('save-resource', { resource: plugin() })
   const first = await apply({ ...scope, targetId: 'antigravity' })
   expect(first.deliveries?.[0]).toMatchObject({
-    method: 'components',
-    items: expect.arrayContaining([
-      expect.objectContaining({ key: 'skill:review', result: 'conflict' }),
-      expect.objectContaining({ key: 'mcp:demo', result: 'write' }),
-    ]),
+    method: 'package',
+    status: 'missing',
   })
+  // Native plugin installs independently without modifying or being blocked by standalone global skill
   expect(await readFile(existing, 'utf8')).toBe(skill('personal'))
-  expect(first.changes.some((c) => c.kind === 'plugin')).toBe(false)
+  expect(first.changes.some((c) => c.kind === 'plugin')).toBe(true)
 })
 
 it.skipIf(process.platform === 'win32')(

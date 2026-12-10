@@ -1,4 +1,9 @@
-import { buildPluginProject, type BuildTargetPlugin } from '@agentweave/core'
+import {
+  buildPluginProject,
+  packBuildArtifacts,
+  type BuildTargetPlugin,
+} from '@agentweave/core'
+import { RELEASE_BUNDLE_FILE } from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { loadExternalAdaptersWithDiagnostics } from '../adapters/external/external.js'
@@ -43,8 +48,30 @@ export async function handleBuildCommand(
     extraAdapters,
   })
 
+  const shouldPack = ctx.values.pack === true || Boolean(ctx.values['pack-out'])
+  const packed = shouldPack
+    ? await packBuildArtifacts({
+        from: resolve(from, manifest.outDir),
+        outFile: ctx.values['pack-out']
+          ? resolve(ctx.values['pack-out'])
+          : resolve(from, RELEASE_BUNDLE_FILE),
+      })
+    : null
+
   if (ctx.values.json) {
-    ctx.print(manifest)
+    ctx.print(
+      packed
+        ? {
+            ...manifest,
+            pack: {
+              archivePath: packed.archivePath,
+              files: packed.files,
+              bytes: packed.bytes,
+              sha256: packed.sha256,
+            },
+          }
+        : manifest,
+    )
     return
   }
 
@@ -63,4 +90,36 @@ export async function handleBuildCommand(
   if (manifest.marketplace) {
     ctx.print('  已生成 marketplace 清单')
   }
+  if (packed) {
+    ctx.print(
+      `  已打包 Release 归档：${packed.archivePath}（${packed.files} 个文件 · ${packed.bytes} 字节 · sha256:${packed.sha256.slice(0, 12)}）`,
+    )
+  }
+}
+
+export async function handlePackCommand(
+  args: string[],
+  ctx: CliContext,
+): Promise<void> {
+  const from = resolve(args[0] ?? ctx.values.from ?? '.')
+  const outFile = ctx.values.out
+    ? resolve(ctx.values.out)
+    : resolve(RELEASE_BUNDLE_FILE)
+  const packed = await packBuildArtifacts({ from, outFile })
+  if (ctx.values.json) {
+    ctx.print({
+      archivePath: packed.archivePath,
+      buildDir: packed.buildDir,
+      pluginName: packed.manifest.pluginName,
+      pluginVersion: packed.manifest.pluginVersion,
+      files: packed.files,
+      bytes: packed.bytes,
+      sha256: packed.sha256,
+    })
+    return
+  }
+  ctx.print(
+    `已打包 Release 归档：${packed.archivePath}（${packed.files} 个文件 · ${packed.bytes} 字节）`,
+  )
+  ctx.print(`  sha256: ${packed.sha256}`)
 }

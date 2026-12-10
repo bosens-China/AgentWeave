@@ -10,15 +10,16 @@ import type {
   Resource,
 } from '@agentweave/protocol'
 import { posix } from 'node:path'
+import { parse as parseToml } from 'smol-toml'
 import type { ExternalPluginDriver, Tree } from '../../adapters/types.js'
-import { jsonAt } from './plugin.js'
+import { jsonAt, mcpResources, toText } from './plugin.js'
 
 export type ExternalDiscoverAdapter = {
   config: ExternalAdapterConfig
   pluginDriver?: ExternalPluginDriver
 }
 
-const CANONICAL_BUILD_ORDER = ['codex', 'claude', 'cursor', 'antigravity']
+const CANONICAL_BUILD_ORDER = ['cursor', 'antigravity', 'claude', 'codex']
 
 export function isAgentWeaveSourceDir(directory: string): boolean {
   if (directory === AGENTWEAVE_SOURCE_DIR) return true
@@ -246,4 +247,91 @@ export function claimedByExternalSpec(
     }
     return false
   })
+}
+
+export function collectNativePluginOutputDirs(
+  allPaths: string[],
+  externalAdapters: ExternalDiscoverAdapter[],
+  target: Set<string>,
+): void {
+  for (const path of allPaths) {
+    if (posix.basename(path) !== 'plugin.json') continue
+    let directory = posix.dirname(path)
+    const dirBase = posix.basename(directory)
+    if (Object.hasOwn(NATIVE_DOT_MANIFEST_FORMAT, dirBase)) {
+      directory = posix.dirname(directory)
+      if (directory === '.') directory = ''
+      if (directory) target.add(directory)
+    }
+  }
+  for (const adapter of externalAdapters) {
+    const manifestRel = adapter.config.pluginSpec?.manifestPath
+    if (!manifestRel || manifestRel === 'plugin.json') continue
+    for (const path of allPaths) {
+      if (path === manifestRel || path.endsWith(`/${manifestRel}`)) {
+        const directory =
+          path === manifestRel ? '' : path.slice(0, -`/${manifestRel}`.length)
+        if (directory) target.add(directory)
+      }
+    }
+  }
+}
+
+export function discoverStandaloneMcpResources(
+  files: Tree['files'],
+  externalAdapters: ExternalDiscoverAdapter[],
+  inspect: <T>(path: string, parse: () => T) => T | undefined,
+  warnings?: string[],
+): Resource[] {
+  const results: Resource[] = []
+  const externalMcpByBasename = new Map<
+    string,
+    {
+      key?: string
+      format?: 'jsonc' | 'toml'
+      variant?: ExternalAdapterConfig['mcp'] extends infer M
+        ? M extends { variant?: infer V }
+          ? V
+          : never
+        : never
+    }
+  >()
+  for (const { config } of externalAdapters) {
+    if (!config.mcp) continue
+    const base = posix.basename(config.mcp.path.replace(/\\/g, '/'))
+    if (!externalMcpByBasename.has(base)) {
+      externalMcpByBasename.set(base, {
+        key: config.mcp.key,
+        format: config.mcp.format,
+        variant: config.mcp.variant,
+      })
+    }
+  }
+  const mcpPaths = [
+    ...new Set(['mcp.json', '.mcp.json', ...externalMcpByBasename.keys()]),
+  ]
+  for (const path of mcpPaths) {
+    if (!Object.hasOwn(files, path)) continue
+    inspect(path, () => {
+      const ext = externalMcpByBasename.get(path)
+      let document: Record<string, unknown> | null | undefined
+      if (ext?.format === 'toml') {
+        const parsed = parseToml(toText(files[path]))
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          document = parsed as Record<string, unknown>
+        }
+      } else {
+        document = jsonAt(files, path)
+      }
+      if (!document) return
+      for (const resource of mcpResources(
+        document,
+        ext?.variant,
+        warnings && ((message) => warnings.push(`${path}：${message}`)),
+        ext?.key,
+      ))
+        results.push({ ...resource, sourcePath: path })
+    })
+  }
+  return results
 }

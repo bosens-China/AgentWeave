@@ -37,8 +37,6 @@ export async function planNativeDelivery({
   skipped,
   preferred,
   choices,
-  readSkills,
-  readMcp,
 }: {
   target: NativeTarget
   desired: Map<string, Resource>
@@ -49,8 +47,8 @@ export async function planNativeDelivery({
   skipped: Record<string, string>
   preferred: Set<string>
   choices: Set<string>
-  readSkills: () => Promise<{ resource: Resource }[]>
-  readMcp: () => Promise<{ resource: Resource }[]>
+  readSkills?: () => Promise<{ resource: Resource }[]>
+  readMcp?: () => Promise<{ resource: Resource }[]>
 }) {
   const retiring = new Set<string>()
   const packaged = new Set<string>()
@@ -112,14 +110,6 @@ export async function planNativeDelivery({
   const projected = new Map(
     candidates.map((p) => [p.id, projectPackage(p, target)]),
   )
-  const needs = (kind: Resource['kind']) =>
-    [...projected.values()].some((p) =>
-      p?.components?.some((c) => c.kind === kind),
-    )
-  const local = [
-    ...(needs('skill') && target.id !== 'claude' ? await readSkills() : []),
-    ...(needs('mcp') && target.mcp ? await readMcp() : []),
-  ]
   for (const plugin of candidates) {
     if (
       snapshot.entries.some(
@@ -172,40 +162,6 @@ export async function planNativeDelivery({
           `注意：${plugin.name} 包含新增 MCP 服务：${addedMcps.join('、')}，请确认安全后再应用`,
         )
       }
-    }
-    const collision = (projectedPackage.components ?? []).find((item) => {
-      if (item.kind !== 'skill' && item.kind !== 'mcp') return false
-      if (target.id === 'claude' && item.kind === 'skill') return false
-      const clashes = (r: Resource) =>
-        r.kind === item.kind &&
-        (r.kind === 'skill'
-          ? r.name.toLowerCase() === item.name.toLowerCase() ||
-            r.id.toLowerCase() === item.id.toLowerCase()
-          : r.id === item.id) &&
-        ((r.kind === 'mcp' && !r.config) || syncHash(r) !== syncHash(item))
-      return (
-        local.some((e) => clashes(e.resource)) ||
-        candidates.some(
-          (other) =>
-            other.id !== plugin.id &&
-            projected.get(other.id)?.components?.some(clashes),
-        ) ||
-        snapshot.entries.some(
-          (e) =>
-            e.resource.id !== plugin.id &&
-            (!('enabled' in e) || e.enabled !== false) &&
-            e.resource.components?.some(clashes),
-        )
-      )
-    })
-    if (collision) {
-      desired.delete(plugin.id)
-      warnings.push(
-        plugin.name +
-          ' 与现有 ' +
-          keyOf(collision) +
-          ' 冲突，保留原有安装，分发其余可用组件',
-      )
     }
   }
   const plan = () => {

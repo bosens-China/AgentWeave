@@ -85,7 +85,7 @@ test.each(['skill', 'mcp', 'both', 'identical'])(
     await mkdir(join(home, '.config/opencode'), { recursive: true })
     const plan = await service.run('preview-sync', {
       targetId: 'opencode',
-      kinds: ['skill', 'mcp'],
+      kinds: ['plugin'],
     })
     expect(plan.changes.map((c) => c.key).sort()).toEqual([
       'mcp:docs',

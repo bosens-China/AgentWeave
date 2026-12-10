@@ -227,14 +227,14 @@ it('bounds GitHub blob reads by selected bytes and file count before fetching co
   const entry = (path: string, size: number) =>
     `100644 blob ${'a'.repeat(40)} ${size}\t${path}\0`
   const scope = { directory: 'skill', name: 'skill' }
-  const limit = 64 * 1024 * 1024
+  const limit = 256 * 1024 * 1024
   const tree = entry('outside.bin', limit + 1) + entry('skill/one', limit)
   expect(selectedEntries(Buffer.from(tree), scope).entries).toHaveLength(1)
   expect(() =>
     selectedEntries(Buffer.from(tree + entry('skill/two', 1)), scope),
-  ).toThrow('64 MiB')
-  const many = Array.from({ length: 4001 }, (_, i) =>
+  ).toThrow('256 MiB')
+  const many = Array.from({ length: 6001 }, (_, i) =>
     entry(`skill/${i}`, 0),
   ).join('')
-  expect(() => selectedEntries(Buffer.from(many), scope)).toThrow('4000')
+  expect(() => selectedEntries(Buffer.from(many), scope)).toThrow('6000')
 })

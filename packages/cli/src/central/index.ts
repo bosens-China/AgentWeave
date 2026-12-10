@@ -1,5 +1,6 @@
 import type {
   Candidate,
+  GithubSourceOptions,
   GithubStatus,
   GithubSyncResult,
   GithubUpdatePreview,
@@ -25,10 +26,12 @@ import {
 } from './resource.js'
 import {
   githubCandidates,
+  githubOptionsOf,
   githubUpdateCandidates,
   preferredGithubCandidates,
   importGithubResources,
   sourceSummary,
+  summarizeGithubUpdateChanges,
   type RepositoryState,
   type TrackedSource,
 } from './github/repository-github.js'
@@ -58,7 +61,10 @@ export function createRepository(
       sources.find((source) => source.id === id),
     )
     if (!original) throw new Error('中央仓库中找不到此 GitHub 来源')
-    const snapshot = await github.inspect(original.url)
+    const snapshot = await github.inspect(
+      original.url,
+      githubOptionsOf(original),
+    )
     if (snapshot.revision === original.revision) {
       if (preview)
         return {
@@ -159,28 +165,17 @@ export function createRepository(
         updated.map(({ id, resource }) => [id, resourceKey(resource)]),
       )
       if (preview) {
-        const changes: GithubUpdatePreview['changes'] = []
-        for (const resource of data.resources) {
-          const key = resourceKey(resource)
-          const previous = before.get(key)
-          if (!previous) changes.push({ key, action: 'add' })
-          else if (!sameContent(previous, resource))
-            changes.push({ key, action: 'overwrite' })
-          else if (
-            !keysBefore.has(key) &&
-            Object.values(source.bindings).includes(key)
-          )
-            changes.push({ key, action: 'link' })
-          else if (
-            keysBefore.has(key) &&
-            !Object.values(source.bindings).includes(key)
-          )
-            changes.push({ key, action: 'unlink' })
+        return {
+          token,
+          revision: snapshot.revision,
+          changes: summarizeGithubUpdateChanges(
+            before,
+            data.resources,
+            keysBefore,
+            source.bindings,
+          ),
+          shared,
         }
-        for (const key of before.keys())
-          if (!data.resources.some((r) => resourceKey(r) === key))
-            changes.push({ key, action: 'delete' })
-        return { token, revision: snapshot.revision, changes, shared }
       }
       source.revision = snapshot.revision
       return sourceSummary(source)
@@ -303,8 +298,8 @@ export function createRepository(
         return sourceSummary(sources.splice(index, 1)[0])
       }, true)
     },
-    async previewGithub(url: string) {
-      const snapshot = await github.inspect(url)
+    async previewGithub(url: string, options?: GithubSourceOptions) {
+      const snapshot = await github.inspect(url, options)
       const { resources: found, warnings } = await github.read(snapshot)
       const candidates = githubCandidates(snapshot, found)
       if (!candidates.length && !warnings.length)
@@ -312,15 +307,28 @@ export function createRepository(
       const result = await state(({ resources }) =>
         compared(candidates, resources),
       )
+      const resolvedMode: 'git' | 'release' =
+        snapshot.sourceMode === 'release' ? 'release' : 'git'
       return {
         url: snapshot.url,
         revision: snapshot.revision,
+        sourceMode: resolvedMode,
+        ...githubOptionsOf({
+          ref: snapshot.ref,
+          asset: snapshot.asset,
+          subPath: snapshot.subPath,
+        }),
         warnings,
         ...result,
       }
     },
-    async addGithub(url: string, selections?: Selection[], revision?: string) {
-      const snapshot = await github.inspect(url)
+    async addGithub(
+      url: string,
+      selections?: Selection[],
+      revision?: string,
+      options?: GithubSourceOptions,
+    ) {
+      const snapshot = await github.inspect(url, options)
       if (revision && revision !== snapshot.revision)
         throw new Error('GitHub 资源已更新，请重新预览后再添加')
       const { resources: found, warnings } = await github.read(snapshot)
@@ -344,10 +352,16 @@ export function createRepository(
         const bindings = Object.fromEntries(
           imported.map(({ id, resource }) => [id, resourceKey(resource)]),
         )
-        const source = {
+        const source: TrackedSource = {
           id: snapshot.id,
           url: snapshot.url,
           revision: snapshot.revision,
+          sourceMode: snapshot.sourceMode === 'release' ? 'release' : 'git',
+          ...githubOptionsOf({
+            ref: snapshot.ref,
+            asset: snapshot.asset,
+            subPath: snapshot.subPath,
+          }),
           bindings,
           excluded: [],
           watchAll:
@@ -362,7 +376,10 @@ export function createRepository(
       return Promise.all(
         sources.map(async (source): Promise<GithubStatus> => {
           try {
-            const snapshot = await github.inspect(source.url)
+            const snapshot = await github.inspect(
+              source.url,
+              githubOptionsOf(source),
+            )
             return {
               ...source,
               latestRevision: snapshot.revision,

@@ -16,8 +16,10 @@ export const help = `AgentWeave
   agentweave                           首次导入或查看状态
   agentweave ui [--no-open]             打开本地网页
   agentweave capabilities --json        查询 CLI 兼容版本和接入能力
-  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace]
-                                        将跨平台插件源码构建为各平台静态产物
+  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]]
+                                        将跨平台插件源码构建为各平台静态产物（--pack 同步打包 Release .tar.gz）
+  agentweave pack [BUILD_DIR] [--out FILE]
+                                        将已构建产物目录打包为 Release 分发归档（默认 ./agentweave-dist.tar.gz）
   agentweave distribute --from DIR --target AGENT [--apply]
   agentweave init [--skip]              扫描并选择导入资源（--skip 跳过首次导入）
   agentweave scan [AGENT ...] [--kind KIND ...] [--all]
@@ -41,17 +43,20 @@ export const help = `AgentWeave
   agentweave save FILE [--overwrite]     从 JSON 保存资源，覆盖使用导出版本或 --revision REV
   agentweave remove KIND:ID              删除中央资源
   agentweave targets [AGENT]             查看 Agent 和支持的类型
-  agentweave adapter list                列出已接入的外部平台插件
-  agentweave adapter search [KEYWORD]    从 npm 搜索 @agentweave/adapter-* / agentweave-adapter-* 平台插件
-  agentweave adapter add SOURCE          接入外部平台插件（npm 包名、本地 TS 文件或目录）
-  agentweave adapter remove ID           移除外部平台插件
+  agentweave adapter list                列出已接入的外部平台适配器与加载诊断
+  agentweave adapter search [KEYWORD]    从 npm 搜索 @agentweave/adapter-* / agentweave-adapter-* 平台适配器
+  agentweave adapter add SOURCE          接入外部平台适配器（npm 包名、本地 TS 文件或目录）
+  agentweave adapter remove ID           移除外部平台适配器
   agentweave profile [AGENT [KIND ...]]  查看或设置启动时检查的类型（省略类型则清除）
-  agentweave sync AGENT [KIND ...]       预览类别同步（--resource KIND:ID 可省略 KIND）
-  插件冲突可用 --prefer-component plugin:ID/skill:ID 选择版本；--clean-shared 允许清理共享文件，--clean-duplicates 允许清理插件的相同副本\n  agentweave sync --all [--target AGENT ...] [--apply]
+  agentweave sync AGENT [KIND ...]       预览类别同步（--resource KIND:ID 可省略 KIND；插件与全局 Skills/MCP 独立分发）
+  同批多插件拆包冲突可用 --prefer-component plugin:ID/skill:ID 选择版本；--clean-shared 清理共享文件，--clean-duplicates 清理私有目录与共享池重复
+  agentweave sync --all [--target AGENT ...] [--apply]
                                          向多个或全部已检测 Agent 分发中央仓库资源
   agentweave github list                 列出已添加的 GitHub 来源
-  agentweave github preview URL          预览 GitHub 来源中的可导入资源
-  agentweave github add URL [ID ...]     把 GitHub 资源加入中央仓库（--replace ID 覆盖冲突）
+  agentweave github preview URL [--mode auto|git|release] [--release] [--ref REF] [--asset FILE] [--sub-path DIR]
+                                         预览 GitHub 来源中的可导入资源（支持 owner/repo、分支与 Releases）
+  agentweave github add URL [ID ...] [--mode auto|git|release] [--release] [--ref REF] [--asset FILE] [--sub-path DIR]
+                                         把 GitHub 资源加入中央仓库（--replace ID 覆盖冲突）
   agentweave github check                检查已添加的 GitHub 来源
   agentweave github sync SOURCE_ID [--yes] [--replace-shared]
   agentweave check-update                检查 AgentWeave 版本更新
@@ -88,6 +93,13 @@ export function parseCliArgs() {
       'plugin-version': { type: 'string' },
       marketplace: { type: 'boolean' },
       'no-marketplace': { type: 'boolean' },
+      pack: { type: 'boolean' },
+      'pack-out': { type: 'string' },
+      mode: { type: 'string' },
+      release: { type: 'boolean' },
+      ref: { type: 'string' },
+      asset: { type: 'string' },
+      'sub-path': { type: 'string' },
       target: { type: 'string', multiple: true },
       kind: { type: 'string', multiple: true },
       revision: { type: 'string' },

@@ -167,17 +167,17 @@ it('supports shared ~/.agents/skills pool for external JSON adapters', async () 
 it('allows skill distribution when the separate plugin registry is unreadable', async () => {
   await mkdir(join(home, '.codex'), { recursive: true })
   await writeFile(join(home, '.codex/config.toml'), '[incomplete')
+  const standaloneSkill = await installSkill(join(home, 'tmp-src'), 'review')
   const options: SyncOptions = {
     home,
     targetId: 'codex',
     kinds: ['skill'],
-    resources: [docsPlugin()],
+    resources: [standaloneSkill],
   }
-  const plan = await sync(options)
-  expect(plan.warnings.join(' ')).toContain('无法核对')
+  await sync(options)
   expect(
     await readFile(join(home, '.agents/skills/review/SKILL.md'), 'utf8'),
-  ).toContain('Review documentation')
+  ).toContain('Check')
   expect(await readFile(join(home, '.codex/config.toml'), 'utf8')).toBe(
     '[incomplete',
   )

@@ -95,6 +95,12 @@ export async function handleOverviewCommand(
     return print(lines)
   }
   if (command === 'targets') {
+    const pluginLabel = (support?: 'full' | 'partial' | 'none') =>
+      support === 'full'
+        ? '原生插件'
+        : support === 'partial'
+          ? '部分插件'
+          : '拆包复用'
     if (args[0]) {
       const target = overview.targets.find(({ id }) => id === args[0])
       if (!target) throw new Error(`未知 Agent ${args[0]}。`)
@@ -102,7 +108,7 @@ export async function handleOverviewCommand(
         values.json
           ? target
           : [
-              `${target.name}  ${(target.deliveryKinds ?? target.kinds).join('、')}（可分发）`,
+              `${target.name}  ${pluginLabel(target.pluginSupport)}  ${(target.deliveryKinds ?? target.kinds).join('、')}（可分发）`,
               ...(target.mcpTransports
                 ? [
                     `MCP（中央基准 ${overview.mcpProtocolBaseline}）  ${target.mcpTransports.join('、')}`,
@@ -116,8 +122,8 @@ export async function handleOverviewCommand(
       values.json
         ? overview.targets
         : overview.targets.map(
-            ({ id, name, detected, kinds, deliveryKinds }) =>
-              `${id}  ${name}  ${detected ? '已检测到' : '未检测到'}  ${(deliveryKinds ?? kinds).join('、')}`,
+            ({ id, name, detected, pluginSupport, kinds, deliveryKinds }) =>
+              `${id}  ${name}  ${detected ? '已检测到' : '未检测到'}  ${pluginLabel(pluginSupport)}  ${(deliveryKinds ?? kinds).join('、')}`,
           ),
     )
   }
@@ -188,23 +194,40 @@ export async function handleOverviewCommand(
       const partial: string[] = []
       const outdated: string[] = []
       const missing: string[] = []
+      const protectedTargets: string[] = []
       const errors: string[] = []
       for (const target of detected) {
         if (!(target.deliveryKinds ?? target.kinds).includes(resource.kind))
           continue
-        const state = statusByTarget.get(target.id)?.statuses[key]
+        const entry = statusByTarget.get(target.id)
+        const state = entry?.statuses[key]
         if (state === 'synced') synced.push(target.id)
         else if (state === 'partial') partial.push(target.id)
         else if (state === 'outdated') outdated.push(target.id)
         else if (state === 'missing') missing.push(target.id)
-        else if (state === 'error') errors.push(target.id)
+        else if (state === 'error') {
+          const isProtected =
+            entry?.protected?.some((notice) => notice.key === key) ||
+            entry?.details?.[key]?.componentIssues?.some(
+              (issue) => issue.reason === '保留现有安装',
+            ) ||
+            entry?.errors?.[key]?.includes('保留原版')
+          if (isProtected) {
+            protectedTargets.push(target.id)
+          } else {
+            errors.push(target.id)
+          }
+        }
       }
       const parts = [
         synced.length ? `已同步:${synced.join(',')}` : '',
         partial.length ? `部分交付:${partial.join(',')}` : '',
         outdated.length ? `有差异:${outdated.join(',')}` : '',
         missing.length ? `未安装:${missing.join(',')}` : '',
-        errors.length ? `异常:${errors.join(',')}` : '',
+        protectedTargets.length
+          ? `需确认覆盖:${protectedTargets.join(',')}`
+          : '',
+        errors.length ? `无法分发:${errors.join(',')}` : '',
       ].filter(Boolean)
       if (parts.length) print(`  ${key}  ${parts.join('  ')}`)
     }

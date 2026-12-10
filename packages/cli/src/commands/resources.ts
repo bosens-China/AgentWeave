@@ -1,16 +1,21 @@
 import { object } from '../adapters/files.js'
 import { readFile } from 'node:fs/promises'
-import { stdin, stdout } from 'node:process'
-import { stripVTControlCharacters } from 'node:util'
 import { errorMessage } from '../errors.js'
 import { utf8Text } from '../central/validation.js'
 import { parseKeyValuePairs, type CliContext } from '../cli-io.js'
+import { handleGithubCommands } from './github.js'
 
 const VALID_SCAN_KINDS = new Set(['skill', 'mcp', 'plugin', 'instructions'])
 
 function formatConflictDetail(item: {
   status: string
   conflictWithRepository?: boolean
+  repositoryComparison?: {
+    pluginDifference?: {
+      nonCoreOnly: boolean
+      areas: string[]
+    }
+  }
   componentConflict?: string[]
   version?: string
   mcpTransport?: string
@@ -18,10 +23,22 @@ function formatConflictDetail(item: {
   resource: {
     kind: string
     files?: Record<string, string>
+    unsupported?: string[]
   }
 }): string {
   const parts: string[] = []
-  if (item.conflictWithRepository) parts.push('与中央仓库内容不同')
+  const pluginDiff = item.repositoryComparison?.pluginDifference
+  if (item.conflictWithRepository) {
+    if (pluginDiff?.nonCoreOnly) {
+      parts.push(
+        `仅 ${pluginDiff.areas.join('、')} 差异（核心一致，允许直接导入）`,
+      )
+    } else if (pluginDiff?.areas.length) {
+      parts.push(`与中央仓库内容不同（${pluginDiff.areas.join('、')}）`)
+    } else {
+      parts.push('与中央仓库内容不同')
+    }
+  }
   if (item.componentConflict?.length) {
     parts.push(`组件版本不同：${item.componentConflict.join('、')}`)
   }
@@ -43,6 +60,11 @@ function formatConflictDetail(item: {
       const count = Object.keys(item.resource.files ?? {}).length
       if (count) parts.push(`多版本差异（${count}文件）`)
     }
+  } else if (
+    item.resource.kind === 'plugin' &&
+    item.resource.unsupported?.length
+  ) {
+    parts.push(`含原生扩展：${item.resource.unsupported.join('、')}`)
   }
   return parts.join('；')
 }
@@ -245,7 +267,7 @@ export async function handleResourceCommands(
   args: string[],
   ctx: CliContext,
 ): Promise<boolean> {
-  const { values, run, print, confirm, question, chooseCandidates } = ctx
+  const { values, run, print, confirm } = ctx
   if (command === 'create') {
     const [kind, id] = args
     if (!id || !['skill', 'mcp', 'instructions'].includes(kind))
@@ -305,128 +327,8 @@ export async function handleResourceCommands(
     print(values.json ? { removed: true } : '已从中央仓库删除。')
     return true
   }
-  if (command === 'github' && args[0] === 'list') {
-    const { sources } = await run('overview')
-    if (values.json) {
-      print(sources)
-      return true
-    }
-    print(
-      sources.length
-        ? sources.map(
-            ({ id, url, revision, keys }) =>
-              `${id}  ${url}  ${revision.slice(0, 8)}  ${keys.length} 项资源`,
-          )
-        : '还没有添加 GitHub 来源。',
-    )
-    return true
-  }
-  if (command === 'github' && args[0] === 'preview') {
-    const preview = await run('preview-github', { url: args[1] })
-    if (values.json) {
-      print(preview)
-      return true
-    }
-    const visibleGithubCandidates = values.all
-      ? preview.candidates
-      : preview.candidates.filter((item) => item.status !== 'same')
-    print([
-      `版本  ${preview.revision.slice(0, 8)}`,
-      ...preview.warnings.map((warning) => `提示  ${warning}`),
-      ...visibleGithubCandidates.map(
-        ({ id, status, resource }) =>
-          `${id}  ${resource.kind}  ${resource.name}  ${status}`,
-      ),
-    ])
-    return true
-  }
-  if (command === 'github' && args[0] === 'add') {
-    const explicitIds = args.slice(2)
-    const replacements = new Set(values.replace || [])
-    if (explicitIds.length || replacements.size) {
-      const selections = [...new Set([...explicitIds, ...replacements])].map(
-        (id) => ({ id, replace: replacements.has(id) }),
-      )
-      const result = await run('add-github', {
-        url: args[1],
-        revision: values.revision,
-        selections,
-      })
-      print(values.json ? result : `已添加 GitHub 来源 ${result.id}。`)
-      return true
-    }
-    const { url, revision, candidates, warnings } = await run(
-      'preview-github',
-      { url: args[1] },
-    )
-    for (const warning of warnings)
-      console.error(stripVTControlCharacters(`提示  ${warning}`))
-    const selections = await chooseCandidates(candidates, 'github')
-    if (!selections.length) {
-      print(values.json ? { added: false, warnings } : '未添加资源。')
-      return true
-    }
-    const result = await run('add-github', { url, revision, selections })
-    print(values.json ? result : `已添加 GitHub 来源 ${result.id}。`)
-    return true
-  }
-  if (command === 'github' && args[0] === 'check') {
-    const rows = await run('check-github')
-    const status = { current: '已是最新', update: '有更新', error: '检查失败' }
-    print(
-      values.json
-        ? rows
-        : rows.map(
-            ({ id, url, status: state, error }) =>
-              `${id}  ${url}  ${error || status[state]}`,
-          ),
-    )
-    return true
-  }
-  if (command === 'github' && args[0] === 'sync') {
-    const source = { id: args[1] }
-    const preview = await run('preview-github-update', source)
-    if (!values.json) {
-      print(`版本  ${preview.revision.slice(0, 8)}`)
-      if (preview.changes.length) {
-        for (const change of preview.changes)
-          print(`${change.action}  ${change.key}`)
-      } else {
-        print('仅更新来源版本记录')
-      }
-      if (preview.shared) print(preview.shared.message)
-    }
-    if (
-      preview.shared &&
-      !values['replace-shared'] &&
-      (!stdin.isTTY || values.json)
-    ) {
-      if (values.json) {
-        print({ conflict: preview.shared, changes: preview.changes })
-        return true
-      }
-      throw new Error('共享来源冲突，请明确传入 --replace-shared。')
-    }
-    if (!values.yes || (preview.shared && !values['replace-shared'])) {
-      if (!stdin.isTTY || !stdout.isTTY || values.json) {
-        print(values.json ? preview : '以上为预览，传入 --yes 应用本次更新。')
-        return true
-      }
-      if (
-        !/^y(es)?$/i.test(await question('确认应用以上变更到中央仓库？ [y/N] '))
-      ) {
-        print('已取消。')
-        return true
-      }
-    }
-    const result = await run('sync-github', {
-      ...source,
-      token: preview.token,
-      replaceShared: preview.shared?.token,
-    })
-    if ('conflict' in result) throw new Error('共享来源已变化，请重新预览')
-    print(values.json ? result : 'GitHub 资源已同步到中央仓库。')
-    return true
+  if (command === 'github') {
+    return handleGithubCommands(args, ctx)
   }
   return false
 }

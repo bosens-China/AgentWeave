@@ -143,7 +143,7 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
-it('unpacks plugin components for external adapters and cleans identical independent copies on native targets', async () => {
+it('unpacks plugin components for external adapters without native plugins and keeps native plugin delivery independent of standalone copies', async () => {
   const repositoryRoot = join(home, 'AgentWeave')
   await saveExternalAdapter(repositoryRoot, {
     id: 'opencode',
@@ -159,7 +159,7 @@ it('unpacks plugin components for external adapters and cleans identical indepen
   await mkdir(join(home, '.config/opencode'), { recursive: true })
   const plugin = docsPlugin()
   const base = { home, repositoryRoot, resources: [plugin] }
-  await sync({ ...base, targetId: 'opencode', kinds: ['skill', 'mcp'] })
+  await sync({ ...base, targetId: 'opencode', kinds: ['plugin'] })
   expect(
     await readFile(
       join(home, '.config/opencode/skills/review/SKILL.md'),
@@ -170,29 +170,29 @@ it('unpacks plugin components for external adapters and cleans identical indepen
     await readFile(join(home, '.config/opencode/opencode.json'), 'utf8'),
   ).toContain('https://example.com/mcp')
 
-  await sync({ ...base, targetId: 'antigravity', kinds: ['skill', 'mcp'] })
-  const mixed = {
+  // On native plugin platforms, plugin installs cleanly as a package
+  const native = {
     ...base,
     targetId: 'antigravity',
-    cleanDuplicates: true,
-    kinds: ['plugin', 'skill', 'mcp'] as SyncOptions['kinds'],
+    kinds: ['plugin'] as SyncOptions['kinds'],
   }
-  const plan = await sync(mixed)
+  const plan = await sync(native)
   expect(plan.changes.map((c) => [c.action, c.kind])).toEqual(
-    expect.arrayContaining([
-      ['add', 'plugin'],
-      ['delete', 'skill'],
-      ['delete', 'mcp'],
-    ]),
+    expect.arrayContaining([['add', 'plugin']]),
   )
-  expect((await previewSync(mixed)).changes).toEqual([])
+  expect((await previewSync(native)).changes).toEqual([])
 })
 
 it.skipIf(process.platform === 'win32')(
   'keeps independent copies when native plugin installation fails',
   async () => {
     const plugin = docsPlugin()
-    const base = { home, targetId: 'claude', resources: [plugin] }
+    const standaloneSkill = plugin.components!.find((c) => c.kind === 'skill')!
+    const base = {
+      home,
+      targetId: 'claude',
+      resources: [plugin, standaloneSkill],
+    }
     await rm(join(home, '.local/bin/cursor'))
     await installFixtureAgents(home, 'claude')
     await writeFile(join(home, '.local/bin/claude'), '#!/bin/sh\nexit 1\n')

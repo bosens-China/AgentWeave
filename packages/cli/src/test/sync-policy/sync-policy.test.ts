@@ -81,22 +81,22 @@ test('records import, distribution and no-op baselines across service restarts',
   ).toBe('unverified')
 })
 
-test('keeps modified independent Skill/MCP copies, cleans identical copies, and skips conflicting central resources', async () => {
+test('delivers plugins and standalone Skill/MCP independently without cross-channel blocking', async () => {
   await plugin()
-  await saveSkill('plugin')
+  await saveSkill('central')
   const path = await file(
     '.gemini/config/skills/guide/SKILL.md',
-    skillText('plugin'),
+    skillText('local'),
   )
   await file(
     '.gemini/config/mcp_config.json',
     '{"mcpServers":{"echo":{"command":"local"}}}',
   )
-  const protectedMcp = await service.run('create-resource', {
+  await service.run('create-resource', {
     kind: 'mcp',
     id: 'echo',
     transport: 'stdio',
-    command: 'same',
+    command: 'central',
   })
   await service.run('create-resource', {
     kind: 'mcp',
@@ -110,85 +110,40 @@ test('keeps modified independent Skill/MCP copies, cleans identical copies, and 
   }
   const initial = await service.run('preview-sync', scope)
   expect(initial.changes.map((c) => [c.key, c.action])).toEqual(
-    expect.arrayContaining([['mcp:other', 'add']]),
+    expect.arrayContaining([
+      ['skill:guide', 'overwrite'],
+      ['mcp:echo', 'overwrite'],
+      ['mcp:other', 'add'],
+    ]),
   )
-  expect(initial.changes.map((c) => c.key)).not.toContain('mcp:echo')
-  expect(initial.notices).toContainEqual(
-    expect.objectContaining({
-      reason: 'providedByPlugin',
-      key: 'mcp:echo',
-      localRisk: 'unverified',
-      retained: 'local-differs',
-    }),
-  )
-  await writeFile(path, skillText('edited'))
-  const afterEdit = await service.run('preview-sync', scope)
-  expect(afterEdit.changes.map((c) => c.key)).not.toContain('skill:guide')
   await writeFile(path, skillText('edited twice'))
   await expect(
-    service.run('apply-sync', { ...scope, revision: afterEdit.revision }),
+    service.run('apply-sync', { ...scope, revision: initial.revision }),
   ).rejects.toThrow('过期')
-  await saveSkill('central conflict')
-  await service.run('save-resource', {
-    revision: (await service.run('overview', { checkDrift: false }))
-      .resourceRevisions['mcp:echo'],
-    resource: { ...protectedMcp, config: { command: 'central' } },
-    replace: true,
-  })
-  const selected = await service.run('preview-sync', {
-    ...scope,
-    mode: 'selected',
-    keys: ['skill:guide', 'plugin:pack/skill:guide', 'mcp:other'],
-  })
-  expect(selected.notices).toContainEqual(
-    expect.objectContaining({ key: 'skill:guide', reason: 'pluginConflict' }),
-  )
-  expect(selected.changes.map((c) => c.key)).toEqual(['mcp:other'])
-  const applied = await apply(scope)
-  expect(applied.notices).toContainEqual(
-    expect.objectContaining({
-      reason: 'pluginConflict',
-      key: 'skill:guide',
-      plugins: ['pack'],
-      path: dirname(path),
-    }),
-  )
-  expect(await readFile(path, 'utf8')).toBe(skillText('edited twice'))
+
+  await apply(scope)
+  expect(await readFile(path, 'utf8')).toBe(skillText('central'))
   expect(
     JSON.parse(
       await readFile(join(home, '.gemini/config/mcp_config.json'), 'utf8'),
     ).mcpServers.echo.command,
-  ).toBe('local')
-  const status = (await service.run('sync-status')).find(
-    (s) => s.targetId === 'antigravity',
-  )!
-  expect(status.pluginConflicts).toEqual({
-    'skill:guide': ['pack'],
-    'mcp:echo': ['pack'],
-  })
-  await service.run('save-resource', {
-    resource: protectedMcp,
-    replace: true,
-    revision: (await service.run('overview', { checkDrift: false }))
-      .resourceRevisions['mcp:echo'],
-  })
-  const reset = (await service.run('sync-status')).find(
-    (s) => s.targetId === 'antigravity',
-  )!
-  expect(reset.providedByPlugin).toMatchObject({ 'mcp:echo': ['pack'] })
+  ).toBe('central')
+
+  // On platforms without native plugin support (OpenCode), plugin unpack and standalone skill overwrite independently
   await apply({
-    ...scope,
-    kinds: ['skill', 'mcp'],
     targetId: 'opencode',
+    kinds: ['plugin'],
     mode: 'reconcile',
-    preferComponents: ['plugin:pack/skill:guide'],
   })
-  expect(
-    await readFile(
-      join(home, '.config/opencode/skills/guide/SKILL.md'),
-      'utf8',
-    ),
-  ).toBe(skillText('plugin'))
+  const opencodeSkill = join(home, '.config/opencode/skills/guide/SKILL.md')
+  expect(await readFile(opencodeSkill, 'utf8')).toBe(skillText('plugin'))
+
+  await apply({
+    targetId: 'opencode',
+    kinds: ['skill'],
+    mode: 'reconcile',
+  })
+  expect(await readFile(opencodeSkill, 'utf8')).toBe(skillText('central'))
 })
 
 test('active plugins never suppress global instructions, and shared Skill consumers keep their copy', async () => {
@@ -221,13 +176,9 @@ test('active plugins never suppress global instructions, and shared Skill consum
   expect(await readFile(join(home, '.codex/AGENTS.md'), 'utf8')).toBe(
     '<!-- agentweave:start -->\nglobal\n<!-- agentweave:end -->\n',
   )
-  expect(plan.notices).toContainEqual(
-    expect.objectContaining({
-      key: 'skill:guide',
-      retained: 'shared',
-      affectedTargets: expect.arrayContaining(['Cursor']),
-    }),
-  )
+  // Shared skill still used by Cursor is preserved when Codex has no standalone skills
+  expect(plan.sharedCleanupPaths).toContain(dirname(shared))
+  expect(await readFile(shared, 'utf8')).toBe(skillText('plugin'))
   await writeFile(
     join(home, '.codex/AGENTS.md'),
     '<!-- agentweave:start -->\nedited\n<!-- agentweave:end -->\n',
@@ -241,9 +192,4 @@ test('active plugins never suppress global instructions, and shared Skill consum
     },
   ])
   expect(await readFile(shared, 'utf8')).toBe(skillText('plugin'))
-  await file('.codex/config.toml', '[plugins."pack@custom"]\nenabled=false\n')
-  await writeFile(shared, skillText('new edit'))
-  const changed = await service.run('preview-sync', scope)
-  expect(changed.changes).toEqual([])
-  expect(changed.choices).toContain('plugin:pack/skill:guide')
 })

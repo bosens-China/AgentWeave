@@ -1,4 +1,9 @@
-import type { Api, ApiAction } from '@agentweave/protocol'
+import type {
+  Api,
+  ApiAction,
+  GithubSourceMode,
+  GithubSourceOptions,
+} from '@agentweave/protocol'
 import {
   deleteExternalAdapter,
   installExternalAdapter,
@@ -28,6 +33,35 @@ type ActionName =
   | 'delete-adapter'
   | 'read-target-instructions'
 
+function githubOptionsFrom(
+  body: Record<string, unknown>,
+): GithubSourceOptions | undefined {
+  const mode: GithubSourceMode | undefined =
+    body.mode === 'auto' || body.mode === 'git' || body.mode === 'release'
+      ? body.mode
+      : undefined
+  const ref =
+    typeof body.ref === 'string' && body.ref.trim()
+      ? body.ref.trim()
+      : undefined
+  const asset =
+    typeof body.asset === 'string' && body.asset.trim()
+      ? body.asset.trim()
+      : undefined
+  const subPath =
+    typeof body.subPath === 'string' && body.subPath.trim()
+      ? body.subPath.trim()
+      : undefined
+  return mode || ref || asset || subPath
+    ? {
+        ...(mode && { mode }),
+        ...(ref && { ref }),
+        ...(asset && { asset }),
+        ...(subPath && { subPath }),
+      }
+    : undefined
+}
+
 export function createSourceActions({
   home,
   repositoryRoot,
@@ -41,13 +75,17 @@ export function createSourceActions({
 }) {
   return {
     'preview-github': (body) =>
-      repository.previewGithub(requiredString(body.url, 'GitHub 地址')),
+      repository.previewGithub(
+        requiredString(body.url, 'GitHub 地址'),
+        githubOptionsFrom(body),
+      ),
     'add-github': (body) =>
       mutate(() =>
         repository.addGithub(
           requiredString(body.url, 'GitHub 地址'),
           selectionsOf(body.selections, true),
           typeof body.revision === 'string' ? body.revision : undefined,
+          githubOptionsFrom(body),
         ),
       ),
     'check-github': () => repository.checkGithub(),

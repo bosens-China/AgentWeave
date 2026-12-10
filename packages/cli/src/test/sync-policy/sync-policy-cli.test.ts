@@ -86,7 +86,10 @@ test('CLI --target can clean an empty category and --all unpacks plugins for tar
     json: true,
   }
   await handleSyncCommand([], ctx)
-  expect(print.mock.lastCall?.[0][0].changes).toEqual([])
+  // Standalone component delivery is independent of installed native plugins
+  expect(
+    print.mock.lastCall?.[0][0].changes.map((c: SyncChange) => c.key),
+  ).toEqual(['skill:guide'])
 })
 
 test('CLI scopes cleanup and component choices by target for both preview and apply', async () => {

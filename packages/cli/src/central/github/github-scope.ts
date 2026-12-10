@@ -33,7 +33,7 @@ export function selectedScope(
   )
   const externalMcpNames = new Set(
     externalAdapters
-      .filter(({ config }) => config.mcp && config.mcp.format !== 'toml')
+      .filter(({ config }) => Boolean(config.mcp))
       .map(({ config }) =>
         posix.basename(config.mcp!.path.replace(/\\/g, '/')),
       ),

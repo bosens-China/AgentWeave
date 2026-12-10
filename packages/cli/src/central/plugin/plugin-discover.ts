@@ -3,20 +3,13 @@ import {
   encodeJson,
   extractSkillEntries,
 } from '@agentweave/core'
-import type {
-  ExternalAdapterConfig,
-  PluginFormat,
-  Resource,
-  ResourceKind,
-} from '@agentweave/protocol'
+import type { PluginFormat, Resource, ResourceKind } from '@agentweave/protocol'
 import { posix } from 'node:path'
 import { errorMessage } from '../../errors.js'
 import type { Tree } from '../../adapters/types.js'
 import { utf8Text, validateImport } from '../validation.js'
 import {
   findSkills,
-  jsonAt,
-  mcpResources,
   nativeManifestPaths,
   pluginFromFiles,
   pluginFromFilesWithSpec,
@@ -28,6 +21,8 @@ import {
   NATIVE_DOT_MANIFEST_FORMAT,
   claimedByExternalSpec,
   collectExternalPrivateDirs,
+  collectNativePluginOutputDirs,
+  discoverStandaloneMcpResources,
   ignoredBuildDirectories,
   insideAnyFolder,
   isAgentWeaveSourceDir,
@@ -107,6 +102,14 @@ export function discoverResources(
         pluginFolders.add('')
         collect(plugin, '', 'plugin.json')
       }
+    }
+
+    if (foundTier1SourceDir) {
+      collectNativePluginOutputDirs(
+        allPaths,
+        externalAdapters,
+        skippedBuildDirs,
+      )
     }
 
     // Layer 2: Unified Native Platform Layer (Built-in 4 + External Mounted Adapters as peers).
@@ -280,11 +283,7 @@ export function discoverResources(
     }
   }
 
-  if (
-    (!only || only === 'skill') &&
-    !pluginFolders.has('') &&
-    !foundTier1SourceDir
-  ) {
+  if ((!only || only === 'skill') && !pluginFolders.has('')) {
     const topSkill = inspect('SKILL.md', () =>
       skillFromFiles(files, modes, name),
     )
@@ -339,49 +338,15 @@ export function discoverResources(
         )
     }
   }
-  if (
-    !pluginFolders.has('') &&
-    !foundTier1SourceDir &&
-    (!only || only === 'mcp')
-  ) {
-    const externalMcpByBasename = new Map<
-      string,
-      {
-        key?: string
-        variant?: ExternalAdapterConfig['mcp'] extends infer M
-          ? M extends { variant?: infer V }
-            ? V
-            : never
-          : never
-      }
-    >()
-    for (const { config } of externalAdapters) {
-      if (!config.mcp || config.mcp.format === 'toml') continue
-      const base = posix.basename(config.mcp.path.replace(/\\/g, '/'))
-      if (!externalMcpByBasename.has(base)) {
-        externalMcpByBasename.set(base, {
-          key: config.mcp.key,
-          variant: config.mcp.variant,
-        })
-      }
-    }
-    const mcpPaths = [
-      ...new Set(['mcp.json', '.mcp.json', ...externalMcpByBasename.keys()]),
-    ]
-    for (const path of mcpPaths) {
-      inspect(path, () => {
-        const document = jsonAt(files, path)
-        if (!document) return
-        const ext = externalMcpByBasename.get(path)
-        for (const resource of mcpResources(
-          document,
-          ext?.variant,
-          warnings && ((message) => warnings.push(`${path}：${message}`)),
-          ext?.key,
-        ))
-          resources.push({ ...resource, sourcePath: path })
-      })
-    }
+  if (!pluginFolders.has('') && (!only || only === 'mcp')) {
+    resources.push(
+      ...discoverStandaloneMcpResources(
+        files,
+        externalAdapters,
+        inspect,
+        warnings,
+      ),
+    )
   }
   return resources
 }

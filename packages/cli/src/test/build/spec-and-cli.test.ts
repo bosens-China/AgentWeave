@@ -289,6 +289,6 @@ describe('core build CLI, zero-code pluginSpec adapters, and CI discovery dedup'
       'dedup-kit',
     )
     expect(distDiscovered.filter((r) => r.kind === 'plugin')).toHaveLength(1)
-    expect(distDiscovered[0].sourcePath).toBe('codex/dedup-kit')
+    expect(distDiscovered[0].sourcePath).toBe('cursor/dedup-kit')
   })
 })

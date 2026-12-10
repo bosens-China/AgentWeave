@@ -6,7 +6,6 @@ import { planNativeDelivery } from '../plugin/native-delivery.js'
 import { openComponentLedger, type Entry } from './ledger/component-ledger.js'
 import { openSharedSkillsLedger } from './ledger/shared-skills-ledger.js'
 import {
-  collectInstalledProviders,
   planSyncComponents,
   installedProviders,
 } from './components/sync-component-plan.js'
@@ -109,13 +108,6 @@ export async function buildSyncPlan({
   const plugins = resources
     .filter((r) => r.kind === 'plugin')
     .sort((a, b) => a.id.localeCompare(b.id))
-  await collectInstalledProviders({
-    supportsNativePlugin,
-    syncKinds,
-    target,
-    warnings,
-    provided,
-  })
   const activeRuntime = new Set<string>()
   const runtimeTrees = new Map<string, Resource>()
   const runtimeOf = new Map<Resource, string>()
@@ -176,14 +168,11 @@ export async function buildSyncPlan({
         skipped,
         unconvertible,
         desired,
-        targetId,
-        baselines,
         notices,
         owners,
         choices,
         preferred,
         ledger,
-        cleanDuplicates,
         requestedPlugins,
         kinds,
         selective,

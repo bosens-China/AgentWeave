@@ -202,7 +202,11 @@ export async function recordChanges({
       continue
     }
     const names = owners.get(key)
-    if (!names || !change.afterHash) continue
+    if (!names) {
+      if (kind === 'skill' || kind === 'mcp') ledger.records.delete(key)
+      continue
+    }
+    if (!change.afterHash) continue
     const previous = entries.find(
       (e) =>
         keyOf(e.resource) === key &&

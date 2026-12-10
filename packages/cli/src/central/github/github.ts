@@ -1,72 +1,36 @@
+import type { GithubSourceOptions } from '@agentweave/protocol'
 import { errorCode } from '../../errors.js'
 import { spawn } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
-import { validFilePath, validSegment } from '../../adapters/files.js'
+import { validFilePath } from '../../adapters/files.js'
 import { loadExternalAdapters } from '../../adapters/external/external.js'
 import { discoverResources } from '../plugin/plugin.js'
+import {
+  downloadGithubReleaseTree,
+  inspectGithubRelease,
+} from './github-release.js'
 import { selectedScope } from './github-scope.js'
+import {
+  buildGithubSourceId,
+  parseGithubUrl,
+  resolveGithubRevision,
+  type GithubSnapshot,
+} from './github-url.js'
+
 export { selectedScope } from './github-scope.js'
+export {
+  parseGithubUrl,
+  resolveGithubRevision,
+  type GithubSnapshot,
+  type ParsedGithubSource,
+} from './github-url.js'
 
-export type GithubSnapshot = ReturnType<typeof resolveGithubRevision>
-
-const maxBytes = 32 * 1024 * 1024
-const maxSelectedBytes = 64 * 1024 * 1024
-const maxSelectedFiles = 4000
+const maxBytes = 128 * 1024 * 1024
+const maxSelectedBytes = 256 * 1024 * 1024
+const maxSelectedFiles = 6000
 const commitPattern = /^[0-9a-f]{40}$/u
-
-export function parseGithubUrl(value: string) {
-  let url
-  try {
-    url = new URL(value)
-  } catch {
-    throw new Error('请输入有效的 GitHub HTTPS 地址')
-  }
-  if (
-    url.protocol !== 'https:' ||
-    !['github.com', 'www.github.com'].includes(url.hostname) ||
-    url.username ||
-    url.password ||
-    url.port
-  )
-    throw new Error('请输入有效的 GitHub HTTPS 地址')
-  const parts = url.pathname.replace(/^\//u, '').replace(/\/$/u, '').split('/')
-  try {
-    const owner = decodeURIComponent(parts[0] ?? '').toLowerCase()
-    const repo = decodeURIComponent(parts[1] ?? '')
-      .replace(/\.git$/iu, '')
-      .toLowerCase()
-    const mode = parts[2]
-    const selector = parts.slice(3).map(decodeURIComponent).join('/')
-    if (
-      /^[a-z\d-]+$/u.test(owner) &&
-      /^[a-z\d_.-]+$/u.test(repo) &&
-      validSegment(repo) &&
-      (parts.length === 2 ||
-        (['tree', 'blob'].includes(mode) &&
-          selector &&
-          validFilePath(selector)))
-    ) {
-      const base = `https://github.com/${owner}/${repo}`
-      const canonical = mode
-        ? `${base}/${mode}/${selector.split('/').map(encodeURIComponent).join('/')}`
-        : base
-      return {
-        id: createHash('sha256').update(canonical).digest('hex').slice(0, 24),
-        url: canonical,
-        remote: `${base}.git`,
-        repo,
-        mode,
-        selector,
-      }
-    }
-  } catch {
-    // GitHub links contain URL-encoded path segments.
-  }
-  throw new Error('GitHub 地址应指向仓库、分支目录或受支持的资源文件')
-}
 
 function git(
   args: string[],
@@ -143,36 +107,51 @@ function git(
   })
 }
 
-export function resolveGithubRevision(
-  source: ReturnType<typeof parseGithubUrl>,
-  refs: Map<string, string>,
-) {
-  if (!source.mode) {
-    const revision = refs.get('HEAD')
-    if (revision) return { ...source, revision, path: '' }
-    throw new Error('GitHub 仓库没有可读取的默认分支')
-  }
-  const chunks = source.selector.split('/')
-  for (let size = chunks.length; size > 0; size -= 1) {
-    const ref = chunks.slice(0, size).join('/')
-    const revision =
-      refs.get(`refs/heads/${ref}`) ??
-      refs.get(`refs/tags/${ref}^{}`) ??
-      refs.get(`refs/tags/${ref}`) ??
-      (commitPattern.test(ref) ? ref : undefined)
-    if (revision) {
-      const path = chunks.slice(size).join('/')
-      if (source.mode === 'blob' && !path) break
-      return { ...source, revision, path }
+export async function inspectGithub(
+  url: string,
+  options: GithubSourceOptions & { fetchImpl?: typeof fetch } = {},
+): Promise<GithubSnapshot> {
+  const source = parseGithubUrl(url, options)
+
+  if (
+    source.sourceMode === 'release' ||
+    (source.sourceMode === 'auto' &&
+      !source.mode &&
+      !source.ref &&
+      !source.subPath)
+  ) {
+    const inspected = await inspectGithubRelease({
+      owner: source.owner,
+      repo: source.repo,
+      ref: source.ref,
+      asset: source.asset,
+      explicit: source.sourceMode === 'release',
+      fetchImpl: options.fetchImpl,
+    })
+    if (inspected) {
+      return {
+        ...source,
+        id: buildGithubSourceId(source.url, {
+          sourceMode: 'release',
+          ref: source.ref,
+          asset: source.asset,
+        }),
+        sourceMode: 'release',
+        revision: inspected.revision,
+        path: '',
+        asset: source.asset ?? inspected.assetName,
+        downloadUrl: source.directArchiveUrl ?? inspected.downloadUrl,
+      }
     }
   }
-  throw new Error('GitHub 地址中的分支、标签或提交不可读取')
-}
 
-export async function inspectGithub(url: string) {
-  const source = parseGithubUrl(url)
   const output = await git(
-    ['ls-remote', '--', source.remote, ...(source.mode ? [] : ['HEAD'])],
+    [
+      'ls-remote',
+      '--',
+      source.remote,
+      ...(source.mode || source.ref ? [] : ['HEAD']),
+    ],
     { limit: 4 * 1024 * 1024 },
   )
   const refs = new Map<string, string>()
@@ -214,7 +193,9 @@ export function selectedEntries(
     const size = Number(bytes)
     total += size
     if (total > maxSelectedBytes || entries.length >= maxSelectedFiles)
-      throw new Error('GitHub 选区超过 64 MiB 或 4000 个文件，请指定更小的目录')
+      throw new Error(
+        'GitHub 选区超过 256 MiB 或 6000 个文件，请指定更小的目录',
+      )
     entries.push({ path, mode, oid, size })
   }
   return { entries, unsupported }
@@ -244,8 +225,29 @@ function extractFiles(
 
 export async function readGithub(
   snapshot: GithubSnapshot,
-  { repositoryRoot }: { repositoryRoot?: string } = {},
+  {
+    repositoryRoot,
+    fetchImpl,
+  }: { repositoryRoot?: string; fetchImpl?: typeof fetch } = {},
 ) {
+  const externalAdapters = await loadExternalAdapters(repositoryRoot)
+  if (snapshot.sourceMode === 'release' && snapshot.downloadUrl) {
+    const { files, modes } = await downloadGithubReleaseTree(
+      snapshot.downloadUrl,
+      { fetchImpl },
+    )
+    const warnings: string[] = []
+    const resources = discoverResources(
+      files,
+      modes,
+      snapshot.repo,
+      undefined,
+      warnings,
+      externalAdapters,
+    )
+    return { resources, warnings }
+  }
+
   const directory = await mkdtemp(join(tmpdir(), 'agentweave-github-'))
   try {
     await git(['init', '--bare', '--template='], { cwd: directory })
@@ -262,7 +264,6 @@ export async function readGithub(
       ],
       { cwd: directory },
     )
-    const externalAdapters = await loadExternalAdapters(repositoryRoot)
     const scope = selectedScope(snapshot, externalAdapters)
     const path = scope.exact ?? scope.directory
     const tree = await git(
@@ -295,7 +296,7 @@ export async function readGithub(
     const batch = await git(['cat-file', '--batch'], {
       cwd: directory,
       input: entries.map(({ oid }) => `${oid}\n`).join(''),
-      limit: maxSelectedBytes + 512 * 1024, // Allow for git cat-file record headers.
+      limit: maxSelectedBytes + 512 * 1024,
     })
     const { files, modes } = extractFiles(batch, entries)
     const warnings: string[] = []
