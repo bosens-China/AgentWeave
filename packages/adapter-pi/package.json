@@ -1,6 +1,6 @@
 {
   "name": "@agentweave/adapter-pi",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Official AgentWeave platform adapter for Pi",
   "license": "MIT",
   "type": "module",

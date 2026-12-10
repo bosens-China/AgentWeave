@@ -1,6 +1,6 @@
 {
   "packages/core": "0.1.0",
   "packages/installer": "0.1.0",
-  "packages/adapter-pi": "1.0.0",
+  "packages/adapter-pi": "1.1.0",
   ".": "0.4.0"
 }
