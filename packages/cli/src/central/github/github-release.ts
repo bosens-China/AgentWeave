@@ -2,16 +2,19 @@ import {
   RELEASE_BUNDLE_FILE,
   RELEASE_BUNDLE_SUFFIX,
 } from '@agentweave/protocol'
+import { createHash } from 'node:crypto'
 import type { Tree } from '../../adapters/types.js'
 import { MAX_RELEASE_ARCHIVE_BYTES, readTarGzTree } from './tar-gz.js'
 
 export { readTarGzTree } from './tar-gz.js'
 
 const TIMEOUT_MS = 120_000
+const MAX_PROBE_REDIRECTS = 5
 
 type GitHubReleaseAsset = {
   id?: number
   name: string
+  url?: string
   updated_at?: string
   browser_download_url: string
 }
@@ -91,6 +94,29 @@ async function readBoundedResponseBuffer(response: Response): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
+function headerFingerprint(headers: Headers): string | undefined {
+  const etag = headers.get('etag')?.replace(/[^a-zA-Z0-9._-]/gu, '')
+  if (etag) return etag.slice(0, 16)
+  const lastModified = headers.get('last-modified')?.trim()
+  const contentLength = headers.get('content-length')?.trim()
+  if (lastModified || contentLength) {
+    return createHash('sha256')
+      .update(`${lastModified ?? ''}|${contentLength ?? ''}`)
+      .digest('hex')
+      .slice(0, 12)
+  }
+  return undefined
+}
+
+function isGitHubApiUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl)
+    return parsed.protocol === 'https:' && parsed.hostname === 'api.github.com'
+  } catch {
+    return false
+  }
+}
+
 async function probeDirectReleaseUrl(
   url: string,
   fetchImpl: typeof fetch,
@@ -101,43 +127,47 @@ async function probeDirectReleaseUrl(
   revision?: string
   tagName?: string
 }> {
-  const first = await fetchImpl(url, {
-    method: 'HEAD',
-    redirect: 'manual',
-    signal: AbortSignal.timeout(20_000),
-    headers: { 'User-Agent': 'agentweave-cli' },
-  })
-  if (first.status >= 300 && first.status < 400) {
-    const location = first.headers.get('location')
-    const tagFromLoc = extractTagFromLocation(location) ?? explicitRef
-    const resolvedUrl = location ? new URL(location, url).href : url
-    if (location && /\/releases\/download\//u.test(location)) {
-      const second = await fetchImpl(resolvedUrl, {
-        method: 'HEAD',
-        redirect: 'manual',
-        signal: AbortSignal.timeout(20_000),
-        headers: { 'User-Agent': 'agentweave-cli' },
-      })
-      if (second.status === 404) return { found: false, status: 404 }
-      if (second.status >= 200 && second.status < 400) {
-        const etag = second.headers
-          .get('etag')
-          ?.replace(/[^a-zA-Z0-9._-]/gu, '')
-        const revision = `release:${tagFromLoc ?? 'latest'}${etag ? `:${etag.slice(0, 12)}` : ''}`
-        return { found: true, status: 200, revision, tagName: tagFromLoc }
+  let currentUrl = url
+  let tagName = explicitRef
+  let lastFingerprint: string | undefined
+
+  for (let hop = 0; hop <= MAX_PROBE_REDIRECTS; hop += 1) {
+    const res = await fetchImpl(currentUrl, {
+      method: 'HEAD',
+      redirect: 'manual',
+      signal: AbortSignal.timeout(20_000),
+      headers: { 'User-Agent': 'agentweave-cli' },
+    })
+    const fp = headerFingerprint(res.headers)
+    if (fp) lastFingerprint = fp
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location')
+      const tagFromLoc = extractTagFromLocation(location)
+      if (tagFromLoc) tagName = tagFromLoc
+      if (!location || hop === MAX_PROBE_REDIRECTS) {
+        const revision = `release:${tagName ?? 'latest'}${lastFingerprint ? `:${lastFingerprint}` : ''}`
+        return { found: true, status: 200, revision, tagName }
       }
-      return { found: false, status: second.status }
+      currentUrl = new URL(location, currentUrl).href
+      continue
     }
-    const etag = first.headers.get('etag')?.replace(/[^a-zA-Z0-9._-]/gu, '')
-    const revision = `release:${tagFromLoc ?? 'latest'}${etag ? `:${etag.slice(0, 12)}` : ''}`
-    return { found: true, status: 200, revision, tagName: tagFromLoc }
+
+    if (res.ok) {
+      const revision = `release:${tagName ?? 'latest'}${lastFingerprint ? `:${lastFingerprint}` : ''}`
+      return { found: true, status: res.status, revision, tagName }
+    }
+
+    // Some presigned object-storage redirect targets reject HEAD (403/405) even though GET works.
+    if (hop > 0 && (res.status === 403 || res.status === 405)) {
+      const revision = `release:${tagName ?? 'latest'}${lastFingerprint ? `:${lastFingerprint}` : ''}`
+      return { found: true, status: 200, revision, tagName }
+    }
+
+    return { found: false, status: res.status }
   }
-  if (first.ok) {
-    const etag = first.headers.get('etag')?.replace(/[^a-zA-Z0-9._-]/gu, '')
-    const revision = `release:${explicitRef ?? 'latest'}${etag ? `:${etag.slice(0, 12)}` : ''}`
-    return { found: true, status: first.status, revision, tagName: explicitRef }
-  }
-  return { found: false, status: first.status }
+
+  return { found: false, status: 404 }
 }
 
 export async function inspectGithubRelease(options: {
@@ -180,7 +210,9 @@ export async function inspectGithubRelease(options: {
 
   if (!options.explicit) return null
 
-  if (requestedAsset) {
+  const token = githubToken()
+
+  if (requestedAsset && (!token || probe.status !== 404)) {
     throw new Error(
       `在 GitHub Release（${options.owner}/${options.repo}@${options.ref?.trim() || 'latest'}）中未找到指定资产「${requestedAsset}」（HTTP ${probe.status}）`,
     )
@@ -199,7 +231,6 @@ export async function inspectGithubRelease(options: {
     Accept: 'application/vnd.github+json',
     'User-Agent': 'agentweave-cli',
   }
-  const token = githubToken()
   if (token) headers.Authorization = `Bearer ${token}`
 
   const res = await fetchFn(apiUrl, {
@@ -226,39 +257,60 @@ export async function inspectGithubRelease(options: {
 
   const payload = (await res.json()) as GitHubReleasePayload
   const rawAssets = Array.isArray(payload.assets) ? payload.assets : []
-  const assets: GitHubReleaseAsset[] = rawAssets.filter(
-    (item): item is GitHubReleaseAsset =>
-      Boolean(
-        item &&
-        typeof item === 'object' &&
-        typeof (item as Record<string, unknown>).name === 'string' &&
-        typeof (item as Record<string, unknown>).browser_download_url ===
-          'string',
-      ),
-  )
-  const matched = assets.filter((item) => isAgentWeaveAsset(item.name))
+  const assets: GitHubReleaseAsset[] = []
+  for (const item of rawAssets) {
+    if (
+      item &&
+      typeof item === 'object' &&
+      typeof (item as Record<string, unknown>).name === 'string' &&
+      typeof (item as Record<string, unknown>).browser_download_url === 'string'
+    ) {
+      const record = item as Record<string, unknown>
+      assets.push({
+        ...(typeof record.id === 'number' && { id: record.id }),
+        name: record.name as string,
+        ...(typeof record.url === 'string' && { url: record.url }),
+        ...(typeof record.updated_at === 'string' && {
+          updated_at: record.updated_at,
+        }),
+        browser_download_url: record.browser_download_url as string,
+      })
+    }
+  }
   const tagName =
     typeof payload.tag_name === 'string'
       ? payload.tag_name
       : options.ref?.trim() || 'latest'
 
-  if (!matched.length) {
-    throw new Error(
-      `GitHub Release（${options.owner}/${options.repo}@${tagName}）下未找到符合协议的 AgentWeave 产物包（期望 ${RELEASE_BUNDLE_FILE} 或 *${RELEASE_BUNDLE_SUFFIX}）`,
-    )
-  }
-  if (matched.length > 1) {
-    const names = matched.map((a) => a.name).join('、')
-    throw new Error(
-      `GitHub Release（${options.owner}/${options.repo}@${tagName}）包含多个产物包（${names}），请在高级选项中填写具体的资产文件名`,
-    )
+  let chosen: GitHubReleaseAsset
+  if (requestedAsset) {
+    const exact = assets.find((item) => item.name === requestedAsset)
+    if (!exact) {
+      throw new Error(
+        `在 GitHub Release（${options.owner}/${options.repo}@${tagName}）中未找到指定资产「${requestedAsset}」`,
+      )
+    }
+    chosen = exact
+  } else {
+    const matched = assets.filter((item) => isAgentWeaveAsset(item.name))
+    if (!matched.length) {
+      throw new Error(
+        `GitHub Release（${options.owner}/${options.repo}@${tagName}）下未找到符合协议的 AgentWeave 产物包（期望 ${RELEASE_BUNDLE_FILE} 或 *${RELEASE_BUNDLE_SUFFIX}）`,
+      )
+    }
+    if (matched.length > 1) {
+      const names = matched.map((a) => a.name).join('、')
+      throw new Error(
+        `GitHub Release（${options.owner}/${options.repo}@${tagName}）包含多个产物包（${names}），请在高级选项中填写具体的资产文件名`,
+      )
+    }
+    chosen = matched[0]
   }
 
-  const chosen = matched[0]
   const stamp = chosen.updated_at || (chosen.id ? String(chosen.id) : '')
   return {
     revision: `release:${tagName}${stamp ? `:${stamp}` : ''}`,
-    downloadUrl: chosen.browser_download_url,
+    downloadUrl: token && chosen.url ? chosen.url : chosen.browser_download_url,
     assetName: chosen.name,
     tagName,
   }
@@ -269,10 +321,16 @@ export async function downloadGithubReleaseTree(
   { fetchImpl }: { fetchImpl?: typeof fetch } = {},
 ): Promise<{ files: Tree['files']; modes: Record<string, number> }> {
   const fetchFn = fetchImpl ?? globalThis.fetch
+  const headers: Record<string, string> = { 'User-Agent': 'agentweave-cli' }
+  const token = githubToken()
+  if (token && isGitHubApiUrl(downloadUrl)) {
+    headers.Authorization = `Bearer ${token}`
+    headers.Accept = 'application/octet-stream'
+  }
   const response = await fetchFn(downloadUrl, {
     redirect: 'follow',
     signal: AbortSignal.timeout(TIMEOUT_MS),
-    headers: { 'User-Agent': 'agentweave-cli' },
+    headers,
   })
   if (!response.ok) {
     throw new Error(

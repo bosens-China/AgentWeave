@@ -119,14 +119,22 @@ export function parseGithubUrl(
       if (parts[3] === 'tag' && parts[4]) {
         releaseRef = releaseRef ?? decodeURIComponent(parts.slice(4).join('/'))
       } else if (parts[3] === 'download' && parts[4] && parts[5]) {
-        releaseRef = releaseRef ?? decodeURIComponent(parts[4])
-        releaseAsset =
-          releaseAsset ?? decodeURIComponent(parts.slice(5).join('/'))
-        directArchiveUrl = url.href
+        const urlRef = decodeURIComponent(parts[4])
+        const urlAsset = decodeURIComponent(parts.slice(5).join('/'))
+        releaseRef = releaseRef ?? urlRef
+        releaseAsset = releaseAsset ?? urlAsset
+        if (
+          (!optRef || optRef === urlRef) &&
+          (!optAsset || optAsset === urlAsset)
+        ) {
+          directArchiveUrl = url.href
+        }
       } else if (parts[3] === 'latest' && parts[4] === 'download' && parts[5]) {
-        releaseAsset =
-          releaseAsset ?? decodeURIComponent(parts.slice(5).join('/'))
-        directArchiveUrl = url.href
+        const urlAsset = decodeURIComponent(parts.slice(5).join('/'))
+        releaseAsset = releaseAsset ?? urlAsset
+        if (!optRef && (!optAsset || optAsset === urlAsset)) {
+          directArchiveUrl = url.href
+        }
       } else if (parts.length > 3 && parts[3] !== 'latest') {
         throw new Error('invalid release url')
       }

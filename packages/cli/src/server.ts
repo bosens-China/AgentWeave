@@ -22,6 +22,7 @@ const uiExtensions = new Set(['.html', '.js', '.css', '.svg', '.png', '.woff2'])
 const spaRoutes = new Set([
   '/',
   '/local',
+  '/plugins',
   '/resources',
   '/instructions',
   '/agents',

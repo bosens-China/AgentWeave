@@ -465,4 +465,68 @@ describe('cli coverage commands', () => {
       await readFile(join(home, '.codex/config.toml'), 'utf8'),
     ).not.toContain('temp-mcp')
   })
+
+  test('allows direct CLI import for nonCoreOnly plugin conflicts while blocking core conflicts without --replace', async () => {
+    const { home, runCli } = await createCliFixture()
+
+    const pluginDir = join(home, '.cursor/plugins/local/diff-kit')
+    await mkdir(join(pluginDir, '.cursor-plugin'), { recursive: true })
+    await mkdir(join(pluginDir, 'skills/review'), { recursive: true })
+    await writeFile(
+      join(pluginDir, '.cursor-plugin/plugin.json'),
+      JSON.stringify({ name: 'diff-kit', version: '1.0.0' }),
+    )
+    await writeFile(
+      join(pluginDir, 'skills/review/SKILL.md'),
+      '---\nname: review\ndescription: Review\n---\n\nOriginal body\n',
+    )
+
+    // Initial import into central repository
+    const initialScan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const initialPlugin = initialScan.candidates.find(
+      (c: { resource: { kind: string; id: string } }) =>
+        c.resource.kind === 'plugin' && c.resource.id === 'diff-kit',
+    )
+    expect(initialPlugin).toBeDefined()
+    runCli(['import', initialPlugin.id])
+
+    // Add a hooks-only (non-core) file locally
+    await mkdir(join(pluginDir, 'hooks'), { recursive: true })
+    await writeFile(join(pluginDir, 'hooks/hooks.json'), '{"hooks":[]}\n')
+
+    const nonCoreScanText = runCli(['scan', 'cursor'])
+    expect(nonCoreScanText).toContain('核心一致，允许直接导入')
+    const nonCoreScan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const nonCoreCandidate = nonCoreScan.candidates.find(
+      (c: { resource: { kind: string; id: string } }) =>
+        c.resource.kind === 'plugin' && c.resource.id === 'diff-kit',
+    )
+    expect(
+      nonCoreCandidate.repositoryComparison?.pluginDifference?.nonCoreOnly,
+    ).toBe(true)
+
+    // Direct import without --replace succeeds for nonCoreOnly differences
+    runCli(['import', nonCoreCandidate.id.slice(0, 8)])
+    const updatedPlugin = JSON.parse(
+      runCli(['show', 'plugin:diff-kit', '--json']),
+    )
+    expect(Object.keys(updatedPlugin.files)).toContain('hooks/hooks.json')
+
+    // Now make a core difference (modify SKILL.md): direct import without --replace must fail
+    await writeFile(
+      join(pluginDir, 'skills/review/SKILL.md'),
+      '---\nname: review\ndescription: Review\n---\n\nChanged core body\n',
+    )
+    const coreScan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const coreCandidate = coreScan.candidates.find(
+      (c: { resource: { kind: string; id: string } }) =>
+        c.resource.kind === 'plugin' && c.resource.id === 'diff-kit',
+    )
+    expect(
+      coreCandidate.repositoryComparison?.pluginDifference?.nonCoreOnly,
+    ).toBe(false)
+    expect(() => runCli(['import', coreCandidate.id.slice(0, 8)])).toThrow(
+      '重名',
+    )
+  })
 })

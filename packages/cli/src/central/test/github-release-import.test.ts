@@ -55,6 +55,139 @@ describe('GitHub Releases import and hybrid plugin + standalone discovery', () =
     expect(explicitRelease.sourceMode).toBe('release')
     expect(explicitRelease.ref).toBe('v2.0.0')
     expect(explicitRelease.asset).toBe('custom.agentweave.tar.gz')
+
+    // Direct release download URL preserves directArchiveUrl only when neither ref nor asset is overridden
+    const directUrl =
+      'https://github.com/bosens-China/my-skills/releases/download/v1.0.0/old.agentweave.tar.gz'
+    expect(parseGithubUrl(directUrl).directArchiveUrl).toBe(directUrl)
+    expect(
+      parseGithubUrl(directUrl, { ref: 'v2.0.0' }).directArchiveUrl,
+    ).toBeUndefined()
+    expect(
+      parseGithubUrl(directUrl, { asset: 'new.agentweave.tar.gz' })
+        .directArchiveUrl,
+    ).toBeUndefined()
+  })
+
+  it('tracks rolling release tag updates across CDN redirects and supports private asset downloads via GITHUB_TOKEN', async () => {
+    const dir = await makeTempDir()
+    const repo = join(dir, 'repo')
+    await mkdir(join(repo, 'agentweave/skills/lint'), { recursive: true })
+    await writeFile(
+      join(repo, 'agentweave.config.ts'),
+      `export default { outDir: 'dist', targets: ['cursor'] }\n`,
+    )
+    await writeFile(
+      join(repo, 'agentweave/plugin.json'),
+      JSON.stringify({ name: 'rolling-kit', version: '1.0.0' }),
+    )
+    await writeFile(
+      join(repo, 'agentweave/skills/lint/SKILL.md'),
+      '---\nname: lint\ndescription: Lint\n---\n\nRun.\n',
+    )
+    await buildPluginProject({ from: repo })
+    const packed = await packBuildArtifacts({
+      from: join(repo, 'dist'),
+      outFile: join(dir, RELEASE_BUNDLE_FILE),
+    })
+    const archiveBytes = await readFile(packed.archivePath)
+
+    // 1. Rolling tag `nightly` redirects to CDN whose ETag changes on re-upload
+    let cdnEtag = '"etag-build-1"'
+    const rollingFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (
+        init?.method === 'HEAD' &&
+        url ===
+          `https://github.com/acme/rolling-kit/releases/download/nightly/${RELEASE_BUNDLE_FILE}`
+      ) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            location:
+              'https://objects.githubusercontent.com/assets/nightly.tgz',
+          },
+        })
+      }
+      if (
+        init?.method === 'HEAD' &&
+        url === 'https://objects.githubusercontent.com/assets/nightly.tgz'
+      ) {
+        return new Response(null, { status: 200, headers: { etag: cdnEtag } })
+      }
+      return new Response('not found', { status: 404 })
+    }
+
+    const firstSnap = await inspectGithub('acme/rolling-kit', {
+      mode: 'release',
+      ref: 'nightly',
+      fetchImpl: rollingFetch,
+    })
+    cdnEtag = '"etag-build-2"'
+    const secondSnap = await inspectGithub('acme/rolling-kit', {
+      mode: 'release',
+      ref: 'nightly',
+      fetchImpl: rollingFetch,
+    })
+    expect(firstSnap.revision).not.toBe(secondSnap.revision)
+    expect(firstSnap.revision).toContain('release:nightly:')
+
+    // 2. Private repo release uses API asset.url with Bearer token + Accept: application/octet-stream
+    const assetApiUrl =
+      'https://api.github.com/repos/acme/private-kit/releases/assets/4242'
+    const prevToken = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = 'ghp_cli_private_test'
+    try {
+      const privateFetch: typeof fetch = async (input, init) => {
+        const url = String(input)
+        const headers = new Headers(init?.headers)
+        if (
+          url ===
+          'https://api.github.com/repos/acme/private-kit/releases/latest'
+        ) {
+          expect(headers.get('authorization')).toBe(
+            'Bearer ghp_cli_private_test',
+          )
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.0.0',
+              assets: [
+                {
+                  id: 4242,
+                  name: RELEASE_BUNDLE_FILE,
+                  url: assetApiUrl,
+                  updated_at: '2026-12-10T00:00:00Z',
+                  browser_download_url:
+                    'https://github.com/acme/private-kit/releases/download/v1.0.0/agentweave-dist.tar.gz',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url === assetApiUrl) {
+          expect(headers.get('authorization')).toBe(
+            'Bearer ghp_cli_private_test',
+          )
+          expect(headers.get('accept')).toBe('application/octet-stream')
+          return new Response(new Uint8Array(archiveBytes), { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      }
+
+      const snap = await inspectGithub('acme/private-kit', {
+        mode: 'release',
+        fetchImpl: privateFetch,
+      })
+      expect(snap.downloadUrl).toBe(assetApiUrl)
+      const { resources } = await readGithub(snap, { fetchImpl: privateFetch })
+      expect(
+        resources.some((r) => r.kind === 'plugin' && r.id === 'rolling-kit'),
+      ).toBe(true)
+    } finally {
+      if (prevToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = prevToken
+    }
   })
 
   it('auto-detects and imports a GitHub Release .tar.gz while preserving plugin rules', async () => {

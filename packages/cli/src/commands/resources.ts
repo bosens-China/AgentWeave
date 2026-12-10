@@ -1,5 +1,6 @@
 import { object } from '../adapters/files.js'
 import { readFile } from 'node:fs/promises'
+import { resolveCandidateById } from '../central/resource.js'
 import { errorMessage } from '../errors.js'
 import { utf8Text } from '../central/validation.js'
 import { parseKeyValuePairs, type CliContext } from '../cli-io.js'
@@ -255,6 +256,23 @@ export async function handleLocalCommands(
     }))
     if (!selections.length)
       throw new Error('请从 agentweave scan 选择至少一项。')
+    if (selections.some((item) => !item.replace)) {
+      const scanned = await run('scan')
+      for (const selection of selections) {
+        if (selection.replace) continue
+        try {
+          const matched = resolveCandidateById(scanned.candidates, selection.id)
+          if (
+            matched.conflictWithRepository &&
+            matched.repositoryComparison?.pluginDifference?.nonCoreOnly
+          ) {
+            selection.replace = true
+          }
+        } catch {
+          // Let the import action report invalid or ambiguous IDs consistently.
+        }
+      }
+    }
     const result = await run('import', { selections })
     print(values.json ? result : `已处理 ${selections.length} 项导入。`)
     return true

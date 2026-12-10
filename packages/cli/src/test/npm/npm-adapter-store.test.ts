@@ -1,9 +1,11 @@
 import { encodeBase64, encodeJson } from '@agentweave/core'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   installExternalAdapter,
@@ -18,6 +20,38 @@ import {
 import { discoverResources } from '../../central/plugin/plugin-discover.js'
 
 const exec = promisify(execFile)
+const gzipAsync = promisify(gzip)
+
+function makeTarHeader(options: {
+  name: string
+  typeflag: string
+  size?: number
+  linkname?: string
+}): Buffer {
+  const header = Buffer.alloc(512, 0)
+  header.write(options.name, 0, 100, 'utf8')
+  header.write('0000644\0', 100, 8, 'ascii')
+  header.write('0000000\0', 108, 8, 'ascii')
+  header.write('0000000\0', 116, 8, 'ascii')
+  header.write(
+    `${(options.size ?? 0).toString(8).padStart(11, '0')}\0`,
+    124,
+    12,
+    'ascii',
+  )
+  header.write('00000000000\0', 136, 12, 'ascii')
+  header.fill(0x20, 148, 156)
+  header.write(options.typeflag, 156, 1, 'ascii')
+  if (options.linkname) {
+    header.write(options.linkname, 157, 100, 'utf8')
+  }
+  header.write('ustar\0', 257, 6, 'ascii')
+  header.write('00', 263, 2, 'ascii')
+  let sum = 0
+  for (let i = 0; i < 512; i += 1) sum += header[i]
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
+  return header
+}
 const piAdapterDir = resolve(
   import.meta.dirname,
   '../../../../../packages/adapter-pi',
@@ -353,5 +387,134 @@ export default defineAdapter({
         (c) => c.resource.kind === 'plugin' && c.resource.id === 'hello-kit',
       ),
     ).toBe(true)
+  })
+
+  it('enforces HTTPS tarballs, verifies integrity/shasum, and rejects unsafe tar entries', async () => {
+    const dir = await makeTempDir()
+    const repo = join(dir, 'repo')
+
+    const pkgParent = join(dir, 'pkg-safe')
+    const pkgDir = join(pkgParent, 'package')
+    await mkdir(pkgDir, { recursive: true })
+    await writeFile(
+      join(pkgDir, 'package.json'),
+      JSON.stringify({
+        name: 'agentweave-adapter-safecli',
+        version: '1.0.0',
+        type: 'module',
+        exports: { '.': './index.ts' },
+      }),
+    )
+    await writeFile(
+      join(pkgDir, 'index.ts'),
+      `import { defineAdapter } from '@agentweave/core'
+export default defineAdapter({
+  id: 'safecli',
+  name: 'Safe CLI',
+  root: '~/.safecli',
+  detectPaths: ['~/.safecli'],
+})
+`,
+    )
+    const tgzPath = join(dir, 'safecli.tgz')
+    await exec('tar', ['-czf', tgzPath, '-C', pkgParent, 'package'])
+    const tgzBytes = await readFile(tgzPath)
+    const validIntegrity = `sha512-${createHash('sha512').update(tgzBytes).digest('base64')}`
+    const validShasum = createHash('sha1').update(tgzBytes).digest('hex')
+
+    const makeMockFetch = (
+      dist: Record<string, unknown>,
+      tarBytes: Buffer = tgzBytes,
+    ): typeof fetch => {
+      return async (input) => {
+        const url = String(input)
+        if (url.endsWith('/latest')) {
+          return new Response(
+            JSON.stringify({
+              name: 'agentweave-adapter-safecli',
+              version: '1.0.0',
+              dist,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(new Uint8Array(tarBytes), { status: 200 })
+      }
+    }
+
+    // 1. Rejects non-HTTPS tarball URLs (including loopback SSRF from HTTPS registry)
+    await expect(
+      installNpmAdapter(repo, 'agentweave-adapter-safecli', {
+        fetchImpl: makeMockFetch({
+          tarball: 'http://127.0.0.1:8080/safecli.tgz',
+        }),
+      }),
+    ).rejects.toThrow('HTTPS')
+
+    // 2. Rejects mismatched integrity
+    await expect(
+      installNpmAdapter(repo, 'agentweave-adapter-safecli', {
+        fetchImpl: makeMockFetch({
+          tarball: 'https://registry.npmjs.org/safecli.tgz',
+          integrity: `sha512-${Buffer.alloc(64, 0).toString('base64')}`,
+        }),
+      }),
+    ).rejects.toThrow('integrity')
+
+    // 3. Rejects mismatched shasum fallback
+    await expect(
+      installNpmAdapter(repo, 'agentweave-adapter-safecli', {
+        fetchImpl: makeMockFetch({
+          tarball: 'https://registry.npmjs.org/safecli.tgz',
+          shasum: '0'.repeat(40),
+        }),
+      }),
+    ).rejects.toThrow('shasum')
+
+    // 4. Rejects malicious symlink inside tarball
+    const symlinkTar = await gzipAsync(
+      Buffer.concat([
+        makeTarHeader({
+          name: 'package/evil-link',
+          typeflag: '2',
+          linkname: '/etc/passwd',
+        }),
+        Buffer.alloc(1024, 0),
+      ]),
+    )
+    await expect(
+      installNpmAdapter(repo, 'agentweave-adapter-safecli', {
+        fetchImpl: makeMockFetch(
+          { tarball: 'https://registry.npmjs.org/safecli.tgz' },
+          symlinkTar,
+        ),
+      }),
+    ).rejects.toThrow('符号链接')
+
+    // 5. Accepts valid SHA-512 integrity
+    const installed = await installNpmAdapter(
+      repo,
+      'agentweave-adapter-safecli',
+      {
+        fetchImpl: makeMockFetch({
+          tarball: 'https://registry.npmjs.org/safecli.tgz',
+          integrity: validIntegrity,
+        }),
+      },
+    )
+    expect(installed.id).toBe('safecli')
+
+    // 6. Accepts valid SHA-1 shasum fallback when integrity is absent
+    const installedByShasum = await installNpmAdapter(
+      repo,
+      'agentweave-adapter-safecli',
+      {
+        fetchImpl: makeMockFetch({
+          tarball: 'https://registry.npmjs.org/safecli.tgz',
+          shasum: validShasum,
+        }),
+      },
+    )
+    expect(installedByShasum.id).toBe('safecli')
   })
 })

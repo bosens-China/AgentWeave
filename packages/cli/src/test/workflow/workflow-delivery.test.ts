@@ -197,7 +197,14 @@ test('直接访问带尾斜杠的页面返回 SPA，静态资源和未知路径�
   await writeFile(join(uiRoot, 'assets/app.js'), 'export {}')
   const { server, url } = await startServer(service, { port: 0, uiRoot })
   try {
-    for (const path of ['/resources/', '/local/', '/agents/', '/github/']) {
+    for (const path of [
+      '/plugins',
+      '/plugins/',
+      '/resources/',
+      '/local/',
+      '/agents/',
+      '/github/',
+    ]) {
       const response = await fetch(`${url}${path}`)
       expect(response.status).toBe(200)
       expect(await response.text()).toBe(index)

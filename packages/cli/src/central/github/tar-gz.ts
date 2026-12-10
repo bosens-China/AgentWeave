@@ -87,11 +87,15 @@ function normalizeTarPath(rawPath: string): string {
  */
 export async function readTarGzTree(
   gzBuffer: Buffer,
+  {
+    maxBytes = MAX_RELEASE_ARCHIVE_BYTES,
+    maxFiles = MAX_ARCHIVE_FILES,
+  }: { maxBytes?: number; maxFiles?: number } = {},
 ): Promise<{ files: Tree['files']; modes: Record<string, number> }> {
   let tarBuffer: Buffer
   try {
     tarBuffer = await gunzipAsync(gzBuffer, {
-      maxOutputLength: MAX_RELEASE_ARCHIVE_BYTES + TAR_BLOCK_SIZE * 4,
+      maxOutputLength: maxBytes + TAR_BLOCK_SIZE * 4,
     })
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
@@ -161,9 +165,9 @@ export async function readTarGzTree(
       if (!rel) throw new Error(`Release 归档包含无效文件路径：${combined}`)
       count += 1
       bytes += content.length
-      if (count > MAX_ARCHIVE_FILES || bytes > MAX_RELEASE_ARCHIVE_BYTES) {
+      if (count > maxFiles || bytes > maxBytes) {
         throw new Error(
-          'Release 归档超出安全大小或文件数限制（256 MiB / 10000 文件）',
+          `归档超出安全大小或文件数限制（${Math.round(maxBytes / (1024 * 1024))} MiB / ${maxFiles} 文件）`,
         )
       }
       files[rel] = content.toString('base64')

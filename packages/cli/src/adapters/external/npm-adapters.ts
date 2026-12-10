@@ -5,18 +5,17 @@ import type {
   NpmAdapterSort,
   NpmAdapterSource,
 } from '@agentweave/protocol'
-import { execFile } from 'node:child_process'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createHash, timingSafeEqual } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
+import { readTarGzTree } from '../../central/github/tar-gz.js'
+import { writeTree } from '../files.js'
 import {
   installExternalAdapter,
   readExternalAdapters,
   resolveDirectoryAdapterEntry,
 } from './external.js'
-
-const exec = promisify(execFile)
 
 export const NPM_OFFICIAL_ORG = '@agentweave'
 export const NPM_OFFICIAL_ADAPTER_PREFIX = '@agentweave/adapter-'
@@ -28,6 +27,124 @@ const COMMUNITY_ADAPTER_PATTERN =
   /^agentweave-adapter-[a-z0-9][a-z0-9._-]{0,63}$/
 const DEFAULT_REGISTRY = 'https://registry.npmjs.org'
 const MAX_TARBALL_BYTES = 16 * 1024 * 1024
+const MAX_EXTRACTED_TARBALL_BYTES = 64 * 1024 * 1024
+const MAX_EXTRACTED_TARBALL_FILES = 2000
+const SEARCH_TIMEOUT_MS = 20_000
+const META_TIMEOUT_MS = 20_000
+const TARBALL_TIMEOUT_MS = 60_000
+
+function isLoopbackHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase()
+  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]'
+}
+
+function assertSafeTarballUrl(tarballUrl: string, registryBase: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(tarballUrl)
+  } catch {
+    throw new Error(`npm 发布包地址无效：${tarballUrl}`)
+  }
+  if (parsed.protocol === 'https:') return
+  let registryParsed: URL | undefined
+  try {
+    registryParsed = new URL(registryBase)
+  } catch {
+    // Invalid registry base URL: disallow plain HTTP tarball fallback.
+  }
+  if (
+    parsed.protocol === 'http:' &&
+    isLoopbackHost(parsed.hostname) &&
+    registryParsed?.protocol === 'http:' &&
+    isLoopbackHost(registryParsed.hostname)
+  ) {
+    return
+  }
+  throw new Error(`npm 发布包必须使用 HTTPS 协议：${tarballUrl}`)
+}
+
+async function readBoundedTarball(
+  response: Response,
+  packageName: string,
+): Promise<Buffer> {
+  const declared = Number.parseInt(
+    response.headers.get('content-length') ?? '',
+    10,
+  )
+  if (Number.isFinite(declared) && declared > MAX_TARBALL_BYTES) {
+    throw new Error(`适配器包 ${packageName} 体积超过 16MB 限制`)
+  }
+  if (!response.body) {
+    const buf = Buffer.from(await response.arrayBuffer())
+    if (buf.byteLength > MAX_TARBALL_BYTES) {
+      throw new Error(`适配器包 ${packageName} 体积超过 16MB 限制`)
+    }
+    return buf
+  }
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > MAX_TARBALL_BYTES) {
+        await reader.cancel()
+        throw new Error(`适配器包 ${packageName} 体积超过 16MB 限制`)
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks)
+}
+
+function verifyTarballIntegrity(
+  tarballBuffer: Buffer,
+  dist: { integrity?: string; shasum?: string } | undefined,
+  label: string,
+): void {
+  const integrity = dist?.integrity?.trim()
+  if (integrity) {
+    const tokens = integrity.split(/\s+/u).filter(Boolean)
+    let checked = false
+    for (const token of tokens) {
+      const match = /^(sha256|sha384|sha512)-([A-Za-z0-9+/]+=*)$/u.exec(token)
+      if (!match) continue
+      checked = true
+      const [, algo, expectedBase64] = match
+      const actual = createHash(algo).update(tarballBuffer).digest()
+      const expected = Buffer.from(expectedBase64, 'base64')
+      if (
+        actual.length === expected.length &&
+        timingSafeEqual(actual, expected)
+      ) {
+        return
+      }
+    }
+    throw new Error(
+      checked
+        ? `适配器包 ${label} 完整性校验失败（integrity 不匹配）`
+        : `适配器包 ${label} 包含不支持的 integrity 格式：${integrity}`,
+    )
+  }
+  const shasum = dist?.shasum?.trim().toLowerCase()
+  if (shasum) {
+    if (!/^[0-9a-f]{40}$/u.test(shasum)) {
+      throw new Error(`适配器包 ${label} 包含无效的 shasum：${shasum}`)
+    }
+    const actual = createHash('sha1').update(tarballBuffer).digest()
+    const expected = Buffer.from(shasum, 'hex')
+    if (
+      actual.length !== expected.length ||
+      !timingSafeEqual(actual, expected)
+    ) {
+      throw new Error(`适配器包 ${label} 校验和校验失败（shasum 不匹配）`)
+    }
+  }
+}
 
 export function classifyNpmAdapterPackage(
   name: string,
@@ -167,6 +284,7 @@ export async function searchNpmAdapters({
       const url = `${base}/-/v1/search?text=${encodeURIComponent(text)}&size=${safeSize}&from=${safeFrom}${weights}`
       const response = await fetchImpl(url, {
         headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(SEARCH_TIMEOUT_MS),
       })
       if (!response.ok) {
         throw new Error(`npm 搜索失败（HTTP ${response.status}）`)
@@ -246,6 +364,8 @@ type RegistryLatestResponse = {
   version?: string
   dist?: {
     tarball?: string
+    integrity?: string
+    shasum?: string
   }
 }
 
@@ -273,6 +393,7 @@ export async function installNpmAdapter(
   const metaUrl = `${base}/${encoded}/latest`
   const metaResp = await fetchImpl(metaUrl, {
     headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(META_TIMEOUT_MS),
   })
   if (!metaResp.ok) {
     throw new Error(
@@ -285,25 +406,39 @@ export async function installNpmAdapter(
   if (!tarballUrl || !version) {
     throw new Error(`npm 包 ${packageName} 缺少有效的发布包地址`)
   }
-  const tarballResp = await fetchImpl(tarballUrl)
+  assertSafeTarballUrl(tarballUrl, base)
+  const tarballResp = await fetchImpl(tarballUrl, {
+    signal: AbortSignal.timeout(TARBALL_TIMEOUT_MS),
+  })
   if (!tarballResp.ok) {
     throw new Error(
       `下载适配器包 ${packageName}@${version} 失败（HTTP ${tarballResp.status}）`,
     )
   }
-  const tarballBuffer = Buffer.from(await tarballResp.arrayBuffer())
-  if (tarballBuffer.byteLength > MAX_TARBALL_BYTES) {
-    throw new Error(`适配器包 ${packageName} 体积超过 16MB 限制`)
+  const tarballBuffer = await readBoundedTarball(tarballResp, packageName)
+  verifyTarballIntegrity(tarballBuffer, meta.dist, `${packageName}@${version}`)
+
+  const extracted = await readTarGzTree(tarballBuffer, {
+    maxBytes: MAX_EXTRACTED_TARBALL_BYTES,
+    maxFiles: MAX_EXTRACTED_TARBALL_FILES,
+  })
+  const packageFiles: Record<string, string> = Object.create(null)
+  const packageModes: Record<string, number> = Object.create(null)
+  for (const [rel, data] of Object.entries(extracted.files)) {
+    if (!rel.startsWith('package/')) continue
+    const stripped = rel.slice('package/'.length)
+    if (!stripped) continue
+    packageFiles[stripped] = data
+    if (extracted.modes[rel]) packageModes[stripped] = extracted.modes[rel]
+  }
+  if (!Object.keys(packageFiles).length) {
+    throw new Error(`npm 包 ${packageName} 归档缺少 package/ 目录内容`)
   }
 
   const staging = await mkdtemp(join(tmpdir(), 'agentweave-npm-adapter-'))
   try {
-    const tgzPath = join(staging, 'package.tgz')
-    await writeFile(tgzPath, tarballBuffer)
-    await exec('tar', ['-xzf', tgzPath, '-C', staging], {
-      timeout: 30_000,
-    })
     const packageDir = join(staging, 'package')
+    await writeTree(packageDir, packageFiles, packageModes)
     const resolved = await resolveDirectoryAdapterEntry(packageDir)
     if (!resolved) {
       throw new Error(
