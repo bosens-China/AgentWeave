@@ -147,14 +147,23 @@ npx @agentweave/install owner/plugins-monorepo -p frontend-kit -p backend-kit --
 
 ## 场景 3：远程 Git 仓库分发与 AI Agent 非交互调用
 
-### 3.1 终端用户的标准安装姿势
+### 3.1 终端用户的标准安装姿势（支持三种分发模式）
 
 ```sh
-# GitHub 简写
-npx @agentweave/install owner/my-team-kit -t cursor -t codex
+# 1. 自动模式：优先试探 GitHub Release 标准直链 agentweave-dist.tar.gz，404 自动回退主分支 git clone
+npx @agentweave/install owner/my-team-kit --all -y
 
-# 完整 HTTPS URL + 指定分支/标签
-npx @agentweave/install https://github.com/owner/my-team-kit --ref v1.2.0 --all -y
+# 2. 指定分支模式（例如独立的无历史 dist 分支）
+npx @agentweave/install owner/my-team-kit --ref dist --all -y
+
+# 3. GitHub Releases 模式（最新正式版 / 指定版本 / 多包指定资产）
+npx @agentweave/install owner/my-team-kit --release --all -y
+npx @agentweave/install owner/my-team-kit --release --ref v1.2.0 --all -y
+npx @agentweave/install owner/my-team-kit --release --asset demo-kit.agentweave.tar.gz --all -y
+
+# 4. 本地或任意 HTTPS .tar.gz 归档直装
+npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run
+npx @agentweave/install https://example.com/releases/agentweave-dist.tar.gz --all -y
 
 # 产物不在根目录或 dist/，而在自定义子目录（如 release/agents）
 npx @agentweave/install owner/my-team-kit --dir release/agents -t antigravity -y
@@ -162,10 +171,10 @@ npx @agentweave/install owner/my-team-kit --dir release/agents -t antigravity -y
 
 执行机制：
 
-1. 自动将远程仓库**浅克隆（`git clone --depth 1`）到系统临时目录**。
-2. 定位并校验 `agentweave-build.json`（含 `version`、`installApiVersion` 与步骤类型白名单）。
+1. 根据来源自动获取产物到系统临时目录（Release `.tar.gz` 安全解包或 `git clone --depth 1`）。
+2. 定位并校验 `agentweave-build.json`（含 `version`、`installApiVersion`、步骤类型白名单与目标目录 `integrity` 哈希）。
 3. 按 `install.steps` 依次执行全局安装，所有目标路径强制校验在用户主目录 `~` 内（拦截 `..` 和越权符号链接）。
-4. 无论成功还是失败，在 `finally` 中自动删除临时克隆目录，不留残留文件。
+4. 无论成功还是失败，在 `finally` 中自动删除临时目录，不留残留文件。
 
 ### 3.2 AI Agent 推荐的两步安全调用模板
 
@@ -357,9 +366,48 @@ export default defineConfig({
 
 ---
 
-## 场景 5：GitHub Actions CI 自动构建并验证产物
+## 场景 5：GitHub Actions CI 构建与三种分发方式选型
 
-如果希望用户随时执行 `npx @agentweave/install owner/repo --all -y` 安装最新版，可在 CI 中运行 `@agentweave/core build` 并用 `@agentweave/install --dry-run` 校验清单：
+| 分发方式                                | 推荐场景                                        | 仓库维护方式                                                                                                 |
+| :-------------------------------------- | :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------- |
+| **主分支**                              | 纯文本小技能、零配置                            | CI 或本地构建后提交 `dist/`                                                                                  |
+| **独立分支（如 orphan `dist`）**        | 想保持 `main` 干净且滚动更新最新构建            | `main` 仅存源码；CI 每次强推单提交 `dist` 分支，用户传 `--ref dist`                                          |
+| **GitHub Releases（推荐含二进制仓库）** | 含二进制文件、需要版本回滚、免装 `git` 极速安装 | `main` 零构建产物与零二进制；CI 用 `agentweave-core build --pack` 打出 `agentweave-dist.tar.gz` 上传 Release |
+
+### 5.1 Releases 分发协议与 CI 模板（推荐）
+
+Release 资产命名约定：默认单包使用 `agentweave-dist.tar.gz`（免 GitHub API 限流直链）；同 Release 含多个插件包时使用 `<name>.agentweave.tar.gz`。
+
+```yaml
+name: Release AgentWeave Bundle
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npx @agentweave/core build . --out dist --pack
+      - name: Verify packed archive (dry-run)
+        run: npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run --json
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" ./agentweave-dist.tar.gz \
+            --generate-notes
+```
+
+### 5.2 主分支 / 独立分支 CI 校验模板
 
 ```yaml
 name: Build AgentWeave Artifacts
@@ -382,8 +430,8 @@ jobs:
         run: npx @agentweave/install ./dist -t cursor -t antigravity --dry-run --json
 ```
 
-> 产物推到独立分支（例如 `artifacts`）时，用户只需加 `--ref artifacts`：
-> `npx @agentweave/install owner/repo --ref artifacts -t cursor -t codex -y`
+> 产物推到独立分支（例如 `dist`）时，用户只需加 `--ref dist`：
+> `npx @agentweave/install owner/repo --ref dist -t cursor -t codex -y`
 
 ---
 

@@ -16,16 +16,17 @@ description: Use the AgentWeave management CLI (`@agentweave/cli` / `agentweave`
 
 ## Web UI 页面 ↔ CLI 命令 1:1 对照表
 
-| Web 界面页面             | 核心功能                                                      | 对应 CLI 命令                                                            |
-| :----------------------- | :------------------------------------------------------------ | :----------------------------------------------------------------------- |
-| 启动界面                 | 打开内置本地 Web 管理台                                       | `agentweave ui [--port PORT] [--no-open]`                                |
-| `/` 概览                 | 中央资源、跨平台同步状态、本机变化与漂移                      | `agentweave status --json`                                               |
-| `/local` 本机发现        | 扫描新项/冲突/异常/重复副本、编辑原文件、导入                 | `agentweave init` / `scan` / `source` / `import`                         |
-| `/resources` 中央资源    | 列表、搜索详情、新建、编辑 JSON、删除、npm bundle 分发        | `agentweave list` / `show` / `create` / `save` / `remove` / `distribute` |
-| `/instructions` 全局规则 | 查看/编辑中央 `store/AGENTS.md`、从平台导入、分发到各平台     | `agentweave rules show\|set\|import\|sync`                               |
-| `/agents` 平台与同步     | 检测平台能力、配置关注同步类型、单/多平台同步、管理外部适配器 | `agentweave targets` / `profile` / `sync` / `adapter`                    |
-| `/github` GitHub 来源    | 预览、导入、检查更新、同步远程 GitHub 仓库                    | `agentweave github list\|preview\|add\|check\|sync`                      |
-| `/settings` 设置         | 指定仓库根目录、查看能力版本、检查更新                        | `--root PATH` / `AGENTWEAVE_HOME` / `capabilities` / `check-update`      |
+| Web 界面页面                  | 核心功能                                                              | 对应 CLI 命令                                                                       |
+| :---------------------------- | :-------------------------------------------------------------------- | :---------------------------------------------------------------------------------- |
+| 启动界面                      | 打开内置本地 Web 管理台                                               | `agentweave ui [--port PORT] [--no-open]`                                           |
+| `/plugins` 插件（默认首页）   | 查看中央插件包及其组件、分发到原生/部分/拆包复用平台                  | `agentweave list plugin` / `show plugin:<ID>` / `sync ... plugin`                   |
+| `/resources` Skills & MCP     | 管理独立 Skills 与 MCP：列表、详情、新建、编辑 JSON、删除、npm 包分发 | `agentweave list skill\|mcp` / `show` / `create` / `save` / `remove` / `distribute` |
+| `/instructions` 全局规则      | 查看/编辑中央 `store/AGENTS.md`、从平台导入、分发到各平台             | `agentweave rules show\|set\|import\|sync`                                          |
+| `/local` 本机发现             | 扫描新项/冲突/异常/重复副本、编辑原文件、导入                         | `agentweave init` / `scan` / `source` / `import`                                    |
+| `/github` GitHub 来源         | 预览与导入（支持 `owner/repo`、分支、Releases、子目录）、检查与更新   | `agentweave github list\|preview\|add\|check\|sync`                                 |
+| `/agents` 平台与适配器        | 检测平台能力档位（原生/部分/拆包复用）、同步关注配置、管理外部适配器  | `agentweave targets` / `profile` / `sync` / `adapter`                               |
+| `/settings` 设置              | 指定仓库根目录、查看能力版本、检查更新                                | `--root PATH` / `AGENTWEAVE_HOME` / `capabilities` / `check-update`                 |
+| 跨平台插件构建与 Release 打包 | 合并本机外部适配器构建插件并打包标准 `.tar.gz`                        | `agentweave build [DIR] [--pack]` / `agentweave pack [BUILD_DIR]`                   |
 
 ---
 
@@ -86,7 +87,11 @@ agentweave source save <SCAN_ID> --file <LOCAL_FILE> [--path <REL_PATH>] --revis
 # 均支持唯一 ≥6 位短 ID 前缀；source save 返回 updatedId 后即可 agentweave import <updatedId> --json
 ```
 
-### 3. 中央仓库管理与 npm Bundle 分发（对应 `/resources`）
+### 3. 插件与 Skills / MCP 中央仓库管理（对应 `/plugins` 与 `/resources`）
+
+- **插件（`/plugins`）** 与 **独立 Skills / MCP（`/resources`）** 是相互独立的分发通道：
+  - 分发插件（`sync ... plugin`）时，支持插件的平台按原生/部分插件安装，无插件概念的平台（如 OpenCode）自动把插件内 Skills/MCP 拆包写入全局目录；
+  - 分发独立 Skills / MCP（`sync ... skill mcp`）时，直接写入全局目录/配置，若覆盖了此前插件拆包写入的同名项完全允许（后写生效），不再跨通道拦截或处理插件与全局副本重复。
 
 ```sh
 agentweave list [KIND] --json                     # 列出全部或按 plugin/skill/mcp/instructions 过滤
@@ -105,7 +110,7 @@ agentweave save <RESOURCE.json> [--overwrite --yes] [--revision <REV>] --json
 # 删除中央资源（仅删中央仓库副本；如需同时从已同步平台移除，请配合下方 sync --resource）
 agentweave remove <KIND:ID> --yes --json
 
-# 导入并分发本地 npm Bundle 目录（对应 Web 资源页「从本地包分发」）
+# 导入并分发本地 npm Bundle 目录（对应 Web 「从本地包分发」）
 agentweave distribute --from <DIR> --target <AGENT> [--apply --yes] [--json]
 ```
 
@@ -150,15 +155,15 @@ agentweave sync --all [KIND ...] --json
 agentweave sync --all --target codex --target cursor --apply --yes --json
 
 # 高级冲突与清理授权（按需传入）
-#   --prefer-component plugin:<P>/skill:<S>     (单平台)
+#   --prefer-component plugin:<P>/skill:<S>     (单平台：同批多插件拆包同名组件冲突时选择版本)
 #   --prefer-component-on <AGENT>=<KEY>         (多平台)
-#   --clean-shared / --clean-shared-on <AGENT>
-#   --clean-duplicates / --clean-duplicates-on <AGENT>
+#   --clean-shared / --clean-shared-on <AGENT>  (允许清理其他平台仍在引用的共享技能)
+#   --clean-duplicates / --clean-duplicates-on <AGENT>  (清理平台私有目录与 ~/.agents/skills 的重复副本)
 ```
 
-### 6. 外部平台适配器管理（对应 `/agents` → 平台插件）
+### 6. 外部平台适配器管理（对应 `/agents` → 平台适配器）
 
-支持纯 TS 文件/目录及 npm 包（TS 或预编译 `.js`/`.mjs`）；npm 搜索自动区分 `[内置]`（`@agentweave/adapter-*`）与 `[外部]`（`agentweave-adapter-*`）。
+支持纯 TS 文件/目录及 npm 包（TS 或预编译 `.js`/`.mjs`）；npm 搜索自动区分 `[官方]`（`@agentweave/adapter-*`）与 `[社区]`（`agentweave-adapter-*`）。`agentweave targets` 会清晰显示各平台的插件能力档位（`原生插件` / `部分插件` / `拆包复用`）。
 
 ```sh
 agentweave adapter list --json                       # 列出已接入的外部平台适配器与加载诊断
@@ -169,15 +174,25 @@ agentweave adapter remove <ID> --json                # 移除已接入的外部�
 
 ### 7. GitHub 来源管理（对应 `/github`）
 
-按固定三级优先级发现仓库内容：① 标准协议 `agentweave/` → ② 内置 4 平台原生格式（按 `agentweave-build.json` 自动去重） → ③ 已安装外部平台适配器兜底。
+支持 **`owner/repo` 简写**、GitHub 仓库/分支/目录 URL 及 **GitHub Releases 链接**，与 `@agentweave/install` 共用同一套分发协议：
+
+- **自动拉取策略**：传入裸仓库时，默认免 API 限流试探 Release 直链 `agentweave-dist.tar.gz`，命中直接安全解包（支持至 256 MiB），未命中自动回退到 Git 默认分支；也可显式传 `--release` / `--mode` / `--ref` / `--asset` / `--sub-path` 手动指定。
+- **双分类资源发现**：同时扫描 **插件**（优先标准 `agentweave/` 与 `agentweave-build.json`，无标准插件时回退内置 4 平台与已安装外部适配器）以及插件目录之外的 **散装 Skills / MCP**（按内置平台与已安装外部适配器规则检索，含 JSONC 与 TOML MCP）。
 
 ```sh
-agentweave github list --json                                # 离线列出已添加的 GitHub 来源与 SOURCE_ID
-agentweave github preview <URL> [--all] --json               # 预览可导入资源、revision 与候选 ID
-agentweave github add <URL> [ID ...] [--replace <ID> ...] [--revision <REV>] --json
-agentweave github check --json                               # 检查所有来源是否有远程更新
+agentweave github list --json                                # 离线列出已添加的 GitHub 来源、来源模式与 SOURCE_ID
+agentweave github preview <URL|owner/repo> [--mode auto|git|release] [--release] [--ref <REF>] [--asset <FILE>] [--sub-path <DIR>] [--all] --json
+agentweave github add <URL|owner/repo> [ID ...] [--mode auto|git|release] [--release] [--ref <REF>] [--asset <FILE>] [--sub-path <DIR>] [--replace <ID> ...] [--revision <REV>] --json
+agentweave github check --json                               # 检查所有来源（Git 比 commit，Release 比 tag/资产）是否有远程更新
 agentweave github sync <SOURCE_ID> --json                    # 预览远程更新变更
 agentweave github sync <SOURCE_ID> --yes [--replace-shared] --json
+```
+
+### 8. 插件构建与 Release 打包（合并本机外部适配器）
+
+```sh
+agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] --json
+agentweave pack [BUILD_DIR] [--out FILE] --json
 ```
 
 ---
@@ -227,4 +242,19 @@ agentweave targets --json
 agentweave profile pi skill mcp --json
 agentweave sync pi --json
 agentweave sync pi --apply --yes --json
+```
+
+### 配方 6：从 GitHub（自动 / 指定分支 / Releases）导入插件并分发
+
+```sh
+# 自动优先检测标准 Release 归档（agentweave-dist.tar.gz），无则回退默认分支
+agentweave github preview owner/my-skills --json
+
+# 如需显式指定 Release 版本或独立分支：
+agentweave github preview owner/my-skills --release --ref v1.0.0 --json
+agentweave github preview owner/my-skills --ref dist --json
+
+# 取 preview 返回的候选 ID 与 revision 导入中央仓库，再分发到各平台（原生平台装包，无插件平台自动拆包复用）
+agentweave github add owner/my-skills <CANDIDATE_ID> --revision <REV> --release --ref v1.0.0 --json
+agentweave sync --all plugin --apply --yes --json
 ```

@@ -142,18 +142,22 @@ export default defineConfig({
 
 ```sh
 # 方式 A：独立 Core CLI（推荐在插件仓库与 CI 中使用）
-npx @agentweave/core build [DIR] [--out DIR] [-t AGENT ...] [--version VER] [--marketplace|--no-marketplace] [--json]
+npx @agentweave/core build [DIR] [--out DIR] [-t AGENT ...] [--version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] [--json]
+# 独立打包已有构建目录为 Release 归档（默认 ./agentweave-dist.tar.gz）：
+npx @agentweave/core pack [BUILD_DIR] [--out FILE] [--json]
 # 或安装为 devDependency 后运行：
-agentweave-core build . --out dist --marketplace
+agentweave-core build . --out dist --pack
 
 # 方式 B：通过 @agentweave/cli 构建（会自动合并本机中央仓库已接入的外部适配器）
-agentweave build . --out dist --plugin-version 1.0.0 --marketplace
+agentweave build . --out dist --plugin-version 1.0.0 --pack
+agentweave pack ./dist --out ./agentweave-dist.tar.gz
 ```
 
 构建产物：
 
 - `<outDir>/<targetId>/<pluginName>/`：各平台可直接消费的成品包；
-- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`）。
+- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`）；
+- `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：平铺 `outDir` 内容的 POSIX `.tar.gz` Release 归档（保留 `+x` 权限，拒绝符号链接，适合 GitHub Releases 分发）。
 
 ---
 
@@ -198,32 +202,39 @@ export default defineAdapter({
 
 ## 4. 独立安装器 CLI（`npx @agentweave/install`）
 
-用户或 AI 在任意终端无需安装 `@agentweave/core` 或第三方适配器，即可消费构建产物完成全局安装：
+用户或 AI 在任意终端无需安装 `@agentweave/core` 或第三方适配器，即可消费构建产物完成全局安装。支持 **主分支 / 指定分支 / GitHub Releases** 三种分发模式：
 
 ```sh
-npx @agentweave/install <仓库地址或构建目录> [选项]
+npx @agentweave/install <仓库地址、构建目录或 .tar.gz 归档> [选项]
 ```
 
-| 参数                   | 说明                                                                                        |
-| :--------------------- | :------------------------------------------------------------------------------------------ |
-| `<source>`             | 必填。支持 `owner/repo` 简写、公开 Git HTTPS/SSH 地址、或本地构建目录（如 `./dist` 或 `.`） |
-| `-t, --target <AGENT>` | 指定目标平台（可重复 `-t codex -t cursor` 或逗号分隔 `-t codex,cursor`）                    |
-| `--all`                | 安装到本机**全部已检测到且支持声明式安装**的构建目标                                        |
-| `-p, --plugin <NAME>`  | 多插件构建产物中，仅安装指定插件（可重复传入）                                              |
-| `--dir <SUBDIR>`       | 指定构建产物所在子目录（默认自动识别根目录或 `dist/`）                                      |
-| `--ref <REF>`          | 远程仓库分支、标签或提交（如 `--ref v1.2.0`）                                               |
-| `--dry-run`            | 仅预览将执行的全局安装步骤与目标路径，**不写入磁盘**                                        |
-| `-y, --yes`            | 非交互跳过确认直接写入（AI Agent / 脚本 / CI 必传）                                         |
-| `--json`               | 输出结构化 JSON，便于程序或 AI 解析                                                         |
+| 参数                   | 说明                                                                                                                |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------ |
+| `<source>`             | 必填。支持 `owner/repo` 简写、公开 Git HTTPS/SSH 地址、本地构建目录、以及本地或远程 `.tar.gz` / `.tgz` 归档         |
+| `-t, --target <AGENT>` | 指定目标平台（可重复 `-t codex -t cursor` 或逗号分隔 `-t codex,cursor`）                                            |
+| `--all`                | 安装到本机**全部已检测到且支持声明式安装**的构建目标                                                                |
+| `-p, --plugin <NAME>`  | 多插件构建产物中，仅安装指定插件（可重复传入）                                                                      |
+| `--dir <SUBDIR>`       | 指定构建产物所在子目录（默认自动识别根目录或 `dist/`）                                                              |
+| `--ref <REF>`          | 远程仓库分支或标签；未传 `--release` 时走 Git 分支/标签，配合 `--release` 时指定 Release 标签（如 `--ref v1.2.0`）  |
+| `--release`            | 强制从 GitHub Releases 拉取成品包（优先直链 `agentweave-dist.tar.gz`，找不到再通过 API 匹配 `*.agentweave.tar.gz`） |
+| `--asset <FILE>`       | 在 Release 模式下显式指定资产文件名（用于单 Release 含多个产物包的场景）                                            |
+| `--dry-run`            | 仅预览将执行的全局安装步骤与目标路径，**不写入磁盘**                                                                |
+| `-y, --yes`            | 非交互跳过确认直接写入（AI Agent / 脚本 / CI 必传）                                                                 |
+| `--json`               | 输出结构化 JSON，便于程序或 AI 解析                                                                                 |
+
+> **自动路由规则**：仅传 `owner/repo`（不带 `--ref` 与 `--release`）时，安装器会先免限流试探 GitHub Release 标准直链 `agentweave-dist.tar.gz`，命中则直接解包安装，404 自动回退到 `git clone --depth 1` 主分支。
 
 ```sh
 # 推荐 AI Agent 两步安全调用：先预览，再安装
 npx @agentweave/install owner/my-plugin --all --dry-run --json
 npx @agentweave/install owner/my-plugin --all -y --json
 
-# 本地验证刚构建好的产物（不污染真实 HOME 可加 HOME=/tmp/test-home）
-npx @agentweave/install ./dist -t cursor -t antigravity --dry-run --json
-npx @agentweave/install ./dist -t cursor -t antigravity -y
+# 指定分支（如 orphan dist 分支）或指定 Release 版本
+npx @agentweave/install owner/my-plugin --ref dist --all -y
+npx @agentweave/install owner/my-plugin --release --ref v1.0.0 --all -y
+
+# 本地验证刚构建好的目录或归档（不污染真实 HOME 可加 HOME=/tmp/test-home）
+npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run --json
 ```
 
 ---

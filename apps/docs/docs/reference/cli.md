@@ -29,11 +29,13 @@
 
 ## 独立安装器 CLI（`@agentweave/install`）
 
-如果只需要从包含 `agentweave-build.json` 的仓库直接安装构建成品到本地全局目录，无需安装管理型 CLI，可直接使用：
+如果只需要从包含 `agentweave-build.json` 的仓库、分支、GitHub Release 或 `.tar.gz` 归档直接安装构建成品到本地全局目录，无需安装管理型 CLI，可直接使用：
 
 ```sh
 npx @agentweave/install owner/repo -t codex -t cursor
-npx @agentweave/install ./dist --all --dry-run --json
+npx @agentweave/install owner/repo --ref dist --all -y
+npx @agentweave/install owner/repo --release --ref v1.0.0 --all -y
+npx @agentweave/install ./agentweave-dist.tar.gz --all --dry-run --json
 ```
 
 ## 新建本地资源
