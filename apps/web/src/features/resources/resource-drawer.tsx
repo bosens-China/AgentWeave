@@ -59,6 +59,7 @@ export function ResourceDrawer({
   if (kind === 'plugin' && resource) {
     return (
       <PluginDrawer
+        key={resourceKey(resource)}
         revision={revision}
         resource={resource}
         onClose={onClose}

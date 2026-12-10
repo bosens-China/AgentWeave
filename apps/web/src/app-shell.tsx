@@ -47,7 +47,9 @@ export function AppShell({
     kind: ResourceKind
     revision?: string
   } | null>(null)
+  const syncIdRef = useRef(0)
   const [sync, setSync] = useState<{
+    id: number
     scope: SyncRequest
     refresh?: () => void
   } | null>(null)
@@ -68,7 +70,8 @@ export function AppShell({
   } = useWorkspaceData(handleInitialLoaded)
 
   function previewSync(scope: SyncRequest, refresh?: () => void) {
-    setSync({ scope, refresh })
+    syncIdRef.current += 1
+    setSync({ id: syncIdRef.current, scope, refresh })
   }
 
   function previewResource(
@@ -206,6 +209,7 @@ export function AppShell({
         )}
         {sync && data && (
           <SyncDialog
+            key={sync.id}
             scope={sync.scope}
             targets={data.targets}
             syncStatuses={syncStatuses}

@@ -149,7 +149,7 @@ export function useSyncDialog({
     targets.find((target) => target.id === id)?.name ?? id
 
   useEffect(() => {
-    if (!requestKey) return undefined
+    if (!requestKey || applying) return undefined
     const controller = new AbortController()
     const generation = generationRef.current + 1
     generationRef.current = generation
@@ -198,7 +198,7 @@ export function useSyncDialog({
       setPreviewState({ requestKey, rows })
     })
     return () => controller.abort()
-  }, [requestKey, selectedIds, scope, targets, decisions])
+  }, [requestKey, applying, selectedIds, scope, targets, decisions])
 
   const collisions = conflictingWrites(
     previews?.flatMap((p) => (p.plan ? [p.plan] : [])) ?? [],
