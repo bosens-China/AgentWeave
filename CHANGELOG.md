@@ -1,5 +1,30 @@
 # Changelog
 
+## [0.5.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.4.0...cli-v0.5.0) (2026-12-10)
+
+
+### Features
+
+* **adapter-pi:** 将 Pi 适配器独立为 @agentweave/adapter-pi 包 ([9776f0d](https://github.com/bosens-China/AgentWeave/commit/9776f0dadcb515895b276da02a34d4029c9a92e7))
+* **cli:** 解耦插件与独立资源同步链路并升级 GitHub Releases 与双类扫描导入 ([d65e447](https://github.com/bosens-China/AgentWeave/commit/d65e447e3690ab1e6de29f51230789a8643aa575))
+* **protocol,core,install:** 完善协议版本校验、原子构建与安装回滚 ([1ea4019](https://github.com/bosens-China/AgentWeave/commit/1ea4019c7786c8b9b68eb6fa6bd871885665b189))
+* **protocol,core,install:** 支持三模式分发协议与 GitHub Releases 归档打包安装 ([af6d604](https://github.com/bosens-China/AgentWeave/commit/af6d6040880abfe90c359358793006c47a69798a))
+* **web:** 拆分插件独立菜单、升级 GitHub 与适配器管理并优化导入提示 ([b7ae2f1](https://github.com/bosens-China/AgentWeave/commit/b7ae2f1d9efc0c3cccb1765190416259547f206b))
+* 使用 WebSocket 连接本地网页并推送仓库变更 ([2dcad47](https://github.com/bosens-China/AgentWeave/commit/2dcad476f550fb76633bbb9c626353a8e0a24cda))
+* 完善 MCP 适配与同步状态预览 ([df233a8](https://github.com/bosens-China/AgentWeave/commit/df233a84158a9a1b57659145744b2c3941a26c56))
+* 完善资源导入和同步管理 ([6b6ad78](https://github.com/bosens-China/AgentWeave/commit/6b6ad789a2d2405fddf88652b93449a6afb9d340))
+* 扩展适配器与资源管理能力 ([666d21c](https://github.com/bosens-China/AgentWeave/commit/666d21cb5b407f8be440bfa1a14ac5ea6866c596))
+* 支持对齐式分发、插件优先级与状态提示 ([9ff8155](https://github.com/bosens-China/AgentWeave/commit/9ff8155f3d8609ca3c999574a9851d918f35233f))
+* 支持跨平台插件分发并对齐 CLI 与网页的资源管理 ([17cae9b](https://github.com/bosens-China/AgentWeave/commit/17cae9bdde4eb0322c495680ba5a72d26c7bdc8b))
+* 重构中央仓库工作台并强化导入与同步 ([d572aea](https://github.com/bosens-China/AgentWeave/commit/d572aead8a3dbd2bc85f157b8bfda9593d12cf6f))
+* 重构桌面风格 UI、增强跨平台同步状态与 CLI 批量分发 ([d048e63](https://github.com/bosens-China/AgentWeave/commit/d048e6381fd4c1054356879f148d57b899df25b6))
+
+
+### Bug Fixes
+
+* **cli:** 瘦身中央仓库索引文件并区分插件非核心差异提示 ([4969107](https://github.com/bosens-China/AgentWeave/commit/49691075e540ec729288cb502a56151deb97be71))
+* 修复嵌套操作锁冲突 ([cc0a91c](https://github.com/bosens-China/AgentWeave/commit/cc0a91c7d631ac2002b13dbfb62bc1f50124f1b8))
+
 ## [0.4.0](https://github.com/bosens-China/AgentWeave/compare/v0.3.0...v0.4.0) (2026-12-01)
 
 
