@@ -333,3 +333,84 @@ it('imports a native Pi local package into central workspace and reloads cleanly
   expect(reloaded).toBeDefined()
   expect(reloaded?.components?.map((c) => c.id)).toEqual(['hello'])
 })
+
+it('expands ~/ paths in Pi settings.json and uninstalls deleted Pi plugins during selective sync', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'aw-pi-tilde-del-'))
+  temps.push(home)
+  const root = join(home, 'AgentWeave')
+  const service = createService({ home, root })
+  await installFixtureAgents(home, 'pi')
+  await installExternalAdapter(root, piAdapterDir)
+
+  // 1) ~/ path in Pi settings.json resolves against home
+  const tildePkg = join(home, 'custom-pi-packs/tilde-kit')
+  await mkdir(join(tildePkg, 'skills/greet'), { recursive: true })
+  await writeFile(
+    join(tildePkg, 'package.json'),
+    JSON.stringify({
+      name: 'tilde-kit',
+      version: '1.0.0',
+      pi: { skills: ['./skills'] },
+    }),
+  )
+  await writeFile(
+    join(tildePkg, 'skills/greet/SKILL.md'),
+    '---\nname: greet\ndescription: Greet\n---\n\nHello\n',
+  )
+  await mkdir(join(home, '.pi/agent'), { recursive: true })
+  await writeFile(
+    join(home, '.pi/agent/settings.json'),
+    JSON.stringify({ packages: ['~/custom-pi-packs/tilde-kit'] }),
+  )
+
+  const scanned = await service.run('scan', { targetIds: ['pi'] })
+  expect(
+    scanned.candidates.some(
+      (c) => c.resource.kind === 'plugin' && c.resource.id === 'tilde-kit',
+    ),
+  ).toBe(true)
+
+  // 2) Install a managed plugin to Pi, delete it from central, then selectively sync `plugin:kit` -> cleanly uninstalled
+  const kit = pluginFromFiles(
+    {
+      '.codex-plugin/plugin.json': encode(JSON.stringify({ name: 'kit' })),
+      'skills/review/SKILL.md': encode(
+        '---\nname: review\ndescription: Review\n---\nBody',
+      ),
+    },
+    {},
+    'codex',
+    true,
+  )!
+  await service.run('save-resource', { resource: kit })
+  const scope = { targetId: 'pi', kinds: ['plugin'], keys: ['plugin:kit'] }
+  const installPlan = await service.run('preview-sync', scope)
+  await service.run('apply-sync', { ...scope, revision: installPlan.revision })
+
+  const settingsInstalled = JSON.parse(
+    await readFile(join(home, '.pi/agent/settings.json'), 'utf8'),
+  )
+  const managedPath = settingsInstalled.packages.find((p: string) =>
+    p.includes('agentweave-packages/kit-'),
+  )
+  expect(managedPath).toBeDefined()
+
+  await service.run('delete-resource', { key: 'plugin:kit' })
+  const deletePlan = await service.run('preview-sync', scope)
+  expect(deletePlan.changes).toContainEqual(
+    expect.objectContaining({
+      action: 'delete',
+      key: 'plugin:kit',
+      path: managedPath,
+    }),
+  )
+  await service.run('apply-sync', { ...scope, revision: deletePlan.revision })
+
+  const settingsAfter = JSON.parse(
+    await readFile(join(home, '.pi/agent/settings.json'), 'utf8'),
+  )
+  expect(settingsAfter.packages).toEqual(['~/custom-pi-packs/tilde-kit'])
+  await expect(
+    readFile(join(managedPath, 'package.json')),
+  ).rejects.toHaveProperty('code', 'ENOENT')
+})

@@ -1,4 +1,5 @@
 import { lstat, readFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   OWNERSHIP_FILE,
@@ -17,9 +18,11 @@ import {
 
 export async function readPlugins({
   target,
+  home,
   helpers,
 }: {
   target: { root: string }
+  home?: string
   helpers: {
     pathState: (p: string) => Promise<string | null>
     readTree: (dir: string) => Promise<{
@@ -64,7 +67,11 @@ export async function readPlugins({
     ) {
       continue
     }
-    const pkgPath = resolve(root, source)
+    const expandedSource =
+      source.startsWith('~/') || source.startsWith('~\\')
+        ? join(home ?? homedir(), source.slice(2))
+        : source
+    const pkgPath = resolve(root, expandedSource)
     try {
       const info = await lstat(pkgPath)
       if (!info.isDirectory()) continue
@@ -114,6 +121,7 @@ export async function planPlugins({
   snapshot,
   desired,
   selective,
+  deletedPluginIds,
   warnings,
   helpers,
 }: {
@@ -121,6 +129,7 @@ export async function planPlugins({
   snapshot: { entries: PiEntry[]; state: PiSnapshotState }
   desired: Map<string, PluginResource>
   selective: boolean
+  deletedPluginIds?: Set<string>
   warnings: string[]
   helpers: {
     pathState: (p: string) => Promise<string | null>
@@ -260,12 +269,15 @@ export async function planPlugins({
     })
   }
 
-  if (!selective) {
-    for (const current of snapshot.entries) {
-      if (desiredIds.has(current.resource.id.toLowerCase())) continue
-      if (!current.managed) continue
-      uninstall(current)
-    }
+  const deletedIds = new Set(
+    [...(deletedPluginIds ?? [])].map((id) => id.toLowerCase()),
+  )
+  for (const current of snapshot.entries) {
+    const currentId = current.resource.id.toLowerCase()
+    if (desiredIds.has(currentId)) continue
+    if (!current.managed) continue
+    if (selective && !deletedIds.has(currentId)) continue
+    uninstall(current)
   }
 
   if (nextPackages.some((item, index) => item !== packages[index])) {

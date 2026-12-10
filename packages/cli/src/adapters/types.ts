@@ -59,6 +59,7 @@ export type ExternalPluginDriver = {
     snapshot: ExternalPluginSnapshot
     desired: Map<string, Resource>
     selective: boolean
+    deletedPluginIds?: Set<string>
     warnings: string[]
     helpers: ExternalPluginHelpers
   }) => Promise<SectionPlan>

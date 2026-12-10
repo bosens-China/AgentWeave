@@ -62,6 +62,7 @@ export async function planNativeDelivery({
       snapshot,
       desired,
       selective,
+      deletedPluginIds,
       warnings,
       helpers: { pathState, fingerprint, readTree },
     })
