@@ -44,7 +44,8 @@ async function createFixture() {
     }),
   )
   const prevManifest = join(dir, 'prev-manifest.json')
-  const run = (sha: string, prevFile?: string) =>
+  const tagsFile = join(dir, 'tags.txt')
+  const run = (sha: string, prevFile?: string, extraArgs: string[] = []) =>
     execFileSync(
       process.execPath,
       [
@@ -55,13 +56,14 @@ async function createFixture() {
         manifest,
         dir,
         ...(prevFile ? [prevFile] : []),
+        ...extraArgs,
       ],
       {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-  return { dir, pulls, manifest, prevManifest, run }
+  return { dir, pulls, manifest, prevManifest, tagsFile, run }
 }
 
 test('identifies package releases with separate versions and the root CLI component', async () => {
@@ -196,4 +198,39 @@ test('identifies all bumped packages from a single combined release-please PR', 
     }),
   )
   expect(() => run('combined-sha', prevManifest)).toThrow()
+})
+
+test('supports --dispatch backfill for untagged manifest versions and attaches pending PR', async () => {
+  const { pulls, tagsFile, run } = await createFixture()
+  const pendingPr = {
+    number: 8,
+    title: 'chore: release main',
+    merged_at: '2026-01-03T00:00:00Z',
+    merge_commit_sha: 'earlier-sha',
+    base: { ref: 'main' },
+    head: { ref: 'release-please--branches--main' },
+    labels: [{ name: 'autorelease: pending' }],
+  }
+  await writeFile(pulls, JSON.stringify([pendingPr]))
+  await writeFile(tagsFile, 'install-v0.1.0\ncli-v0.4.0\n')
+
+  const output = run('fix-sha', undefined, ['--dispatch', '--tags', tagsFile])
+  expect(output).toContain('release=true\npr=8\n')
+  const packagesLine = output
+    .split('\n')
+    .find((line) => line.startsWith('packages='))!
+  const published = JSON.parse(packagesLine.slice('packages='.length))
+  expect(published.map((pkg: { tag: string }) => pkg.tag)).toEqual([
+    'core-v0.1.1',
+    'adapter-pi-v1.0.1',
+    'cli-v0.4.1',
+  ])
+
+  await writeFile(
+    tagsFile,
+    'core-v0.1.1\ninstall-v0.1.0\nadapter-pi-v1.0.1\ncli-v0.4.1\n',
+  )
+  expect(run('fix-sha', undefined, ['--dispatch', '--tags', tagsFile])).toBe(
+    'release=false\n',
+  )
 })

@@ -5,6 +5,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -32,7 +33,7 @@ jobs:
 
   candidate:
     name: Identify release
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: check
     runs-on: ubuntu-latest
     permissions:
@@ -53,10 +54,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMMIT_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/pulls?per_page=100" | jq 'add' > "$RUNNER_TEMP/pulls.json"
-          git show "${COMMIT_SHA}^:.release-please-manifest.json" > "$RUNNER_TEMP/prev-manifest.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/prev-manifest.json"
-          node .github/scripts/release-candidate.mjs "$COMMIT_SHA" "$RUNNER_TEMP/pulls.json" release-please-config.json .release-please-manifest.json . "$RUNNER_TEMP/prev-manifest.json" >> "$GITHUB_OUTPUT"
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags" --jq '.[].ref' | sed 's|^refs/tags/||' > "$RUNNER_TEMP/tags.txt"
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=20" > "$RUNNER_TEMP/pulls.json"
+            node .github/scripts/release-candidate.mjs "$COMMIT_SHA" "$RUNNER_TEMP/pulls.json" release-please-config.json .release-please-manifest.json . --dispatch --tags "$RUNNER_TEMP/tags.txt" >> "$GITHUB_OUTPUT"
+          else
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/pulls?per_page=100" | jq 'add' > "$RUNNER_TEMP/pulls.json"
+            git show "${COMMIT_SHA}^:.release-please-manifest.json" > "$RUNNER_TEMP/prev-manifest.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/prev-manifest.json"
+            node .github/scripts/release-candidate.mjs "$COMMIT_SHA" "$RUNNER_TEMP/pulls.json" release-please-config.json .release-please-manifest.json . "$RUNNER_TEMP/prev-manifest.json" --tags "$RUNNER_TEMP/tags.txt" >> "$GITHUB_OUTPUT"
+          fi
 
   publish:
     name: Publish npm packages
@@ -92,7 +100,9 @@ jobs:
           RELEASE_PACKAGES: ${{ needs.candidate.outputs.packages }}
           COMMIT_SHA: ${{ github.sha }}
         run: |
-          gh pr view "$RELEASE_PR" --json body --jq '.body' > "$RUNNER_TEMP/release-notes.md"
+          if [ -n "$RELEASE_PR" ]; then
+            gh pr view "$RELEASE_PR" --json body --jq '.body' > "$RUNNER_TEMP/release-notes.md"
+          fi
           echo "$RELEASE_PACKAGES" | jq -c '.[]' | while IFS= read -r pkg; do
             pkg_path=$(echo "$pkg" | jq -r '.path')
             pkg_name=$(echo "$pkg" | jq -r '.name')
@@ -105,7 +115,11 @@ jobs:
             actual_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha')
             test "$actual_sha" = "$COMMIT_SHA" || { echo "Release tag ${tag} points to a different commit"; exit 1; }
             if ! gh release view "$tag" --json tagName >/dev/null 2>&1; then
-              gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+              if [ -n "$RELEASE_PR" ]; then
+                gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+              else
+                gh release create "$tag" --verify-tag --title "$tag" --generate-notes
+              fi
             fi
 
             # pnpm applies publishConfig.exports and resolves workspace references.
@@ -126,6 +140,7 @@ jobs:
             fi
           done
       - name: Mark release PR as published
+        if: needs.candidate.outputs.pr != ''
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR: ${{ needs.candidate.outputs.pr }}

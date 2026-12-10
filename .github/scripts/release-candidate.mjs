@@ -5,6 +5,21 @@ import console from 'node:console'
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
+const rawArgs = process.argv.slice(2)
+const positional = []
+let tagsFile = null
+let dispatch = false
+for (let i = 0; i < rawArgs.length; i += 1) {
+  const arg = rawArgs[i]
+  if (arg === '--dispatch') {
+    dispatch = true
+  } else if (arg === '--tags') {
+    tagsFile = rawArgs[++i] ?? null
+  } else {
+    positional.push(arg)
+  }
+}
+
 const [
   sha,
   pullsFile,
@@ -12,12 +27,20 @@ const [
   manifestFile,
   rootDir = '.',
   prevManifestFile,
-] = process.argv.slice(2)
+] = positional
 const pulls = JSON.parse(readFileSync(pullsFile, 'utf8'))
 const config = JSON.parse(readFileSync(configFile, 'utf8'))
 const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
 const prevManifest = prevManifestFile
   ? JSON.parse(readFileSync(prevManifestFile, 'utf8'))
+  : null
+const existingTags = tagsFile
+  ? new Set(
+      readFileSync(tagsFile, 'utf8')
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean),
+    )
   : null
 
 const isReleaseHead = (ref) =>
@@ -25,23 +48,6 @@ const isReleaseHead = (ref) =>
   (typeof ref === 'string' &&
     ref.startsWith('release-please--branches--main--'))
 
-const candidates = pulls.filter(
-  (pr) =>
-    pr.merged_at &&
-    pr.merge_commit_sha === sha &&
-    pr.base?.ref === 'main' &&
-    isReleaseHead(pr.head?.ref) &&
-    pr.labels?.some((label) => label.name === 'autorelease: pending'),
-)
-
-if (candidates.length > 1) throw new Error('多个发布 PR 指向同一提交')
-
-if (candidates.length === 0) {
-  console.log('release=false')
-  process.exit(0)
-}
-
-const pr = candidates[0]
 const configuredPackages = Object.entries(config.packages ?? {}).map(
   ([releasePath, entry]) => {
     // The CLI tracks the repo root because it ships code from multiple workspaces.
@@ -74,6 +80,51 @@ const configuredPackages = Object.entries(config.packages ?? {}).map(
 
 const toOutput = ({ releasePath: _releasePath, ...pkg }) => pkg
 
+if (dispatch) {
+  if (!existingTags) {
+    throw new Error('--dispatch 模式必须提供 --tags 文件')
+  }
+  const untagged = configuredPackages
+    .filter((pkg) => !existingTags.has(pkg.tag))
+    .map(toOutput)
+  if (untagged.length === 0) {
+    console.log('release=false')
+    process.exit(0)
+  }
+  const pendingPr = pulls.find(
+    (pr) =>
+      pr.merged_at &&
+      pr.base?.ref === 'main' &&
+      isReleaseHead(pr.head?.ref) &&
+      pr.labels?.some((label) => label.name === 'autorelease: pending'),
+  )
+  console.log(
+    [
+      'release=true',
+      `pr=${pendingPr ? pendingPr.number : ''}`,
+      `packages=${JSON.stringify(untagged)}`,
+    ].join('\n'),
+  )
+  process.exit(0)
+}
+
+const candidates = pulls.filter(
+  (pr) =>
+    pr.merged_at &&
+    pr.merge_commit_sha === sha &&
+    pr.base?.ref === 'main' &&
+    isReleaseHead(pr.head?.ref) &&
+    pr.labels?.some((label) => label.name === 'autorelease: pending'),
+)
+
+if (candidates.length > 1) throw new Error('多个发布 PR 指向同一提交')
+
+if (candidates.length === 0) {
+  console.log('release=false')
+  process.exit(0)
+}
+
+const pr = candidates[0]
 const titleMatch =
   /^chore\(main\): release ([a-z0-9-]+) (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
     pr.title ?? '',
@@ -96,7 +147,11 @@ if (titleMatch) {
   selected = [toOutput(target)]
 } else if (prevManifest && typeof prevManifest === 'object') {
   selected = configuredPackages
-    .filter((pkg) => prevManifest[pkg.releasePath] !== pkg.version)
+    .filter(
+      (pkg) =>
+        prevManifest[pkg.releasePath] !== pkg.version ||
+        (existingTags !== null && !existingTags.has(pkg.tag)),
+    )
     .map(toOutput)
   if (selected.length === 0) {
     throw new Error('合并的发布 PR 未变更任何已配置包的版本')
