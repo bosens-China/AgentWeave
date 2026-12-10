@@ -236,7 +236,7 @@ export function layout<S>(state: State<S>, preferred?: string) {
   )
 
   for (const r of state.resources) {
-    const { files, modes, text, ...meta } = r
+    const { files, modes, text, components: _components, ...meta } = r
     checkName(r.id)
     const entry: Entry = { ...meta }
     if (r.kind === 'skill' || r.kind === 'plugin') {

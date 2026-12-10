@@ -19,6 +19,7 @@ import {
   comparableMcpConfig,
   normalizeMcpConfig,
 } from '../adapters/mcp/mcp-format.js'
+import { comparePluginsForRepository } from './plugin-compare.js'
 import { resourceMetadata } from './resource-description.js'
 
 const kinds = ['skill', 'mcp', 'instructions', 'plugin']
@@ -275,10 +276,21 @@ function buildRepositoryComparison(
     }
   }
 
+  const pluginDifference =
+    localResource.kind === 'plugin' && repoResource.kind === 'plugin'
+      ? comparePluginsForRepository(
+          localResource,
+          repoResource,
+          sameContent,
+          resourceKey,
+        )
+      : undefined
+
   return {
     ...(repoVersion && { version: repoVersion }),
     versionRelation,
     ...(envVersionDifferences && { envVersionDifferences }),
+    ...(pluginDifference && { pluginDifference }),
   }
 }
 

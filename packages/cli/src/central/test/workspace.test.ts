@@ -8,6 +8,7 @@ import { parseGithubUrl } from '../github/github.js'
 import { createRepository } from '../index.js'
 import { discoverResources } from '../plugin/plugin-discover.js'
 import { pluginFromFiles } from '../plugin/plugin.js'
+import { compared } from '../resource.js'
 
 const bytes = (text: string) => Buffer.from(text).toString('base64')
 const skillText =
@@ -255,3 +256,99 @@ test.each([false, true])(
     }
   },
 )
+
+test('keeps .agentweave-index.json lean without embedding plugin component binary files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agentweave-lean-index-'))
+  try {
+    const repo = createRepository(root)
+    const bigBinary = Buffer.alloc(64 * 1024, 0xab).toString('base64')
+    const pluginFiles = {
+      'plugin.json': bytes(
+        JSON.stringify({ name: 'heavy-kit', version: '1.0.0' }),
+      ),
+      'skills/audit/SKILL.md': bytes(
+        skillText.replace('name: review', 'name: audit'),
+      ),
+      'skills/audit/bin/tool': bigBinary,
+    }
+    const [discovered] = discoverResources(
+      pluginFiles,
+      {},
+      'heavy-kit',
+      'plugin',
+    )
+    await repo.save(discovered)
+
+    const indexRaw = await readFile(
+      join(root, 'store/.agentweave-index.json'),
+      'utf8',
+    )
+    expect(indexRaw.length).toBeLessThan(4096)
+    expect(indexRaw).not.toContain(bigBinary.slice(0, 64))
+
+    const loaded = await repo.list()
+    expect(loaded).toHaveLength(1)
+    expect(loaded[0].components?.[0]?.files?.['bin/tool']).toBe(bigBinary)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('classifies hooks-only plugin differences against repository as nonCoreOnly', () => {
+  const baseFiles = {
+    'plugin.json': bytes(JSON.stringify({ name: 'kit', version: '1.0.0' })),
+    'skills/review/SKILL.md': bytes(skillText),
+  }
+  const [repoPlugin] = discoverResources(baseFiles, {}, 'kit', 'plugin')
+  const [hooksVariant] = discoverResources(
+    {
+      ...baseFiles,
+      'hooks/hooks.json': bytes('{"hooks":{"preToolUse":[]}}'),
+    },
+    {},
+    'kit',
+    'plugin',
+  )
+  const [coreVariant] = discoverResources(
+    {
+      ...baseFiles,
+      'skills/review/SKILL.md': bytes(skillText + '\nUpdated rule\n'),
+      'hooks/hooks.json': bytes('{"hooks":{"preToolUse":[]}}'),
+    },
+    {},
+    'kit',
+    'plugin',
+  )
+
+  const { candidates } = compared(
+    [
+      {
+        id: 'c-hooks',
+        targetId: 'codex',
+        physicalPath: '/a',
+        resource: hooksVariant,
+      },
+      {
+        id: 'c-core',
+        targetId: 'cursor',
+        physicalPath: '/b',
+        resource: coreVariant,
+      },
+    ],
+    [repoPlugin],
+  )
+
+  expect(candidates[0].conflictWithRepository).toBe(true)
+  expect(candidates[0].repositoryComparison?.pluginDifference).toEqual({
+    nonCoreOnly: true,
+    areas: ['hooks'],
+  })
+
+  expect(candidates[1].conflictWithRepository).toBe(true)
+  expect(
+    candidates[1].repositoryComparison?.pluginDifference?.nonCoreOnly,
+  ).toBe(false)
+  expect(candidates[1].repositoryComparison?.pluginDifference?.areas).toEqual(
+    expect.arrayContaining(['Skills', 'hooks']),
+  )
+})
