@@ -115,16 +115,30 @@ export function GithubSourcesPage({
                     <GithubOutlined />
                   </span>
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium text-sm text-[var(--aw-text)] truncate">
                         {sourceLabel(source)}
                       </span>
+                      {source.sourceMode === 'release' && (
+                        <span className="px-1.5 py-0.5 rounded bg-purple-500/10 text-[11px] text-purple-600 dark:text-purple-400 shrink-0">
+                          Release{source.ref ? ` · ${source.ref}` : ''}
+                        </span>
+                      )}
+                      {source.sourceMode !== 'release' && source.ref && (
+                        <span className="px-1.5 py-0.5 rounded bg-blue-500/10 text-[11px] text-blue-600 dark:text-blue-400 shrink-0">
+                          {source.ref}
+                        </span>
+                      )}
                       <span className="px-1.5 py-0.5 rounded bg-[var(--aw-subtle)] text-[11px] font-mono text-[var(--aw-text-muted)] shrink-0">
-                        {source.revision.slice(0, 8)}
+                        {source.revision.startsWith('release:')
+                          ? source.revision.slice('release:'.length, 24)
+                          : source.revision.slice(0, 8)}
                       </span>
                     </div>
                     <div className="text-xs text-[var(--aw-text-muted)] mt-0.5 truncate">
                       {source.keys.length} 项关联资源 · {source.url}
+                      {source.asset ? ` · ${source.asset}` : ''}
+                      {source.subPath ? ` · /${source.subPath}` : ''}
                     </div>
                   </div>
                 </div>

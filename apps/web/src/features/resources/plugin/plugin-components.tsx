@@ -28,7 +28,7 @@ export function PluginComponents({
   return (
     <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-3">
       {components.length > 0 && (
-        <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
+        <div className="shrink-0 rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
           {components.map((component, index) => (
             <div
               key={resourceKey(component)}
@@ -75,7 +75,7 @@ export function PluginComponents({
       {(agentFiles.length > 0 ||
         ruleFiles.length > 0 ||
         platformOverlays.length > 0) && (
-        <div className="rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
+        <div className="shrink-0 rounded-xl bg-[var(--aw-surface)] border border-solid border-[var(--aw-border)] overflow-hidden">
           {agentFiles.map((filePath, index) => (
             <div
               key={filePath}

@@ -253,7 +253,7 @@ export function PluginDrawer({
           >
             编辑插件 JSON
           </Button>
-          {selectedFile && selectedText !== null && (
+          {tab === 'files' && selectedFile && selectedText !== null && (
             <Button
               disabled={!revision}
               onClick={() => edit(selectedText, selectedFile)}

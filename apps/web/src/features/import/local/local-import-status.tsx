@@ -158,8 +158,14 @@ export function CandidateStatusTags({
       {candidate.conflictWithRepository && repoConflictInfo && (
         <>
           <Tooltip trigger={['hover', 'focus']} title={repoConflictInfo.detail}>
-            <Tag variant="filled" color="orange" tabIndex={0}>
-              与仓库有差异
+            <Tag
+              variant="filled"
+              color={repoConflictInfo.nonCoreOnly ? 'cyan' : 'orange'}
+              tabIndex={0}
+            >
+              {repoConflictInfo.nonCoreOnly
+                ? '非核心差异（可导入）'
+                : '与仓库有差异'}
             </Tag>
           </Tooltip>
           {repoConflictInfo.badge && (
@@ -178,6 +184,18 @@ export function CandidateStatusTags({
           )}
         </>
       )}
+      {candidate.resource.kind === 'plugin' &&
+        Boolean(candidate.resource.unsupported?.length) &&
+        !inRepository && (
+          <Tooltip
+            trigger={['hover', 'focus']}
+            title={`包含 ${candidate.resource.unsupported!.join('、')} 等平台扩展：允许正常导入中央仓库，分发到不支持该能力的平台时会自动跳过并提示。`}
+          >
+            <Tag variant="filled" color="purple" tabIndex={0}>
+              含 {candidate.resource.unsupported!.join(' / ')}
+            </Tag>
+          </Tooltip>
+        )}
       {showNonRepoConflict && (
         <Tooltip trigger={['hover', 'focus']} title={reason}>
           <Tag variant="filled" color="gold" tabIndex={0}>

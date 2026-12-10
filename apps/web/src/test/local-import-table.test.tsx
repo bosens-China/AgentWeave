@@ -332,4 +332,43 @@ describe('本机发现表格合并与默认勾选', () => {
     expect(info.badge?.label).toBe('仓库较新 (v1.3.0 > v1.0.0)')
     expect(info.detail).toContain('不建议用本地旧版覆盖仓库')
   })
+
+  test('仅 hooks 等非核心扩展差异的插件允许直接勾选导入，并给出清晰提示', () => {
+    const hooksOnlyPlugin: ComparedCandidate = {
+      id: 'plugin-hooks-1',
+      targetId: 'codex',
+      physicalPath: '/codex/plugins/kit',
+      status: 'conflict',
+      conflictWithRepository: true,
+      contentHash: 'h-hooks',
+      version: '1.0.0',
+      repositoryComparison: {
+        version: '1.0.0',
+        versionRelation: 'same',
+        pluginDifference: {
+          nonCoreOnly: true,
+          areas: ['hooks'],
+        },
+      },
+      resource: {
+        kind: 'plugin',
+        id: 'kit',
+        name: 'kit',
+        format: 'codex',
+        unsupported: ['hooks'],
+        files: { 'hooks/hooks.json': 'e30=' },
+      },
+    }
+    expect(isRowCheckboxDisabled(hooksOnlyPlugin)).toBe(false)
+
+    const [row] = mergeCandidates([hooksOnlyPlugin], targets)
+    expect(toggleMergedRowSelection(row, [hooksOnlyPlugin], [], true)).toEqual([
+      { id: 'plugin-hooks-1', replace: true },
+    ])
+
+    const info = describeRepositoryConflict(hooksOnlyPlugin)
+    expect(info.nonCoreOnly).toBe(true)
+    expect(info.badge?.label).toBe('仅 hooks 差异')
+    expect(info.detail).toContain('允许直接导入覆盖中央仓库')
+  })
 })

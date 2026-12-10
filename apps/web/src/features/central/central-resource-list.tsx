@@ -15,7 +15,6 @@ import { CentralResourceRow } from './central-resource-row'
 import { useCentralResources } from './use-central-resources'
 
 const KIND_TABS: Array<{ value: ResourceKind; label: string }> = [
-  { value: 'plugin', label: '插件' },
   { value: 'skill', label: 'Skills' },
   { value: 'mcp', label: 'MCP' },
 ]
@@ -101,25 +100,31 @@ export function CentralResourceList({
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <Segmented<ResourceKind>
-            value={kind}
-            onChange={(next) => {
-              setQuery('')
-              exitSelectMode()
-              onKindChange(next)
-            }}
-            options={KIND_TABS.map(({ value, label }) => {
-              const count = kindCounts.get(value) ?? 0
-              return {
-                value,
-                label: count > 0 ? `${label} (${count})` : label,
-              }
-            })}
-          />
+          {kind !== 'plugin' && (
+            <Segmented<ResourceKind>
+              value={kind}
+              onChange={(next) => {
+                setQuery('')
+                exitSelectMode()
+                onKindChange(next)
+              }}
+              options={KIND_TABS.map(({ value, label }) => {
+                const count = kindCounts.get(value) ?? 0
+                return {
+                  value,
+                  label: count > 0 ? `${label} (${count})` : label,
+                }
+              })}
+            />
+          )}
           <Input
             prefix={<SearchOutlined className="text-[var(--aw-text-muted)]" />}
-            placeholder={`搜索 ${kindInfo.label}…`}
-            aria-label={`搜索 ${kindInfo.label}`}
+            placeholder={
+              kind === 'plugin' ? '搜索插件…' : `搜索 ${kindInfo.label}…`
+            }
+            aria-label={
+              kind === 'plugin' ? '搜索插件' : `搜索 ${kindInfo.label}`
+            }
             className="w-56"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -139,7 +144,13 @@ export function CentralResourceList({
             </Button>
           )}
           {kindResources.length > 0 && detectedTargets.length > 0 && (
-            <Tooltip title={`将当前全部 ${kindInfo.label} 同步到已检测平台`}>
+            <Tooltip
+              title={
+                kind === 'plugin'
+                  ? '将当前全部插件同步到已检测平台'
+                  : `将当前全部 ${kindInfo.label} 同步到已检测平台`
+              }
+            >
               <Button
                 icon={<SendOutlined />}
                 onClick={() =>

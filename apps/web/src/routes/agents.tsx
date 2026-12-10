@@ -42,7 +42,7 @@ function AgentRoute() {
               size="small"
               icon={<ArrowLeftOutlined />}
               onClick={() =>
-                void navigate({ to: '/agents', search: { target: '' } })
+                void navigate({ to: '/agents', search: { target: undefined } })
               }
             >
               返回平台列表

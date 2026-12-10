@@ -14,6 +14,7 @@ import { Route as AgentsRouteImport } from './routes/agents'
 import { Route as GithubRouteImport } from './routes/github'
 import { Route as InstructionsRouteImport } from './routes/instructions'
 import { Route as LocalRouteImport } from './routes/local'
+import { Route as PluginsRouteImport } from './routes/plugins'
 import { Route as ResourcesRouteImport } from './routes/resources'
 import { Route as SettingsRouteImport } from './routes/settings'
 
@@ -32,6 +33,9 @@ const InstructionsRoute = InstructionsRouteImport.update({
 const LocalRoute = LocalRouteImport.update({
             id: '/local',path: '/local',getParentRoute: () => rootRouteImport
           }as any)
+const PluginsRoute = PluginsRouteImport.update({
+            id: '/plugins',path: '/plugins',getParentRoute: () => rootRouteImport
+          }as any)
 const ResourcesRoute = ResourcesRouteImport.update({
             id: '/resources',path: '/resources',getParentRoute: () => rootRouteImport
           }as any)
@@ -40,25 +44,25 @@ const SettingsRoute = SettingsRouteImport.update({
           }as any)
 
 export interface FileRoutesByFullPath {
-'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
+'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/plugins': typeof PluginsRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
 }
 export interface FileRoutesByTo {
-'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
+'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/plugins': typeof PluginsRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
 }
 export interface FileRoutesById {
 '__root__': typeof rootRouteImport,
-'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
+'/': typeof IndexRoute,'/agents': typeof AgentsRoute,'/github': typeof GithubRoute,'/instructions': typeof InstructionsRoute,'/local': typeof LocalRoute,'/plugins': typeof PluginsRoute,'/resources': typeof ResourcesRoute,'/settings': typeof SettingsRoute
 }
 export interface FileRouteTypes {
 fileRoutesByFullPath: FileRoutesByFullPath
-fullPaths: '/'|'/agents'|'/github'|'/instructions'|'/local'|'/resources'|'/settings'
+fullPaths: '/'|'/agents'|'/github'|'/instructions'|'/local'|'/plugins'|'/resources'|'/settings'
 fileRoutesByTo: FileRoutesByTo
-to: '/'|'/agents'|'/github'|'/instructions'|'/local'|'/resources'|'/settings'
-id: '__root__'|'/'|'/agents'|'/github'|'/instructions'|'/local'|'/resources'|'/settings'
+to: '/'|'/agents'|'/github'|'/instructions'|'/local'|'/plugins'|'/resources'|'/settings'
+id: '__root__'|'/'|'/agents'|'/github'|'/instructions'|'/local'|'/plugins'|'/resources'|'/settings'
 fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
-IndexRoute: typeof IndexRoute,AgentsRoute: typeof AgentsRoute,GithubRoute: typeof GithubRoute,InstructionsRoute: typeof InstructionsRoute,LocalRoute: typeof LocalRoute,ResourcesRoute: typeof ResourcesRoute,SettingsRoute: typeof SettingsRoute
+IndexRoute: typeof IndexRoute,AgentsRoute: typeof AgentsRoute,GithubRoute: typeof GithubRoute,InstructionsRoute: typeof InstructionsRoute,LocalRoute: typeof LocalRoute,PluginsRoute: typeof PluginsRoute,ResourcesRoute: typeof ResourcesRoute,SettingsRoute: typeof SettingsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -98,6 +102,13 @@ declare module '@tanstack/react-router' {
           preLoaderRoute: typeof LocalRouteImport
           parentRoute: typeof rootRouteImport
         }
+'/plugins': {
+          id: '/plugins'
+          path: '/plugins'
+          fullPath: '/plugins'
+          preLoaderRoute: typeof PluginsRouteImport
+          parentRoute: typeof rootRouteImport
+        }
 '/resources': {
           id: '/resources'
           path: '/resources'
@@ -116,6 +127,6 @@ declare module '@tanstack/react-router' {
 }
 
 const rootRouteChildren: RootRouteChildren = {
-  IndexRoute: IndexRoute,AgentsRoute: AgentsRoute,GithubRoute: GithubRoute,InstructionsRoute: InstructionsRoute,LocalRoute: LocalRoute,ResourcesRoute: ResourcesRoute,SettingsRoute: SettingsRoute
+  IndexRoute: IndexRoute,AgentsRoute: AgentsRoute,GithubRoute: GithubRoute,InstructionsRoute: InstructionsRoute,LocalRoute: LocalRoute,PluginsRoute: PluginsRoute,ResourcesRoute: ResourcesRoute,SettingsRoute: SettingsRoute
 }
 export const routeTree = rootRouteImport._addFileChildren(rootRouteChildren)._addFileTypes<FileRouteTypes>()

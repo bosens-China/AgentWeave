@@ -1,6 +1,7 @@
 import { Tooltip } from 'antd'
 import {
   AppstoreOutlined,
+  BlockOutlined,
   DesktopOutlined,
   FileTextOutlined,
   ScanOutlined,
@@ -59,8 +60,11 @@ export function AppSidebar({
   githubStatus: GithubStatus[]
   onNavigate: (destination: NavDestination) => void
 }) {
-  const resourceCount = (data?.resources ?? []).filter(
-    (resource) => resource.kind !== 'instructions',
+  const pluginCount = (data?.resources ?? []).filter(
+    (resource) => resource.kind === 'plugin',
+  ).length
+  const skillMcpCount = (data?.resources ?? []).filter(
+    (resource) => resource.kind === 'skill' || resource.kind === 'mcp',
   ).length
   const detectedCount = (data?.targets ?? []).filter((t) => t.detected).length
   const hasGithubUpdate = githubStatus.some((row) => row.status === 'update')
@@ -76,9 +80,7 @@ export function AppSidebar({
       <div className="h-14 px-4 flex items-center gap-2.5 shrink-0">
         <button
           type="button"
-          onClick={() =>
-            onNavigate({ to: '/resources', search: { kind: 'plugin' } })
-          }
+          onClick={() => onNavigate({ to: '/plugins' })}
           className="inline-flex items-center gap-2.5 border-0 bg-transparent p-0 cursor-pointer"
         >
           <BrandLogo size={24} />
@@ -90,13 +92,27 @@ export function AppSidebar({
 
       <nav className="flex-1 overflow-y-auto px-2.5 py-2 flex flex-col gap-1">
         <NavButton
+          active={route.section === 'plugins'}
+          icon={<BlockOutlined />}
+          label="插件"
+          trailing={
+            pluginCount > 0 ? (
+              <span className="text-xs text-[var(--aw-text-muted)] tabular-nums">
+                {pluginCount}
+              </span>
+            ) : null
+          }
+          onClick={() => onNavigate({ to: '/plugins' })}
+        />
+
+        <NavButton
           active={route.section === 'resources'}
           icon={<AppstoreOutlined />}
-          label="资源库"
+          label="Skills & MCP"
           trailing={
-            resourceCount > 0 ? (
+            skillMcpCount > 0 ? (
               <span className="text-xs text-[var(--aw-text-muted)] tabular-nums">
-                {resourceCount}
+                {skillMcpCount}
               </span>
             ) : null
           }
@@ -104,7 +120,7 @@ export function AppSidebar({
             onNavigate({
               to: '/resources',
               search: {
-                kind: route.section === 'resources' ? route.kind : 'plugin',
+                kind: route.section === 'resources' ? route.kind : 'skill',
               },
             })
           }
@@ -142,7 +158,9 @@ export function AppSidebar({
               </span>
             ) : null
           }
-          onClick={() => onNavigate({ to: '/agents', search: { target: '' } })}
+          onClick={() =>
+            onNavigate({ to: '/agents', search: { target: undefined } })
+          }
         />
       </nav>
 

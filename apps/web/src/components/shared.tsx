@@ -1,7 +1,5 @@
-import { useState } from 'react'
 import type {
   ComparedCandidate,
-  GithubPreview,
   Resource,
   ResourceKind,
   Selection,
@@ -9,20 +7,16 @@ import type {
 } from '@agentweave/protocol'
 import {
   Alert,
-  App,
   Button,
   Checkbox,
   Empty,
   Collapse,
-  Form,
-  Input,
   List,
-  Modal,
   Tag,
+  Tooltip,
   Typography,
 } from 'antd'
-import { GithubOutlined } from '@ant-design/icons'
-import { decodeFile, errorMessage, request, resourceKey } from '../lib/api'
+import { decodeFile, resourceKey } from '../lib/api'
 import { resourceKinds } from '../lib/resource-kinds'
 
 export function KindIcon({ kind }: { kind: ResourceKind }) {
@@ -186,23 +180,50 @@ export function CandidateSelection({
                       : ''}
                   </span>
                 </span>
+                {candidate.resource.kind === 'plugin' &&
+                  Boolean(candidate.resource.unsupported?.length) && (
+                    <Tooltip
+                      title={`包含 ${candidate.resource.unsupported!.join('、')} 等平台扩展：允许正常导入，分发到不支持该能力的平台时会自动跳过并提示。`}
+                    >
+                      <Tag variant="filled" color="purple" className="m-0!">
+                        含 {candidate.resource.unsupported!.join(' / ')}
+                      </Tag>
+                    </Tooltip>
+                  )}
                 {candidate.conflictWithRepository ? (
-                  <Tag color="orange">
-                    {candidate.repositoryComparison?.versionRelation ===
-                      'local-newer' &&
-                    candidate.version &&
-                    candidate.repositoryComparison.version
-                      ? `覆盖仓库 (${candidate.version} > ${candidate.repositoryComparison.version})`
-                      : candidate.repositoryComparison?.versionRelation ===
-                            'repo-newer' &&
-                          candidate.version &&
-                          candidate.repositoryComparison.version
-                        ? `覆盖仓库 (仓库 ${candidate.repositoryComparison.version})`
-                        : '覆盖中央仓库'}
-                  </Tag>
+                  candidate.repositoryComparison?.pluginDifference
+                    ?.nonCoreOnly ? (
+                    <Tooltip
+                      title={`核心 Skills 与 MCP 一致，仅 ${candidate.repositoryComparison.pluginDifference.areas.join('、')} 存在差异，可直接导入覆盖。`}
+                    >
+                      <Tag variant="filled" color="cyan" className="m-0!">
+                        仅{' '}
+                        {candidate.repositoryComparison.pluginDifference.areas.join(
+                          ' / ',
+                        )}{' '}
+                        差异 · 可覆盖
+                      </Tag>
+                    </Tooltip>
+                  ) : (
+                    <Tag color="orange" className="m-0!">
+                      {candidate.repositoryComparison?.versionRelation ===
+                        'local-newer' &&
+                      candidate.version &&
+                      candidate.repositoryComparison.version
+                        ? `覆盖仓库 (${candidate.version} > ${candidate.repositoryComparison.version})`
+                        : candidate.repositoryComparison?.versionRelation ===
+                              'repo-newer' &&
+                            candidate.version &&
+                            candidate.repositoryComparison.version
+                          ? `覆盖仓库 (仓库 ${candidate.repositoryComparison.version})`
+                          : '覆盖中央仓库'}
+                    </Tag>
+                  )
                 ) : (
                   candidate.status === 'conflict' && (
-                    <Tag color="orange">选择保留此版本</Tag>
+                    <Tag color="orange" className="m-0!">
+                      选择保留此版本
+                    </Tag>
                   )
                 )}
                 {candidate.status === 'same' && (
@@ -247,119 +268,6 @@ function CandidateContent({ resource }: { resource: Resource }) {
         },
       ]}
     />
-  )
-}
-
-function suggestedSelections(candidates: ComparedCandidate[]): Selection[] {
-  const seenKeys = new Set<string>()
-  const result: Selection[] = []
-  for (const candidate of candidates) {
-    const key = resourceKey(candidate.resource)
-    if (seenKeys.has(key)) continue
-    seenKeys.add(key)
-    result.push({
-      id: candidate.id,
-      ...(candidate.conflictWithRepository && { replace: true }),
-    })
-  }
-  return result
-}
-
-export function AddGithubDialog({
-  onClose,
-  onDone,
-}: {
-  onClose: () => void
-  onDone: () => void | Promise<void>
-}) {
-  const { message } = App.useApp()
-  const [url, setUrl] = useState('')
-  const [preview, setPreview] = useState<GithubPreview | null>(null)
-  const [chosen, setChosen] = useState<Selection[]>([])
-  const [loading, setLoading] = useState(false)
-
-  async function advance() {
-    setLoading(true)
-    try {
-      if (!preview) {
-        const result = await request('preview-github', { url: url.trim() })
-        const importable = result.candidates.filter(
-          (item) => item.status !== 'same',
-        )
-        setPreview({ ...result, candidates: importable })
-        setChosen(suggestedSelections(importable))
-        return
-      }
-      await request('add-github', {
-        url: url.trim(),
-        revision: preview.revision,
-        selections: chosen,
-      })
-      onClose()
-      message.success('已将 GitHub 资源导入中央仓库')
-      await onDone()
-    } catch (error) {
-      message.error(errorMessage(error))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  return (
-    <Modal
-      open
-      onCancel={onClose}
-      title="添加 GitHub 仓库"
-      onOk={advance}
-      okText={preview ? `导入 ${chosen.length} 项` : '预览资源'}
-      cancelText="取消"
-      width={610}
-      confirmLoading={loading}
-      closable={!loading}
-      mask={{ closable: !loading }}
-      keyboard={!loading}
-      cancelButtonProps={{ disabled: loading }}
-      okButtonProps={{ disabled: preview ? !chosen.length : !url.trim() }}
-    >
-      <Form layout="vertical" component="div">
-        <Form.Item
-          label={
-            <span>
-              <GithubOutlined /> GitHub 地址
-            </span>
-          }
-          htmlFor="github-url"
-          className="mb-4!"
-        >
-          <Input
-            id="github-url"
-            type="url"
-            placeholder="https://github.com/组织/仓库"
-            value={url}
-            disabled={loading}
-            onChange={(event) => {
-              setUrl(event.target.value)
-              setPreview(null)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !loading && url.trim() && !preview)
-                advance()
-            }}
-          />
-        </Form.Item>
-      </Form>
-      {preview && (
-        <>
-          <Warnings warnings={preview.warnings} />
-          <CandidateSelection
-            candidates={preview.candidates}
-            targets={[]}
-            chosen={chosen}
-            setChosen={setChosen}
-          />
-        </>
-      )}
-    </Modal>
   )
 }
 

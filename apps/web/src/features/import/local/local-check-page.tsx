@@ -391,7 +391,11 @@ export function LocalCheckPage({
               prefix={
                 <SearchOutlined className="text-[var(--aw-text-muted)]" />
               }
-              placeholder={`搜索待导入 ${resourceKinds[activeKind].label}…`}
+              placeholder={
+                activeKind === 'plugin'
+                  ? '搜索待导入插件…'
+                  : `搜索待导入 ${resourceKinds[activeKind].label}…`
+              }
               className="w-56"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
@@ -411,7 +415,9 @@ export function LocalCheckPage({
                 description={
                   query.trim()
                     ? '没有匹配的待导入项'
-                    : `没有新的或变更的 ${resourceKinds[activeKind].label}（已导入且一致的资源自动隐藏）`
+                    : activeKind === 'plugin'
+                      ? '没有新的或变更的插件（已导入且一致的资源自动隐藏）'
+                      : `没有新的或变更的 ${resourceKinds[activeKind].label}（已导入且一致的资源自动隐藏）`
                 }
               />
             </div>

@@ -3,6 +3,7 @@ import { expect, test } from 'vitest'
 import type { Overview, Target, TargetSyncStatus } from '@agentweave/protocol'
 import { AppSidebar } from '../../../components/app-sidebar'
 import { AgentDetailPage } from '../agent/agent-detail-page'
+import { PlatformsPage } from '../platforms-page'
 
 const target: Target = {
   id: 'pi',
@@ -69,7 +70,8 @@ test('an undeliverable resource is separate from pending changes', () => {
       onNavigate={noop}
     />,
   )
-  expect(sidebar).toContain('资源库')
+  expect(sidebar).toContain('插件')
+  expect(sidebar).toContain('Skills &amp; MCP')
   expect(sidebar).toContain('全局规则')
   expect(sidebar).toContain('发现与导入')
   expect(sidebar).toContain('平台')
@@ -94,4 +96,56 @@ test('a partial delivery shows component reasons and no write action', () => {
   expect(markup).toContain('部分交付 (1)')
   expect(markup).toContain('hooks · 目标缺少对应的组件适配')
   expect(markup).not.toMatch(/已全部对齐|分发将覆盖|>分发</)
+})
+
+test('platform overview card excludes global instructions from pending count and distinguishes protected unmanaged plugins', () => {
+  const multiTarget: Target = {
+    id: 'codex',
+    name: 'Codex',
+    builtin: true,
+    detected: true,
+    pluginSupport: 'full',
+    kinds: ['plugin', 'skill', 'mcp', 'instructions'],
+  }
+  const overview: Overview = {
+    ...data,
+    targets: [multiTarget],
+    resources: [
+      { kind: 'plugin', id: 'ponytail', name: 'ponytail' },
+      { kind: 'skill', id: 'alpha', name: 'alpha' },
+      { kind: 'instructions', id: 'agents', name: 'AGENTS.md' },
+    ],
+  }
+  const syncStatus: TargetSyncStatus = {
+    targetId: 'codex',
+    statuses: {
+      'plugin:ponytail': 'error',
+      'skill:alpha': 'missing',
+      'instructions:agents': 'outdated',
+    },
+    protected: [
+      {
+        kind: 'plugin',
+        key: 'plugin:ponytail',
+        name: 'ponytail',
+        path: '/codex/plugins/ponytail',
+        reason: 'protected',
+        management: 'unverified-bundle',
+      },
+    ],
+  }
+  const markup = renderToStaticMarkup(
+    <PlatformsPage
+      data={overview}
+      syncStatuses={[syncStatus]}
+      syncError=""
+      onRetrySync={noop}
+      onPreviewSync={noop}
+      onChanged={async () => undefined}
+    />,
+  )
+  expect(markup).toContain('1 项待同步')
+  expect(markup).toContain('1 项需确认覆盖')
+  expect(markup).not.toContain('2 项待同步')
+  expect(markup).not.toContain('状态异常')
 })

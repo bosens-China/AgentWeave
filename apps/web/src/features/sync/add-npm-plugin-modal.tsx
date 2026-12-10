@@ -1,7 +1,21 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { NpmAdapterSearchItem } from '@agentweave/protocol'
-import { Alert, App, Button, Empty, Input, Modal, Spin, Tag } from 'antd'
-import { CloudDownloadOutlined, SearchOutlined } from '@ant-design/icons'
+import {
+  Alert,
+  App,
+  Button,
+  Empty,
+  Input,
+  Modal,
+  Segmented,
+  Spin,
+  Tag,
+} from 'antd'
+import {
+  CloudDownloadOutlined,
+  FolderOpenOutlined,
+  SearchOutlined,
+} from '@ant-design/icons'
 import { errorMessage, request } from '../../lib/api'
 
 export function AddNpmPluginModal({
@@ -14,6 +28,9 @@ export function AddNpmPluginModal({
   onInstalled: () => Promise<void>
 }) {
   const { message } = App.useApp()
+  const [tab, setTab] = useState<'npm' | 'local'>('npm')
+  const [localPath, setLocalPath] = useState('')
+  const [installingLocal, setInstallingLocal] = useState(false)
   const [query, setQuery] = useState('')
   const [items, setItems] = useState<NpmAdapterSearchItem[]>([])
   const [loading, setLoading] = useState(false)
@@ -79,13 +96,30 @@ export function AddNpmPluginModal({
       const saved = await request('install-npm-adapter', {
         packageName: cleaned,
       })
-      message.success(`已安装平台插件 ${saved.name}`)
+      message.success(`已安装平台适配器 ${saved.name}`)
       await onInstalled()
       await search(query)
     } catch (error) {
       message.error(errorMessage(error))
     } finally {
       setInstallingPkg(null)
+    }
+  }
+
+  async function installLocalAdapter() {
+    const cleaned = localPath.trim()
+    if (!cleaned) return
+    setInstallingLocal(true)
+    try {
+      const saved = await request('install-adapter', { from: cleaned })
+      message.success(`已安装平台适配器 ${saved.name}`)
+      setLocalPath('')
+      await onInstalled()
+      onClose()
+    } catch (error) {
+      message.error(errorMessage(error))
+    } finally {
+      setInstallingLocal(false)
     }
   }
 
@@ -98,98 +132,140 @@ export function AddNpmPluginModal({
   return (
     <Modal
       open={open}
-      title="添加平台插件（npm）"
+      title="添加平台适配器"
       onCancel={onClose}
-      footer={null}
+      footer={<Button onClick={onClose}>关闭</Button>}
       width={560}
       destroyOnHidden
     >
       <div className="flex flex-col gap-3 pt-1">
-        <div className="flex gap-2">
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onPressEnter={() => void search(query)}
-            placeholder="搜索或输入 npm 包名（如 @agentweave/adapter-pi）"
-            prefix={<SearchOutlined />}
-            allowClear
-          />
-          <Button loading={loading} onClick={() => void search(query)}>
-            搜索
-          </Button>
-          {canDirectInstall && (
-            <Button
-              type="primary"
-              icon={<CloudDownloadOutlined />}
-              loading={installingPkg === trimmedQuery}
-              onClick={() => void installPackage(trimmedQuery)}
-            >
-              直接安装
-            </Button>
-          )}
-        </div>
+        <Segmented<'npm' | 'local'>
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'npm', label: 'npm 包安装' },
+            { value: 'local', label: '本地路径安装' },
+          ]}
+        />
 
-        {searchError && <Alert type="warning" showIcon title={searchError} />}
-
-        {loading ? (
-          <div className="py-10 flex justify-center">
-            <Spin />
+        {tab === 'local' ? (
+          <div className="flex flex-col gap-3 pt-1">
+            <div className="text-xs text-[var(--aw-text-muted)]">
+              支持本地 `.ts` / `.js` / `.mjs` 适配器模块或包含 `package.json`
+              的目录路径。
+            </div>
+            <div className="flex gap-2">
+              <Input
+                value={localPath}
+                onChange={(event) => setLocalPath(event.target.value)}
+                onPressEnter={() => void installLocalAdapter()}
+                placeholder="/path/to/my-adapter.ts 或 /path/to/adapter-dir"
+                prefix={<FolderOpenOutlined />}
+                allowClear
+              />
+              <Button
+                type="primary"
+                loading={installingLocal}
+                disabled={!localPath.trim()}
+                onClick={() => void installLocalAdapter()}
+              >
+                安装
+              </Button>
+            </div>
           </div>
-        ) : items.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="未找到匹配的 npm 平台插件"
-          />
         ) : (
-          <div className="flex flex-col gap-2 max-h-[360px] overflow-y-auto pr-0.5">
-            {items.map((item) => {
-              const isOfficial = item.source === 'official'
-              return (
-                <div
-                  key={item.name}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-solid border-[var(--aw-border)] px-3.5 py-2.5"
+          <>
+            <div className="flex gap-2">
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onPressEnter={() => void search(query)}
+                placeholder="搜索或输入 npm 包名（如 @agentweave/adapter-pi）"
+                prefix={<SearchOutlined />}
+                allowClear
+              />
+              <Button loading={loading} onClick={() => void search(query)}>
+                搜索
+              </Button>
+              {canDirectInstall && (
+                <Button
+                  type="primary"
+                  icon={<CloudDownloadOutlined />}
+                  loading={installingPkg === trimmedQuery}
+                  onClick={() => void installPackage(trimmedQuery)}
                 >
-                  <div className="min-w-0 flex flex-col gap-0.5">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-sm font-medium font-mono text-[var(--aw-text)] truncate">
-                        {item.name}
-                      </span>
-                      <Tag
-                        variant="filled"
-                        color={isOfficial ? 'blue' : 'purple'}
-                        className="m-0! text-[11px]"
-                      >
-                        {isOfficial ? '官方' : '社区'}
-                      </Tag>
-                      <Tag className="m-0! text-[11px]">v{item.version}</Tag>
-                      {item.installed && (
-                        <Tag color="green" className="m-0! text-[11px]">
-                          已安装
-                        </Tag>
-                      )}
-                    </div>
-                    {item.description && (
-                      <div className="text-xs text-[var(--aw-text-muted)] truncate">
-                        {item.description}
+                  直接安装
+                </Button>
+              )}
+            </div>
+
+            {searchError && (
+              <Alert type="warning" showIcon title={searchError} />
+            )}
+
+            {loading ? (
+              <div className="py-10 flex justify-center">
+                <Spin />
+              </div>
+            ) : items.length === 0 ? (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="暂无匹配的 npm 平台适配器，可直接输入包名安装或切换到「本地路径安装」"
+              />
+            ) : (
+              <div className="flex flex-col gap-2 max-h-[360px] overflow-y-auto pr-0.5">
+                {items.map((item) => {
+                  const isOfficial = item.source === 'official'
+                  return (
+                    <div
+                      key={item.name}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-solid border-[var(--aw-border)] px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0 flex flex-col gap-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="text-sm font-medium font-mono text-[var(--aw-text)] truncate">
+                            {item.name}
+                          </span>
+                          <Tag
+                            variant="filled"
+                            color={isOfficial ? 'blue' : 'purple'}
+                            className="m-0! text-[11px]"
+                          >
+                            {isOfficial ? '官方' : '社区'}
+                          </Tag>
+                          <Tag className="m-0! text-[11px]">
+                            v{item.version}
+                          </Tag>
+                          {item.installed && (
+                            <Tag color="green" className="m-0! text-[11px]">
+                              已安装
+                            </Tag>
+                          )}
+                        </div>
+                        {item.description && (
+                          <div className="text-xs text-[var(--aw-text-muted)] truncate">
+                            {item.description}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
-                  <Button
-                    size="small"
-                    type={item.installed ? 'default' : 'primary'}
-                    icon={<CloudDownloadOutlined />}
-                    loading={installingPkg === item.name}
-                    disabled={
-                      installingPkg !== null && installingPkg !== item.name
-                    }
-                    onClick={() => void installPackage(item.name)}
-                  >
-                    {item.installed ? '更新' : '安装'}
-                  </Button>
-                </div>
-              )
-            })}
-          </div>
+                      <Button
+                        size="small"
+                        type={item.installed ? 'default' : 'primary'}
+                        icon={<CloudDownloadOutlined />}
+                        loading={installingPkg === item.name}
+                        disabled={
+                          installingPkg !== null && installingPkg !== item.name
+                        }
+                        onClick={() => void installPackage(item.name)}
+                      >
+                        {item.installed ? '更新' : '安装'}
+                      </Button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </>
         )}
       </div>
     </Modal>

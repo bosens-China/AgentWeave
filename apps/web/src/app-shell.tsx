@@ -4,7 +4,8 @@ import { Button, Spin, Tooltip } from 'antd'
 import { SyncOutlined } from '@ant-design/icons'
 import type { Resource, ResourceKind } from '@agentweave/protocol'
 import { AppSidebar } from './components/app-sidebar'
-import { AddGithubDialog, PageFailure } from './components/shared'
+import { PageFailure } from './components/shared'
+import { AddGithubDialog } from './features/github/add-github-dialog'
 import { AppContext } from './lib/app-context'
 import { useAppRoute } from './hooks/use-app-route'
 import { useWorkspaceData } from './hooks/use-workspace-data'
@@ -85,17 +86,19 @@ export function AppShell({
   }
 
   const pageTitle =
-    route.section === 'resources'
-      ? `资源库 · ${resourceKinds[route.kind].label}`
-      : route.section === 'instructions'
-        ? '全局规则'
-        : route.section === 'agent'
-          ? '平台与插件'
-          : route.section === 'github'
-            ? '发现与导入 · GitHub 来源'
-            : route.section === 'settings'
-              ? '设置'
-              : '发现与导入 · 本机发现'
+    route.section === 'plugins'
+      ? '插件'
+      : route.section === 'resources'
+        ? `Skills & MCP · ${resourceKinds[route.kind].label}`
+        : route.section === 'instructions'
+          ? '全局规则'
+          : route.section === 'agent'
+            ? '平台与适配器'
+            : route.section === 'github'
+              ? '发现与导入 · GitHub 来源'
+              : route.section === 'settings'
+                ? '设置'
+                : '发现与导入 · 本机发现'
 
   return (
     <div className="flex min-h-screen bg-[var(--aw-bg)] text-[var(--aw-text)]">

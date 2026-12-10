@@ -6,7 +6,7 @@ import type {
   Target,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import { App, Button, Popconfirm, Tag } from 'antd'
+import { Alert, App, Button, Popconfirm, Tag } from 'antd'
 import {
   DeleteOutlined,
   DesktopOutlined,
@@ -24,6 +24,15 @@ const KIND_LABELS: Record<ResourceKind, string> = {
   skill: 'Skills',
   mcp: 'MCP',
   instructions: '全局规则',
+}
+
+const PLUGIN_SUPPORT_META: Record<
+  NonNullable<Target['pluginSupport']>,
+  { label: string; color: string }
+> = {
+  full: { label: '原生插件', color: 'cyan' },
+  partial: { label: '部分插件', color: 'geekblue' },
+  none: { label: '拆包复用', color: 'default' },
 }
 
 function capabilityKinds(target: Target): ResourceKind[] {
@@ -60,7 +69,7 @@ export function PlatformsPage({
     setRemovingId(target.id)
     try {
       await request('delete-adapter', { id: target.id })
-      message.success(`已移除平台插件 ${target.name}`)
+      message.success(`已移除平台适配器 ${target.name}`)
       await onChanged()
     } catch (error) {
       message.error(errorMessage(error))
@@ -79,6 +88,24 @@ export function PlatformsPage({
         />
       )}
 
+      {(data.adapterDiagnostics ?? []).length > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          title="部分外部平台适配器加载失败"
+          description={
+            <div className="flex flex-col gap-1 text-xs">
+              {(data.adapterDiagnostics ?? []).map((item) => (
+                <div key={`${item.source}:${item.id}`}>
+                  <strong className="font-mono">{item.source}</strong>：
+                  {item.error}
+                </div>
+              ))}
+            </div>
+          }
+        />
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-[var(--aw-text-muted)]">
           已接入 {data.targets.length} 个平台（
@@ -89,7 +116,7 @@ export function PlatformsPage({
           icon={<PlusOutlined />}
           onClick={() => setAddOpen(true)}
         >
-          添加平台插件
+          添加平台适配器
         </Button>
       </div>
 
@@ -97,18 +124,41 @@ export function PlatformsPage({
         {data.targets.map((target) => {
           const statusEntry = syncByTarget.get(target.id)
           const supportedKinds = capabilityKinds(target)
+          const managedKinds: ResourceKind[] = supportedKinds.filter(
+            (kind) => kind !== 'instructions',
+          )
           const targetResources = data.resources.filter((resource) =>
-            supportedKinds.includes(resource.kind),
+            managedKinds.includes(resource.kind),
           )
-          const statuses = targetResources.map(
-            (resource) => statusEntry?.statuses[resourceKey(resource)],
+          const protectedKeys = new Set(
+            (statusEntry?.protected ?? []).map((item) => item.key),
           )
-          const pendingCount = statuses.filter(isPendingStatus).length
-          const extrasCount = (statusEntry?.extras ?? []).filter((item) =>
-            supportedKinds.includes(item.kind),
+          const isProtectedKey = (key: string) =>
+            protectedKeys.has(key) ||
+            Boolean(
+              statusEntry?.details?.[key]?.componentIssues?.some(
+                (issue) => issue.reason === '保留现有安装',
+              ),
+            ) ||
+            Boolean(statusEntry?.errors?.[key]?.includes('保留原版'))
+          const statuses = targetResources.map((resource) => ({
+            key: resourceKey(resource),
+            status: statusEntry?.statuses[resourceKey(resource)],
+          }))
+          const pendingCount = statuses.filter(({ status }) =>
+            isPendingStatus(status),
           ).length
-          const hasError =
-            Boolean(statusEntry?.error) || statuses.includes('error')
+          const extrasCount = (statusEntry?.extras ?? []).filter((item) =>
+            managedKinds.includes(item.kind),
+          ).length
+          const hasHardError =
+            Boolean(statusEntry?.error) ||
+            statuses.some(
+              ({ key, status }) => status === 'error' && !isProtectedKey(key),
+            )
+          const protectedCount = statuses.filter(
+            ({ key, status }) => status === 'error' && isProtectedKey(key),
+          ).length
           const needsAction = pendingCount + extrasCount > 0
 
           return (
@@ -140,6 +190,17 @@ export function PlatformsPage({
                       >
                         {target.detected ? '已检测' : '未安装'}
                       </Tag>
+                      {target.pluginSupport && (
+                        <Tag
+                          variant="filled"
+                          color={
+                            PLUGIN_SUPPORT_META[target.pluginSupport].color
+                          }
+                          className="m-0! text-[11px]"
+                        >
+                          {PLUGIN_SUPPORT_META[target.pluginSupport].label}
+                        </Tag>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
                       {supportedKinds.map((kind) => (
@@ -175,12 +236,15 @@ export function PlatformsPage({
                 <span className="text-xs text-[var(--aw-text-muted)] truncate">
                   {!target.detected
                     ? '本机未检测到该平台'
-                    : hasError
-                      ? '部分资源状态异常（点击详情查看）'
-                      : needsAction
+                    : hasHardError
+                      ? '部分资源无法分发（点击详情查看）'
+                      : needsAction || protectedCount > 0
                         ? [
                             pendingCount > 0 ? `${pendingCount} 项待同步` : '',
                             extrasCount > 0 ? `${extrasCount} 项多余` : '',
+                            protectedCount > 0
+                              ? `${protectedCount} 项需确认覆盖`
+                              : '',
                           ]
                             .filter(Boolean)
                             .join(' · ')
@@ -191,7 +255,7 @@ export function PlatformsPage({
                 <div className="flex items-center gap-1.5 shrink-0">
                   {!target.builtin && (
                     <Popconfirm
-                      title={`移除平台插件 ${target.name}？`}
+                      title={`移除平台适配器 ${target.name}？`}
                       okText="移除"
                       cancelText="取消"
                       onConfirm={() => void handleRemove(target)}
@@ -213,13 +277,13 @@ export function PlatformsPage({
                     icon={<SendOutlined />}
                     disabled={
                       !target.detected ||
-                      !supportedKinds.length ||
-                      (data.resources.length === 0 && extrasCount === 0)
+                      !managedKinds.length ||
+                      (targetResources.length === 0 && extrasCount === 0)
                     }
                     onClick={() =>
                       onPreviewSync({
                         targetId: target.id,
-                        kinds: supportedKinds,
+                        kinds: managedKinds,
                         mode: 'reconcile',
                       })
                     }

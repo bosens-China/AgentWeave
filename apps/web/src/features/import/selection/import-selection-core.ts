@@ -190,5 +190,9 @@ export function toggleLocalSelection(
 }
 
 export function isRowCheckboxDisabled(candidate: ComparedCandidate) {
-  return isInRepository(candidate) || Boolean(candidate.conflictWithRepository)
+  if (isInRepository(candidate)) return true
+  if (candidate.conflictWithRepository) {
+    return !candidate.repositoryComparison?.pluginDifference?.nonCoreOnly
+  }
+  return false
 }

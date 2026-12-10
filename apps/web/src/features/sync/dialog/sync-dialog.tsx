@@ -132,17 +132,7 @@ export function SyncDialog({
             const showCleanShared = Boolean(
               plan?.sharedCleanupPaths?.length || decision.cleanShared,
             )
-            const showCleanDuplicates = Boolean(
-              plan?.notices?.some(
-                (n) =>
-                  n.reason === 'providedByPlugin' &&
-                  n.path &&
-                  (!n.retained ||
-                    (n.retained === 'shared' && n.affectedTargets?.length)),
-              ) || decision.cleanDuplicates,
-            )
-            if (!showCleanShared && !showCleanDuplicates && !choices.length)
-              return null
+            if (!showCleanShared && !choices.length) return null
             return (
               <div key={targetId} className="flex flex-col gap-1">
                 {showCleanShared && (
@@ -151,16 +141,6 @@ export function SyncDialog({
                     onChange={(e) => update({ cleanShared: e.target.checked })}
                   >
                     {targetName} · 清理预览中的共享资源
-                  </Checkbox>
-                )}
-                {showCleanDuplicates && (
-                  <Checkbox
-                    checked={!!decision.cleanDuplicates}
-                    onChange={(e) =>
-                      update({ cleanDuplicates: e.target.checked })
-                    }
-                  >
-                    {targetName} · 清理插件已提供的相同独立副本
                   </Checkbox>
                 )}
                 {choices.map((key) => (

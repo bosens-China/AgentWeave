@@ -147,10 +147,14 @@ export function LocalCandidateGroups({
                         <Tooltip title={conflictInfo?.detail}>
                           <Tag
                             variant="filled"
-                            color="orange"
+                            color={
+                              conflictInfo?.nonCoreOnly ? 'cyan' : 'orange'
+                            }
                             className="m-0! text-[11px]"
                           >
-                            有变更 · 覆盖仓库
+                            {conflictInfo?.nonCoreOnly
+                              ? '非核心差异 · 允许导入'
+                              : '有变更 · 覆盖仓库'}
                           </Tag>
                         </Tooltip>
                         {conflictInfo?.badge && (
@@ -174,6 +178,20 @@ export function LocalCandidateGroups({
                         新增
                       </Tag>
                     )}
+                    {active.resource.kind === 'plugin' &&
+                      Boolean(active.resource.unsupported?.length) && (
+                        <Tooltip
+                          title={`包含 ${active.resource.unsupported!.join('、')} 等平台扩展：允许正常导入中央仓库，分发到不支持该能力的平台时会自动跳过并提示。`}
+                        >
+                          <Tag
+                            variant="filled"
+                            color="purple"
+                            className="m-0! text-[11px]"
+                          >
+                            含 {active.resource.unsupported!.join(' / ')}
+                          </Tag>
+                        </Tooltip>
+                      )}
                     {hasMultiple && (
                       <Tag
                         variant="filled"

@@ -214,19 +214,36 @@ export function ImportSourceDrawer({
         </div>
       }
     >
-      {activeCandidate?.conflictWithRepository && (
-        <Alert
-          className="mb-3"
-          showIcon
-          type="warning"
-          title={
-            describeRepositoryConflict(activeCandidate).badge
-              ? `与中央仓库存在差异 · ${describeRepositoryConflict(activeCandidate).badge!.label}`
-              : '与中央仓库存在差异'
-          }
-          description={describeRepositoryConflict(activeCandidate).detail}
-        />
-      )}
+      {activeCandidate?.conflictWithRepository &&
+        (() => {
+          const info = describeRepositoryConflict(activeCandidate)
+          return (
+            <Alert
+              className="mb-3"
+              showIcon
+              type={info.nonCoreOnly ? 'info' : 'warning'}
+              title={
+                info.nonCoreOnly
+                  ? `核心能力一致 · ${info.badge?.label ?? '仅扩展差异'}`
+                  : info.badge
+                    ? `与中央仓库存在差异 · ${info.badge.label}`
+                    : '与中央仓库存在差异'
+              }
+              description={info.detail}
+            />
+          )
+        })()}
+      {activeCandidate?.resource.kind === 'plugin' &&
+        Boolean(activeCandidate.resource.unsupported?.length) &&
+        !activeCandidate.conflictWithRepository && (
+          <Alert
+            className="mb-3"
+            showIcon
+            type="info"
+            title={`包含平台扩展：${activeCandidate.resource.unsupported!.join('、')}`}
+            description="允许正常导入中央仓库。分发到不支持这些扩展的平台时，会自动保留并分发核心 Skills / MCP，其余扩展自动跳过并提示。"
+          />
+        )}
       {activeIssue && (
         <Alert
           className="mb-3"

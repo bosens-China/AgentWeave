@@ -161,9 +161,12 @@ export function LocalImportList({
                 </Tooltip>
               )
             }
-            if (row.item.conflictWithRepository) {
+            if (
+              row.item.conflictWithRepository &&
+              isRowCheckboxDisabled(row.item)
+            ) {
               return (
-                <Tooltip title="与中央仓库存在差异，不支持直接勾选；请点击「审阅」查看差异并决定是否覆盖">
+                <Tooltip title="与中央仓库存在核心差异，不支持直接勾选；请点击「审阅」查看差异并决定是否覆盖">
                   <span>{originNode}</span>
                 </Tooltip>
               )
