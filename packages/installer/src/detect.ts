@@ -2,7 +2,15 @@ import type { BuildTargetInstallPlan } from '@agentweave/protocol'
 import { constants } from 'node:fs'
 import { access, lstat, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import {
+  delimiter,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from 'node:path'
 
 async function pathExists(targetPath: string): Promise<boolean> {
   try {
@@ -197,6 +205,86 @@ export async function resolveSafeHomePath(
   return resolved
 }
 
+/**
+ * Safely resolve a relative path strictly inside `baseRoot` (used when
+ * `CODEX_HOME` / `CLAUDE_CONFIG_DIR` points outside `$HOME`).
+ */
+export async function resolveSafeTargetPath(
+  baseRoot: string,
+  relPath: string,
+  label: string,
+): Promise<string> {
+  const absBase = resolve(baseRoot)
+  if (absBase === parse(absBase).root) {
+    throw new Error(`${label} 的目标根目录不能为文件系统根目录：${baseRoot}`)
+  }
+  const resolved = resolveSafeSubpath(absBase, relPath, label)
+  const rel = relative(absBase, resolved)
+  if (!rel || rel === '.' || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error(`${label} 不能指向目标根目录之外或目录本身：${relPath}`)
+  }
+
+  let baseInfo
+  try {
+    baseInfo = await lstat(absBase)
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 'ENOENT'
+    ) {
+      return resolved
+    }
+    throw error
+  }
+  if (baseInfo.isSymbolicLink()) {
+    throw new Error(`${label} 的目标根目录不能是符号链接：${absBase}`)
+  }
+  if (!baseInfo.isDirectory()) {
+    throw new Error(`${label} 的目标根目录不是目录：${absBase}`)
+  }
+
+  const canonicalBase = await realpath(absBase)
+  let current = absBase
+  for (const part of rel.split(sep)) {
+    current = join(current, part)
+    let info
+    try {
+      info = await lstat(current)
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      ) {
+        break
+      }
+      throw error
+    }
+    if (info.isSymbolicLink()) {
+      const target = await realpath(current).catch((cause: unknown) => {
+        throw new Error(label + ' 无法解析符号链接：' + current, { cause })
+      })
+      const linkRelative = relative(canonicalBase, target)
+      if (
+        linkRelative === '..' ||
+        linkRelative.startsWith('..' + sep) ||
+        isAbsolute(linkRelative) ||
+        (!linkRelative && current === resolved)
+      ) {
+        throw new Error(label + ' 符号链接超出目标目录边界：' + current)
+      }
+      info = await stat(current)
+    }
+    if (current !== resolved && !info.isDirectory()) {
+      throw new Error(label + ' 的父路径不是目录：' + current)
+    }
+  }
+  return resolved
+}
+
 export async function detectInstalledTarget(
   targetId: string,
   plan: BuildTargetInstallPlan | undefined,
@@ -227,6 +315,11 @@ export async function detectInstalledTarget(
         }
       }
     }
+  }
+
+  if (targetId === 'codex' || targetId === 'claude') {
+    const builtinRoot = await resolveBuiltinTargetRoot(targetId, absHome)
+    if (await pathExists(builtinRoot)) return true
   }
 
   const candidates = plan?.detectPaths?.length

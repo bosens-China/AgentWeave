@@ -4,7 +4,11 @@ import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { installFromBuildManifest, runInstallerCli } from '../index.js'
+import {
+  installFromBuildManifest,
+  loadBuildArtifacts,
+  runInstallerCli,
+} from '../index.js'
 import {
   makeTempDir,
   createAndBuildPluginRepo,
@@ -290,5 +294,118 @@ describe('@agentweave/install standalone build-artifact installer', () => {
         home,
       }),
     ).rejects.toThrow('主目录')
+
+    await expect(loadBuildArtifacts(repo, 'C:\\outside')).rejects.toThrow(
+      '--dir',
+    )
+  })
+
+  it('filters --plugin before deduplicating targets and aggregates supported targets in multi-plugin manifests', async () => {
+    const dir = await makeTempDir()
+    const buildDir = join(dir, 'multi-dist')
+    const home = join(dir, 'home')
+    await mkdir(join(home, '.cursor'), { recursive: true })
+    await mkdir(join(home, '.pi/agent'), { recursive: true })
+
+    await mkdir(join(buildDir, 'alpha/cursor'), { recursive: true })
+    await writeFile(join(buildDir, 'alpha/cursor/a.txt'), 'alpha-cursor')
+    await mkdir(join(buildDir, 'beta/cursor'), { recursive: true })
+    await writeFile(join(buildDir, 'beta/cursor/b.txt'), 'beta-cursor')
+    await mkdir(join(buildDir, 'beta/pi'), { recursive: true })
+    await writeFile(join(buildDir, 'beta/pi/p.txt'), 'beta-pi')
+
+    const manifest: BuildManifest = {
+      version: 2,
+      pluginName: 'alpha',
+      plugins: ['alpha', 'beta'],
+      sourceDir: 'agentweave',
+      outDir: 'dist',
+      targets: [
+        {
+          targetId: 'cursor',
+          pluginName: 'alpha',
+          dir: 'alpha/cursor',
+          files: 1,
+          warnings: [],
+          install: {
+            targetName: 'Cursor',
+            method: 'package',
+            supported: true,
+            detectPaths: ['~/.cursor'],
+            steps: [{ type: 'copy-dir', to: '~/.cursor/plugins/local/alpha' }],
+          },
+        },
+        {
+          // alpha does NOT support pi, while beta DOES support pi
+          targetId: 'pi',
+          pluginName: 'alpha',
+          dir: 'alpha/cursor',
+          files: 1,
+          warnings: [],
+          install: {
+            targetName: 'Pi',
+            method: 'unsupported',
+            supported: false,
+            detectPaths: ['~/.pi/agent'],
+            unsupportedReason: 'alpha 无 Pi 产物',
+            steps: [],
+          },
+        },
+        {
+          targetId: 'cursor',
+          pluginName: 'beta',
+          dir: 'beta/cursor',
+          files: 1,
+          warnings: [],
+          install: {
+            targetName: 'Cursor',
+            method: 'package',
+            supported: true,
+            detectPaths: ['~/.cursor'],
+            steps: [{ type: 'copy-dir', to: '~/.cursor/plugins/local/beta' }],
+          },
+        },
+        {
+          targetId: 'pi',
+          pluginName: 'beta',
+          dir: 'beta/pi',
+          files: 1,
+          warnings: [],
+          install: {
+            targetName: 'Pi',
+            method: 'partial',
+            supported: true,
+            detectPaths: ['~/.pi/agent'],
+            steps: [
+              { type: 'copy-dir', to: '~/.pi/agent/agentweave-packages/beta' },
+            ],
+          },
+        },
+      ],
+    }
+    await writeFile(
+      join(buildDir, BUILD_MANIFEST_FILE),
+      JSON.stringify(manifest, null, 2),
+    )
+
+    // 1. `--all` across both plugins aggregates `pi` as supported (from beta) and skips alpha's unsupported `pi` entry cleanly
+    const allRes = await runInstallerCli({
+      argv: [buildDir, '--all', '--yes'],
+      home,
+      interactive: false,
+    })
+    expect(
+      allRes?.results.map((r) => `${r.pluginName}:${r.targetId}`).sort(),
+    ).toEqual(['alpha:cursor', 'beta:cursor', 'beta:pi'])
+
+    // 2. `--plugin alpha --all` filters to alpha BEFORE building targets, so `pi` (unsupported for alpha) is not selected
+    const alphaOnly = await runInstallerCli({
+      argv: [buildDir, '--plugin', 'alpha', '--all', '--dry-run'],
+      home,
+      interactive: false,
+    })
+    expect(
+      alphaOnly?.results.map((r) => `${r.pluginName}:${r.targetId}`),
+    ).toEqual(['alpha:cursor'])
   })
 })

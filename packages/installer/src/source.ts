@@ -202,7 +202,7 @@ export async function acquireInstallSource(
   if (options.ref?.trim()) {
     gitArgs.push('--branch', options.ref.trim())
   }
-  gitArgs.push(repoUrl, cloneDir)
+  gitArgs.push('--', repoUrl, cloneDir)
 
   try {
     await exec('git', gitArgs, {
@@ -311,7 +311,11 @@ export async function loadBuildArtifacts(
 
   if (subDir?.trim()) {
     const cleaned = subDir.trim().replace(/\\/g, '/')
-    if (cleaned.startsWith('/') || cleaned.split('/').includes('..')) {
+    if (
+      cleaned.startsWith('/') ||
+      /^[A-Za-z]:/u.test(cleaned) ||
+      cleaned.split('/').includes('..')
+    ) {
       throw new Error(`--dir 必须是仓库内的安全相对路径：${subDir}`)
     }
     const candidate =

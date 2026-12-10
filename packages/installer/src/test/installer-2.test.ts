@@ -6,11 +6,14 @@ import {
   readFile,
   rm,
   stat,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runInstallerCli } from '../index.js'
+import { executeNativeCliStep } from '../native-install.js'
 import { makeTempDir, createAndBuildPluginRepo } from './installer-fixture.js'
 
 describe('@agentweave/install standalone build-artifact installer', () => {
@@ -329,4 +332,51 @@ if (args[0] === 'plugin' && args[1] === 'marketplace' && args[2] === 'add') {
       stat(join(home, '.cursor/plugins/local/demo-kit')),
     ).rejects.toMatchObject({ code: 'ENOENT' })
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'supports CODEX_HOME outside $HOME while still blocking symlink escapes inside it',
+    async () => {
+      const dir = await makeTempDir()
+      const builtDir = join(dir, 'built-codex')
+      await mkdir(join(builtDir, '.codex-plugin'), { recursive: true })
+      await writeFile(
+        join(builtDir, '.codex-plugin/plugin.json'),
+        JSON.stringify({ name: 'ext-kit', version: '1.0.0' }),
+      )
+
+      const customCodexHome = join(dir, 'custom-codex-home')
+      await mkdir(customCodexHome, { recursive: true })
+
+      const prevCodexHome = process.env.CODEX_HOME
+      process.env.CODEX_HOME = customCodexHome
+      try {
+        const dry = await executeNativeCliStep({
+          cli: 'codex',
+          home: homedir(),
+          pluginName: 'ext-kit',
+          builtDir,
+          dryRun: true,
+        })
+        expect(dry.paths).toHaveLength(1)
+        expect(dry.paths[0].startsWith(customCodexHome)).toBe(true)
+
+        // A symlink inside customCodexHome escaping outside customCodexHome must be blocked
+        const outside = join(dir, 'outside-codex')
+        await mkdir(outside, { recursive: true })
+        await symlink(outside, join(customCodexHome, 'plugins'), 'dir')
+        await expect(
+          executeNativeCliStep({
+            cli: 'codex',
+            home: homedir(),
+            pluginName: 'ext-kit',
+            builtDir,
+            dryRun: true,
+          }),
+        ).rejects.toThrow('符号链接')
+      } finally {
+        if (prevCodexHome === undefined) delete process.env.CODEX_HOME
+        else process.env.CODEX_HOME = prevCodexHome
+      }
+    },
+  )
 })

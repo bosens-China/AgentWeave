@@ -215,6 +215,11 @@ export async function installFromBuildManifest(
 
   const results: InstalledTargetOutcome[] = []
   const installedPlugins = new Set<string>()
+  const supportedTargetIds = new Set(
+    matchedSummaries
+      .filter((entry) => entry.install?.supported === true)
+      .map((entry) => entry.targetId),
+  )
 
   for (const entry of matchedSummaries) {
     const pluginName = entry.pluginName ?? options.manifest.pluginName
@@ -225,6 +230,9 @@ export async function installFromBuildManifest(
       )
     }
     if (!plan.supported) {
+      if (supportedTargetIds.has(entry.targetId)) {
+        continue
+      }
       throw new Error(
         `目标「${plan.targetName} (${entry.targetId})」不支持独立安装器消费：${plan.unsupportedReason ?? '未提供声明式安装步骤'}`,
       )

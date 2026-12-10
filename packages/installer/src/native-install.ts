@@ -1,11 +1,12 @@
 import { execFile } from 'node:child_process'
 import { readdir, readFile, rm, rmdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import {
   findExecutable,
   resolveBuiltinTargetRoot,
   resolveSafeHomePath,
+  resolveSafeTargetPath,
 } from './detect.js'
 import { isRecord, readJsonObjectOrEmpty } from './json.js'
 import { hashSnapshot, readLocalTreeSafe, writeTreeFiles } from './snapshot.js'
@@ -119,6 +120,39 @@ async function removeDirIfEmpty(dirPath: string): Promise<void> {
   }
 }
 
+function isInsideHome(home: string, targetRoot: string): boolean {
+  const rel = relative(resolve(home), resolve(targetRoot))
+  return Boolean(
+    rel && rel !== '.' && !rel.startsWith('..') && !isAbsolute(rel),
+  )
+}
+
+async function resolveSafeMarketRoot(
+  home: string,
+  targetRoot: string,
+  market: string,
+  pluginName: string,
+  label: string,
+): Promise<string> {
+  if (
+    !/^[A-Za-z0-9._-]+$/u.test(pluginName) ||
+    pluginName === '.' ||
+    pluginName === '..'
+  ) {
+    throw new Error(`插件名称包含非法路径字符：${pluginName}`)
+  }
+  const relMarket = join('plugins/agentweave-marketplaces', market)
+  if (isInsideHome(home, targetRoot)) {
+    return resolveSafeHomePath(
+      home,
+      join(targetRoot, relMarket),
+      pluginName,
+      label,
+    )
+  }
+  return resolveSafeTargetPath(targetRoot, relMarket, label)
+}
+
 export async function executeNativeCliStep(options: {
   cli: 'codex' | 'claude'
   home: string
@@ -132,9 +166,10 @@ export async function executeNativeCliStep(options: {
   const snapshot = await readLocalTreeSafe(builtDir)
   const binary = await findExecutable([cli], home)
   const market = `agentweave-${pluginName.toLowerCase().slice(0, 36)}-${hashSnapshot(snapshot).slice(0, 16)}`
-  const marketRoot = await resolveSafeHomePath(
+  const marketRoot = await resolveSafeMarketRoot(
     home,
-    join(targetRoot, 'plugins/agentweave-marketplaces', market),
+    targetRoot,
+    market,
     pluginName,
     'native-cli.marketplace',
   )
@@ -292,9 +327,10 @@ export async function executeNativeCliStep(options: {
   }
   for (const oldMarket of marketsToClean) {
     await removeMarketplace(oldMarket).catch(() => {})
-    const oldMarketDir = await resolveSafeHomePath(
+    const oldMarketDir = await resolveSafeMarketRoot(
       home,
-      join(targetRoot, 'plugins/agentweave-marketplaces', oldMarket),
+      targetRoot,
+      oldMarket,
       pluginName,
       'native-cli.cleanup-marketplace',
     )

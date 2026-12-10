@@ -19,6 +19,7 @@ const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
 
 type GitHubReleaseAsset = {
   name: string
+  url?: string
   browser_download_url: string
 }
 
@@ -138,6 +139,7 @@ async function extractBufferToTempDir(
 
 export async function acquireArchiveUrlSource(options: {
   url: string
+  headers?: Record<string, string>
   fetchImpl?: typeof fetch
 }): Promise<ResolvedSourceRoot> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch
@@ -146,7 +148,7 @@ export async function acquireArchiveUrlSource(options: {
     response = await fetchFn(options.url, {
       redirect: 'follow',
       signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-      headers: { 'User-Agent': 'agentweave-install' },
+      headers: { 'User-Agent': 'agentweave-install', ...options.headers },
     })
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
@@ -230,10 +232,15 @@ async function fetchReleaseAssetsFromApi(options: {
       typeof (item as Record<string, unknown>).name === 'string' &&
       typeof (item as Record<string, unknown>).browser_download_url === 'string'
     ) {
+      const record = item as {
+        name: string
+        url?: unknown
+        browser_download_url: string
+      }
       assets.push({
-        name: (item as { name: string }).name,
-        browser_download_url: (item as { browser_download_url: string })
-          .browser_download_url,
+        name: record.name,
+        ...(typeof record.url === 'string' && { url: record.url }),
+        browser_download_url: record.browser_download_url,
       })
     }
   }
@@ -294,7 +301,9 @@ export async function acquireGitHubReleaseSource(options: {
     return null
   }
 
-  if (requestedAsset) {
+  const token = getGitHubAuthToken()
+
+  if (requestedAsset && (!token || directResponse.status !== 404)) {
     const refLabel = options.ref?.trim() || 'latest'
     throw new Error(
       `在 GitHub Release（${options.owner}/${options.repo} @ ${refLabel}）中未找到指定资产「${requestedAsset}」（HTTP ${directResponse.status}）`,
@@ -307,59 +316,77 @@ export async function acquireGitHubReleaseSource(options: {
     )
   }
 
-  // Step 2: Explicit --release missed default filename; inspect release assets via API.
+  // Step 2: Explicit --release missed default filename (or private repo with token); inspect release assets via API.
   const { tagName, assets } = await fetchReleaseAssetsFromApi({
     owner: options.owner,
     repo: options.repo,
     ref: options.ref,
     fetchImpl: fetchFn,
   })
-  const matched = assets.filter((item) => isAgentWeaveReleaseAsset(item.name))
   const releaseLabel = `${options.owner}/${options.repo}@${tagName ?? options.ref?.trim() ?? 'latest'}`
 
-  if (!matched.length) {
-    const refHint = options.ref?.trim()
-      ? ''
-      : '；若仓库最新 Release 非插件包，请使用 --release --ref <tag> 指定版本'
-    throw new Error(
-      `GitHub Release（${releaseLabel}）下未找到符合协议的 AgentWeave 产物包（期望文件名：${RELEASE_BUNDLE_FILE} 或 *${RELEASE_BUNDLE_SUFFIX}）${refHint}`,
-    )
-  }
-
-  let chosen = matched[0]
-  if (matched.length > 1) {
-    if (options.interactive && options.prompt) {
-      const log = options.log ?? ((line: string) => console.log(line))
-      log(`发现多个 AgentWeave Release 产物包（${releaseLabel}）：`)
-      matched.forEach((item, index) => {
-        log(`  ${index + 1}. ${item.name}`)
-      })
-      const answer = (
-        await options.prompt('输入要安装的资产序号或文件名（回车取消）：')
-      ).trim()
-      if (!answer) {
-        throw new Error('已取消安装。')
-      }
-      const num = Number(answer)
-      const byIndex =
-        Number.isInteger(num) && num >= 1 && num <= matched.length
-          ? matched[num - 1]
-          : undefined
-      const byName = matched.find((item) => item.name === answer)
-      if (!byIndex && !byName) {
-        throw new Error(`无效的 Release 资产选项：${answer}`)
-      }
-      chosen = byIndex ?? byName!
-    } else {
-      const names = matched.map((item) => item.name).join('、')
+  let chosen: GitHubReleaseAsset
+  if (requestedAsset) {
+    const exact = assets.find((item) => item.name === requestedAsset)
+    if (!exact) {
       throw new Error(
-        `GitHub Release（${releaseLabel}）包含多个 AgentWeave 产物包（${names}），请使用 --asset <文件名> 明确指定`,
+        `在 GitHub Release（${releaseLabel}）中未找到指定资产「${requestedAsset}」`,
       )
+    }
+    chosen = exact
+  } else {
+    const matched = assets.filter((item) => isAgentWeaveReleaseAsset(item.name))
+    if (!matched.length) {
+      const refHint = options.ref?.trim()
+        ? ''
+        : '；若仓库最新 Release 非插件包，请使用 --release --ref <tag> 指定版本'
+      throw new Error(
+        `GitHub Release（${releaseLabel}）下未找到符合协议的 AgentWeave 产物包（期望文件名：${RELEASE_BUNDLE_FILE} 或 *${RELEASE_BUNDLE_SUFFIX}）${refHint}`,
+      )
+    }
+
+    chosen = matched[0]
+    if (matched.length > 1) {
+      if (options.interactive && options.prompt) {
+        const log = options.log ?? ((line: string) => console.log(line))
+        log(`发现多个 AgentWeave Release 产物包（${releaseLabel}）：`)
+        matched.forEach((item, index) => {
+          log(`  ${index + 1}. ${item.name}`)
+        })
+        const answer = (
+          await options.prompt('输入要安装的资产序号或文件名（回车取消）：')
+        ).trim()
+        if (!answer) {
+          throw new Error('已取消安装。')
+        }
+        const num = Number(answer)
+        const byIndex =
+          Number.isInteger(num) && num >= 1 && num <= matched.length
+            ? matched[num - 1]
+            : undefined
+        const byName = matched.find((item) => item.name === answer)
+        if (!byIndex && !byName) {
+          throw new Error(`无效的 Release 资产选项：${answer}`)
+        }
+        chosen = byIndex ?? byName!
+      } else {
+        const names = matched.map((item) => item.name).join('、')
+        throw new Error(
+          `GitHub Release（${releaseLabel}）包含多个 AgentWeave 产物包（${names}），请使用 --asset <文件名> 明确指定`,
+        )
+      }
     }
   }
 
+  const useApiAsset = Boolean(token && chosen.url)
   const assetSource = await acquireArchiveUrlSource({
-    url: chosen.browser_download_url,
+    url: useApiAsset ? chosen.url! : chosen.browser_download_url,
+    headers: useApiAsset
+      ? {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/octet-stream',
+        }
+      : undefined,
     fetchImpl: fetchFn,
   })
   return {

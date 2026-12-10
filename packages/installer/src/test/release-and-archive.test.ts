@@ -468,4 +468,66 @@ describe('@agentweave/install archives and GitHub Releases distribution', () => 
     expect(parseGitHubRepo('./local/path')).toBeNull()
     expect(parseGitHubRepo('file:///tmp/repo')).toBeNull()
   })
+
+  it('downloads private GitHub Release assets via API asset.url with Bearer token and octet-stream Accept', async () => {
+    const dir = await makeTempDir()
+    const home = join(dir, 'home')
+    await mkdir(join(home, '.cursor'), { recursive: true })
+    const { archiveBuffer } = await buildSampleArchiveBuffer(dir)
+
+    const assetApiUrl =
+      'https://api.github.com/repos/acme/private-kit/releases/assets/998877'
+    const calls: Array<{ url: string; auth?: string; accept?: string }> = []
+
+    const prevToken = process.env.GITHUB_TOKEN
+    process.env.GITHUB_TOKEN = 'ghp_test_private_token'
+    try {
+      const result = await runInstallerCli({
+        argv: ['acme/private-kit', '--release', '-t', 'cursor', '--yes'],
+        home,
+        interactive: false,
+        fetchImpl: async (input, init) => {
+          const url = String(input)
+          const headers = new Headers(init?.headers)
+          calls.push({
+            url,
+            auth: headers.get('authorization') ?? undefined,
+            accept: headers.get('accept') ?? undefined,
+          })
+          if (
+            url ===
+            'https://api.github.com/repos/acme/private-kit/releases/latest'
+          ) {
+            return new Response(
+              JSON.stringify({
+                tag_name: 'v1.0.0',
+                assets: [
+                  {
+                    name: RELEASE_BUNDLE_FILE,
+                    url: assetApiUrl,
+                    browser_download_url:
+                      'https://github.com/acme/private-kit/releases/download/v1.0.0/agentweave-dist.tar.gz',
+                  },
+                ],
+              }),
+              { status: 200, headers: { 'content-type': 'application/json' } },
+            )
+          }
+          if (url === assetApiUrl) {
+            expect(headers.get('authorization')).toBe(
+              'Bearer ghp_test_private_token',
+            )
+            expect(headers.get('accept')).toBe('application/octet-stream')
+            return new Response(new Uint8Array(archiveBuffer), { status: 200 })
+          }
+          return new Response('not found', { status: 404 })
+        },
+      })
+      expect(result?.plugins).toEqual(['demo-kit'])
+      expect(calls.some((c) => c.url === assetApiUrl)).toBe(true)
+    } finally {
+      if (prevToken === undefined) delete process.env.GITHUB_TOKEN
+      else process.env.GITHUB_TOKEN = prevToken
+    }
+  })
 })

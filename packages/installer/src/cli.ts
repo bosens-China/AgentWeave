@@ -134,7 +134,19 @@ export async function runInstallerCli(
       values.dir,
     )
 
-    // Deduplicate targets across multi-plugin manifests for selection UI
+    const pluginFilter = values.plugin?.length
+      ? new Set(values.plugin.map((p) => p.trim()).filter(Boolean))
+      : null
+    const scopedTargets = pluginFilter
+      ? manifest.targets.filter((entry) =>
+          pluginFilter.has(entry.pluginName ?? manifest.pluginName),
+        )
+      : manifest.targets
+    if (!scopedTargets.length) {
+      throw new Error('按指定的插件筛选后没有可安装的构建产物')
+    }
+
+    // Deduplicate targets across selected plugins and aggregate support/detection
     const targetInfoById = new Map<
       string,
       {
@@ -145,17 +157,35 @@ export async function runInstallerCli(
         method: BuildInstallMethod
       }
     >()
-    for (const entry of manifest.targets) {
-      if (targetInfoById.has(entry.targetId)) continue
+    for (const entry of scopedTargets) {
       const plan = entry.install
-      const detected = await detectInstalledTarget(entry.targetId, plan, home)
-      targetInfoById.set(entry.targetId, {
-        summary: entry,
-        detected,
-        supported: Boolean(plan?.supported),
-        targetName: plan?.targetName ?? entry.targetId,
-        method: plan?.method ?? 'unsupported',
-      })
+      const supported = Boolean(plan?.supported)
+      const existing = targetInfoById.get(entry.targetId)
+      if (!existing) {
+        const detected = await detectInstalledTarget(entry.targetId, plan, home)
+        targetInfoById.set(entry.targetId, {
+          summary: entry,
+          detected,
+          supported,
+          targetName: plan?.targetName ?? entry.targetId,
+          method: plan?.method ?? 'unsupported',
+        })
+        continue
+      }
+      const detected =
+        existing.detected ||
+        (await detectInstalledTarget(entry.targetId, plan, home))
+      if (!existing.supported && supported) {
+        targetInfoById.set(entry.targetId, {
+          summary: entry,
+          detected,
+          supported: true,
+          targetName: plan?.targetName ?? existing.targetName,
+          method: plan?.method ?? existing.method,
+        })
+      } else if (detected !== existing.detected) {
+        existing.detected = detected
+      }
     }
     const targetList = [...targetInfoById.values()]
 
