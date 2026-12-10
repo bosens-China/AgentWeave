@@ -276,7 +276,7 @@ it('supports compiled JS/MJS community adapter packages and enforces adapterApi 
         },
       },
       peerDependencies: {
-        '@agentweave/core': '^0.1.0',
+        '@agentweave/core': '>=0.1.0 <1.0.0',
       },
       agentweave: {
         adapterApi: 1,
