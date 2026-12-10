@@ -1,0 +1,10 @@
+# Changelog
+
+## [0.2.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.1.0...install-v0.2.0) (2026-12-10)
+
+
+### Features
+
+* **protocol,core,install:** 完善协议版本校验、原子构建与安装回滚 ([1ea4019](https://github.com/bosens-China/AgentWeave/commit/1ea4019c7786c8b9b68eb6fa6bd871885665b189))
+* **protocol,core,install:** 支持三模式分发协议与 GitHub Releases 归档打包安装 ([af6d604](https://github.com/bosens-China/AgentWeave/commit/af6d6040880abfe90c359358793006c47a69798a))
+* 扩展适配器与资源管理能力 ([666d21c](https://github.com/bosens-China/AgentWeave/commit/666d21cb5b407f8be440bfa1a14ac5ea6866c596))
