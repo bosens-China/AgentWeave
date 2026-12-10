@@ -73,9 +73,26 @@ export interface Api {
     request: BundleRequest & { revision: string }
     response: BundlePlan
   }
-  'preview-github': { request: { url: string }; response: GithubPreview }
+  'preview-github': {
+    request: {
+      url: string
+      mode?: 'auto' | 'git' | 'release'
+      ref?: string
+      asset?: string
+      subPath?: string
+    }
+    response: GithubPreview
+  }
   'add-github': {
-    request: { url: string; selections?: Selection[]; revision?: string }
+    request: {
+      url: string
+      mode?: 'auto' | 'git' | 'release'
+      ref?: string
+      asset?: string
+      subPath?: string
+      selections?: Selection[]
+      revision?: string
+    }
     response: GithubSource
   }
   'check-github': { request: object; response: GithubStatus[] }

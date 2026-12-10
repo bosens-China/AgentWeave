@@ -100,6 +100,10 @@ export type RepositoryComparison = {
     local?: string
     repository?: string
   }>
+  pluginDifference?: {
+    nonCoreOnly: boolean
+    areas: string[]
+  }
 }
 export type ComparedCandidate = Candidate & {
   status: 'new' | 'same' | 'conflict'
@@ -275,11 +279,22 @@ export type TargetSyncStatus = {
   error?: string
 }
 
+export type GithubSourceMode = 'auto' | 'git' | 'release'
+export type GithubSourceOptions = {
+  mode?: GithubSourceMode
+  ref?: string
+  asset?: string
+  subPath?: string
+}
 export type GithubSource = {
   id: string
   url: string
   revision: string
   keys: string[]
+  sourceMode?: 'git' | 'release'
+  ref?: string
+  asset?: string
+  subPath?: string
 }
 export type GithubStatus = GithubSource & {
   status: 'current' | 'update' | 'error'
@@ -289,6 +304,10 @@ export type GithubStatus = GithubSource & {
 export type GithubPreview = Pick<Scan, 'candidates' | 'warnings'> & {
   url: string
   revision: string
+  sourceMode?: 'git' | 'release'
+  ref?: string
+  asset?: string
+  subPath?: string
 }
 export type GithubUpdatePreview = {
   revision: string

@@ -17,19 +17,22 @@ import { acquireInstallSource, loadBuildArtifacts } from './source.js'
 const CLI_HELP = `agentweave-install — AgentWeave 成品包全局安装器
 
 用法：
-  npx @agentweave/install <仓库地址或构建目录> [选项]
+  npx @agentweave/install <仓库地址、构建目录或 .tar.gz 归档> [选项]
 
 示例：
-  npx @agentweave/install owner/my-agent-plugin -t cursor -t claude
-  npx @agentweave/install https://github.com/org/repo --all -y
-  npx @agentweave/install ./dist -t cursor,antigravity --dry-run
+  npx @agentweave/install owner/my-agent-plugin --all -y
+  npx @agentweave/install owner/my-agent-plugin --ref dist --all -y
+  npx @agentweave/install owner/my-agent-plugin --release --ref v1.0.0 --all -y
+  npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run
 
 选项：
   -t, --target AGENT   指定要安装的平台（可重复传入或用逗号分隔）
   --all                安装到本机全部已检测到且支持安装的构建目标
   -p, --plugin NAME    多插件构建产物中仅安装指定插件（可重复传入）
   --dir SUBDIR         指定构建产物所在子目录（默认自动识别根目录或 dist/）
-  --ref REF            远程仓库分支或标签
+  --ref REF            远程仓库分支或标签（配合 --release 时指定 Release 标签）
+  --release            强制从 GitHub Releases 拉取成品包（不传 --ref 时取最新正式版）
+  --asset FILE         在 Release 模式下指定要安装的资产文件名
   --dry-run            仅预览将写入的全局路径，不修改文件
   -y, --yes            跳过确认直接写入（非交互环境或 CI 使用）
   --json               以 JSON 格式输出结果
@@ -50,6 +53,7 @@ export type RunInstallerCliOptions = {
   interactive?: boolean
   prompt?: (question: string) => Promise<string>
   log?: (line: string) => void
+  fetchImpl?: typeof fetch
 }
 
 function parseTargetArgs(raw?: string[]): string[] {
@@ -82,6 +86,8 @@ export async function runInstallerCli(
       plugin: { type: 'string', short: 'p', multiple: true },
       dir: { type: 'string' },
       ref: { type: 'string' },
+      release: { type: 'boolean' },
+      asset: { type: 'string' },
       all: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
@@ -95,11 +101,31 @@ export async function runInstallerCli(
     return null
   }
 
+  const ask =
+    options.prompt ??
+    (async (question: string) => {
+      const rl = createInterface({
+        input: defaultStdin,
+        output: defaultStdout,
+      })
+      try {
+        return (await rl.question(question)).trim()
+      } finally {
+        rl.close()
+      }
+    })
+
   const sourceArg = positionals[0]
   const acquired = await acquireInstallSource({
     source: sourceArg,
     cwd,
     ref: values.ref,
+    release: values.release,
+    asset: values.asset,
+    interactive: interactive && !values.json,
+    prompt: ask,
+    log,
+    fetchImpl: options.fetchImpl,
   })
 
   try {
@@ -132,20 +158,6 @@ export async function runInstallerCli(
       })
     }
     const targetList = [...targetInfoById.values()]
-
-    const ask =
-      options.prompt ??
-      (async (question: string) => {
-        const rl = createInterface({
-          input: defaultStdin,
-          output: defaultStdout,
-        })
-        try {
-          return (await rl.question(question)).trim()
-        } finally {
-          rl.close()
-        }
-      })
 
     const explicitTargets = parseTargetArgs(values.target)
     let chosenTargets: string[]

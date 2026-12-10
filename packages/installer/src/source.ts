@@ -11,6 +11,14 @@ import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
+import { extractTarGzFile } from './archive.js'
+import {
+  acquireArchiveUrlSource,
+  acquireGitHubReleaseSource,
+  isArchivePath,
+  isArchiveUrl,
+  parseGitHubRepo,
+} from './release.js'
 
 const exec = promisify(execFile)
 
@@ -52,43 +60,137 @@ export function normalizeGitUrl(source: string): string {
   return trimmed
 }
 
+export type InstallSourceKind = 'local' | 'archive' | 'release' | 'git'
+
 export type ResolvedSourceRoot = {
   root: string
   remote: boolean
+  sourceKind?: InstallSourceKind
   displaySource: string
   cleanup: () => Promise<void>
 }
 
-export async function acquireInstallSource(options: {
+export type AcquireInstallSourceOptions = {
   source: string
   cwd?: string
   ref?: string
-}): Promise<ResolvedSourceRoot> {
+  release?: boolean
+  asset?: string
+  interactive?: boolean
+  prompt?: (question: string) => Promise<string>
+  log?: (line: string) => void
+  fetchImpl?: typeof fetch
+}
+
+export async function acquireInstallSource(
+  options: AcquireInstallSourceOptions,
+): Promise<ResolvedSourceRoot> {
   const cwd = resolve(options.cwd ?? process.cwd())
   const trimmed = options.source.trim()
   if (!trimmed) {
-    throw new Error('请指定远程仓库地址或本地构建目录')
+    throw new Error('请指定远程仓库地址、本地构建目录或 .tar.gz 归档文件')
   }
 
-  // Prefer existing local path before treating `foo/bar` as GitHub shorthand.
+  const explicitRelease =
+    options.release === true || Boolean(options.asset?.trim())
+
+  // 1. Prefer existing local directory or local `.tar.gz` / `.tgz` archive.
   const localCandidate = resolve(cwd, trimmed)
   if (!REMOTE_URL_PATTERN.test(trimmed) && (await pathExists(localCandidate))) {
+    if (explicitRelease) {
+      throw new Error(
+        '--release / --asset 仅适用于 GitHub 远程仓库，不能用于本地路径',
+      )
+    }
     const info = await stat(localCandidate)
-    if (!info.isDirectory()) {
-      throw new Error(`本地路径不是目录：${trimmed}`)
+    if (info.isDirectory()) {
+      return {
+        root: localCandidate,
+        remote: false,
+        sourceKind: 'local',
+        displaySource: localCandidate,
+        cleanup: async () => {},
+      }
     }
-    return {
-      root: localCandidate,
-      remote: false,
-      displaySource: localCandidate,
-      cleanup: async () => {},
+    if (info.isFile() && isArchivePath(localCandidate)) {
+      const tempRoot = await mkdtemp(join(tmpdir(), 'agentweave-install-'))
+      const extractDir = join(tempRoot, 'bundle')
+      const cleanup = async () => {
+        await rm(tempRoot, { recursive: true, force: true })
+      }
+      try {
+        await extractTarGzFile(localCandidate, extractDir)
+      } catch (error) {
+        await cleanup()
+        throw error
+      }
+      return {
+        root: extractDir,
+        remote: false,
+        sourceKind: 'archive',
+        displaySource: localCandidate,
+        cleanup,
+      }
     }
+    throw new Error(
+      `本地路径不是目录或受支持的 .tar.gz / .tgz 归档文件：${trimmed}`,
+    )
+  }
+
+  // 2. Direct remote `.tar.gz` / `.tgz` URL (works with any HTTPS host).
+  if (isArchiveUrl(trimmed)) {
+    return acquireArchiveUrlSource({
+      url: trimmed,
+      fetchImpl: options.fetchImpl,
+    })
+  }
+
+  // 3. Explicit GitHub Release mode (`--release` or `--asset`).
+  const githubRepo = parseGitHubRepo(trimmed)
+  if (explicitRelease) {
+    if (!githubRepo) {
+      throw new Error(
+        `--release / --asset 仅支持 GitHub 仓库地址（如 owner/repo 或 https://github.com/owner/repo）：${trimmed}`,
+      )
+    }
+    const resolved = await acquireGitHubReleaseSource({
+      owner: githubRepo.owner,
+      repo: githubRepo.repo,
+      ref: options.ref,
+      asset: options.asset,
+      explicit: true,
+      interactive: options.interactive,
+      prompt: options.prompt,
+      log: options.log,
+      fetchImpl: options.fetchImpl,
+    })
+    if (!resolved) {
+      throw new Error(`未能从 GitHub Release 获取构建产物：${trimmed}`)
+    }
+    return resolved
   }
 
   if (!isRemoteSource(trimmed)) {
-    throw new Error(`找不到本地目录，且不是有效的远程 Git 仓库地址：${trimmed}`)
+    throw new Error(
+      `找不到本地目录或归档文件，且不是有效的远程 Git 仓库地址：${trimmed}`,
+    )
   }
 
+  // 4. Auto mode for bare GitHub repo (no `--ref`): try zero-API-quota Release direct URL first,
+  //    then fall back transparently to shallow `git clone` of default branch.
+  if (!options.ref?.trim() && githubRepo) {
+    const autoRelease = await acquireGitHubReleaseSource({
+      owner: githubRepo.owner,
+      repo: githubRepo.repo,
+      explicit: false,
+      fetchImpl: options.fetchImpl,
+    })
+    if (autoRelease) {
+      return autoRelease
+    }
+  }
+
+  // 5. Git shallow clone (default branch or explicit `--ref` branch/tag).
   const repoUrl = normalizeGitUrl(trimmed)
   const tempRoot = await mkdtemp(join(tmpdir(), 'agentweave-install-'))
   const cloneDir = join(tempRoot, 'repo')
@@ -129,6 +231,7 @@ export async function acquireInstallSource(options: {
   return {
     root: cloneDir,
     remote: true,
+    sourceKind: 'git',
     displaySource: repoUrl,
     cleanup,
   }

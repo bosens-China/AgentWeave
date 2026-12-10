@@ -1,4 +1,6 @@
 export const BUILD_MANIFEST_FILE = 'agentweave-build.json'
+export const RELEASE_BUNDLE_FILE = 'agentweave-dist.tar.gz'
+export const RELEASE_BUNDLE_SUFFIX = '.agentweave.tar.gz'
 export const BUILD_MANIFEST_VERSION = 2 as const
 export const SUPPORTED_BUILD_MANIFEST_VERSIONS = [1, 2] as const
 export const INSTALL_API_VERSION = 1 as const

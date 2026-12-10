@@ -1,3 +1,5 @@
+export * from './archive.js'
+export * from './release.js'
 export * from './source.js'
 export * from './detect.js'
 export * from './execute.js'
