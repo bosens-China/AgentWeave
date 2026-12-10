@@ -27,6 +27,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm lint
       - run: pnpm test
       - run: pnpm pack:all
       - run: pnpm docs:build
@@ -93,7 +94,7 @@ jobs:
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - name: Create GitHub releases and publish npm packages
+      - name: Publish npm packages and create GitHub releases
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_PR: ${{ needs.candidate.outputs.pr }}
@@ -109,19 +110,8 @@ jobs:
             pkg_version=$(echo "$pkg" | jq -r '.version')
             tag=$(echo "$pkg" | jq -r '.tag')
 
-            if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${tag}" -f "sha=${COMMIT_SHA}" >/dev/null; then
-              echo "Tag ${tag} may already exist; checking its target"
-            fi
-            actual_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha')
-            test "$actual_sha" = "$COMMIT_SHA" || { echo "Release tag ${tag} points to a different commit"; exit 1; }
-            if ! gh release view "$tag" --json tagName >/dev/null 2>&1; then
-              if [ -n "$RELEASE_PR" ]; then
-                gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
-              else
-                gh release create "$tag" --verify-tag --title "$tag" --generate-notes
-              fi
-            fi
-
+            # Publish to npm (or verify identical already-published tarball) BEFORE tagging,
+            # so a failed npm publish never leaves a Git tag blocking workflow_dispatch recovery.
             # pnpm applies publishConfig.exports and resolves workspace references.
             pnpm --config.ignore-scripts=true --dir "$pkg_path" pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
             tarball=$(jq -er '.filename' "$RUNNER_TEMP/pack.json")
@@ -137,6 +127,19 @@ jobs:
             else
               echo "Unable to check npm registry for ${pkg_name}@${pkg_version}: HTTP $status"
               exit 1
+            fi
+
+            if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${tag}" -f "sha=${COMMIT_SHA}" >/dev/null; then
+              echo "Tag ${tag} may already exist; checking its target"
+            fi
+            actual_sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${tag}" --jq '.sha')
+            test "$actual_sha" = "$COMMIT_SHA" || { echo "Release tag ${tag} points to a different commit"; exit 1; }
+            if ! gh release view "$tag" --json tagName >/dev/null 2>&1; then
+              if [ -n "$RELEASE_PR" ]; then
+                gh release create "$tag" --verify-tag --title "$tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+              else
+                gh release create "$tag" --verify-tag --title "$tag" --generate-notes
+              fi
             fi
           done
       - name: Mark release PR as published
