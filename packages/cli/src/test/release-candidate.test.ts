@@ -43,16 +43,25 @@ async function createFixture() {
       '.': '0.4.1',
     }),
   )
-  const run = (sha: string) =>
+  const prevManifest = join(dir, 'prev-manifest.json')
+  const run = (sha: string, prevFile?: string) =>
     execFileSync(
       process.execPath,
-      [script, sha, pulls, config, manifest, dir],
+      [
+        script,
+        sha,
+        pulls,
+        config,
+        manifest,
+        dir,
+        ...(prevFile ? [prevFile] : []),
+      ],
       {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     )
-  return { dir, pulls, manifest, run }
+  return { dir, pulls, manifest, prevManifest, run }
 }
 
 test('identifies package releases with separate versions and the root CLI component', async () => {
@@ -122,4 +131,69 @@ test('identifies package releases with separate versions and the root CLI compon
     }),
   )
   expect(() => run('cli-sha')).toThrow()
+})
+
+test('identifies all bumped packages from a single combined release-please PR', async () => {
+  const { pulls, prevManifest, run } = await createFixture()
+  const combinedPr = {
+    number: 20,
+    title: 'chore(main): release',
+    merged_at: '2026-01-03T00:00:00Z',
+    merge_commit_sha: 'combined-sha',
+    base: { ref: 'main' },
+    head: { ref: 'release-please--branches--main' },
+    labels: [{ name: 'autorelease: pending' }],
+  }
+  await writeFile(pulls, JSON.stringify([combinedPr]))
+  await writeFile(
+    prevManifest,
+    JSON.stringify({
+      'packages/core': '0.1.0',
+      'packages/installer': '0.1.0',
+      'packages/adapter-pi': '1.0.0',
+      '.': '0.4.0',
+    }),
+  )
+
+  const output = run('combined-sha', prevManifest)
+  expect(output).toContain('release=true\npr=20\n')
+  const packagesLine = output
+    .split('\n')
+    .find((line) => line.startsWith('packages='))!
+  const published = JSON.parse(packagesLine.slice('packages='.length))
+  expect(published).toEqual([
+    {
+      path: 'packages/core',
+      name: '@agentweave/core',
+      component: 'core',
+      version: '0.1.1',
+      tag: 'core-v0.1.1',
+    },
+    {
+      path: 'packages/adapter-pi',
+      name: '@agentweave/adapter-pi',
+      component: 'adapter-pi',
+      version: '1.0.1',
+      tag: 'adapter-pi-v1.0.1',
+    },
+    {
+      path: 'packages/cli',
+      name: '@agentweave/cli',
+      component: 'cli',
+      version: '0.4.1',
+      tag: 'cli-v0.4.1',
+    },
+  ])
+
+  // Unchanged manifest throws instead of silently publishing nothing
+  await writeFile(
+    prevManifest,
+    JSON.stringify({
+      'packages/core': '0.1.1',
+      'packages/installer': '0.1.0',
+      'packages/adapter-pi': '1.0.1',
+      '.': '0.4.1',
+    }),
+  )
+  expect(() => run('combined-sha', prevManifest)).toThrow()
 })

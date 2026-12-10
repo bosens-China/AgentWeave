@@ -1,7 +1,7 @@
 {
   "bootstrap-sha": "fec1ed8bbe81c5cf52a4a4d5f54463b7d89fa7c0",
   "include-component-in-tag": true,
-  "separate-pull-requests": true,
+  "separate-pull-requests": false,
   "packages": {
     "packages/core": {
       "release-type": "node",

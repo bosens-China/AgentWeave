@@ -5,11 +5,20 @@ import console from 'node:console'
 
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 
-const [sha, pullsFile, configFile, manifestFile, rootDir = '.'] =
-  process.argv.slice(2)
+const [
+  sha,
+  pullsFile,
+  configFile,
+  manifestFile,
+  rootDir = '.',
+  prevManifestFile,
+] = process.argv.slice(2)
 const pulls = JSON.parse(readFileSync(pullsFile, 'utf8'))
 const config = JSON.parse(readFileSync(configFile, 'utf8'))
 const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
+const prevManifest = prevManifestFile
+  ? JSON.parse(readFileSync(prevManifestFile, 'utf8'))
+  : null
 
 const isReleaseHead = (ref) =>
   ref === 'release-please--branches--main' ||
@@ -53,6 +62,7 @@ const configuredPackages = Object.entries(config.packages ?? {}).map(
       throw new Error(`包 ${pkgPath} 的 package.json 与 manifest 版本不一致`)
     }
     return {
+      releasePath,
       path: pkgPath,
       name: pkgJson.name,
       component,
@@ -62,32 +72,43 @@ const configuredPackages = Object.entries(config.packages ?? {}).map(
   },
 )
 
+const toOutput = ({ releasePath: _releasePath, ...pkg }) => pkg
+
 const titleMatch =
   /^chore\(main\): release ([a-z0-9-]+) (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.exec(
     pr.title ?? '',
   )
 
-if (!titleMatch) {
-  throw new Error(`无法识别的发布 PR 标题：${pr.title ?? ''}`)
-}
-
-const [, titleComponent, titleVersion] = titleMatch
-const target = configuredPackages.find(
-  (pkg) => pkg.component === titleComponent,
-)
-if (!target) {
-  throw new Error(`发布 PR 指向未配置的组件：${titleComponent}`)
-}
-if (target.version !== titleVersion) {
-  throw new Error(
-    `发布 PR 版本（${titleVersion}）与包 ${target.path} 版本（${target.version}）不一致`,
+let selected
+if (titleMatch) {
+  const [, titleComponent, titleVersion] = titleMatch
+  const target = configuredPackages.find(
+    (pkg) => pkg.component === titleComponent,
   )
+  if (!target) {
+    throw new Error(`发布 PR 指向未配置的组件：${titleComponent}`)
+  }
+  if (target.version !== titleVersion) {
+    throw new Error(
+      `发布 PR 版本（${titleVersion}）与包 ${target.path} 版本（${target.version}）不一致`,
+    )
+  }
+  selected = [toOutput(target)]
+} else if (prevManifest && typeof prevManifest === 'object') {
+  selected = configuredPackages
+    .filter((pkg) => prevManifest[pkg.releasePath] !== pkg.version)
+    .map(toOutput)
+  if (selected.length === 0) {
+    throw new Error('合并的发布 PR 未变更任何已配置包的版本')
+  }
+} else {
+  throw new Error(`无法识别的发布 PR 标题：${pr.title ?? ''}`)
 }
 
 console.log(
   [
     'release=true',
     `pr=${pr.number}`,
-    `packages=${JSON.stringify([target])}`,
+    `packages=${JSON.stringify(selected)}`,
   ].join('\n'),
 )

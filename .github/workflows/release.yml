@@ -17,6 +17,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
@@ -45,6 +46,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - name: Match merged release PR to checked commit
         id: candidate
@@ -53,7 +55,8 @@ jobs:
           COMMIT_SHA: ${{ github.sha }}
         run: |
           gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${COMMIT_SHA}/pulls?per_page=100" | jq 'add' > "$RUNNER_TEMP/pulls.json"
-          node .github/scripts/release-candidate.mjs "$COMMIT_SHA" "$RUNNER_TEMP/pulls.json" release-please-config.json .release-please-manifest.json >> "$GITHUB_OUTPUT"
+          git show "${COMMIT_SHA}^:.release-please-manifest.json" > "$RUNNER_TEMP/prev-manifest.json" 2>/dev/null || echo '{}' > "$RUNNER_TEMP/prev-manifest.json"
+          node .github/scripts/release-candidate.mjs "$COMMIT_SHA" "$RUNNER_TEMP/pulls.json" release-please-config.json .release-please-manifest.json . "$RUNNER_TEMP/prev-manifest.json" >> "$GITHUB_OUTPUT"
 
   publish:
     name: Publish npm packages
@@ -72,6 +75,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
