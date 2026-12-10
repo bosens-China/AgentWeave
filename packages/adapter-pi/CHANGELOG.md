@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/bosens-China/AgentWeave/compare/adapter-pi-v1.1.0...adapter-pi-v1.1.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **adapter-pi:** 支持选择性删除同步与 ~/ 路径展开 ([ce617fb](https://github.com/bosens-China/AgentWeave/commit/ce617fb025c7bd11f9379d40f19ceebe1d99ad21))
+
 ## [1.1.0](https://github.com/bosens-China/AgentWeave/compare/adapter-pi-v1.0.0...adapter-pi-v1.1.0) (2026-12-10)
 
 

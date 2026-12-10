@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.2.0...install-v0.2.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **install:** 兼容主目录外原生配置路径、修复多插件筛选去重并支持私有 Release 下载 ([3665318](https://github.com/bosens-China/AgentWeave/commit/366531843f16153a803148bfec63ff3a5bc05574))
+
 ## [0.2.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.1.0...install-v0.2.0) (2026-12-10)
 
 

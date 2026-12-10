@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.2.0...core-v0.2.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **core:** 统一 tar 归档码点排序并拒绝路径中的换行符 ([9e2707b](https://github.com/bosens-China/AgentWeave/commit/9e2707b0f943512702fbdd03c5a3048e582a02f6))
+
 ## [0.2.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.1.0...core-v0.2.0) (2026-12-10)
 
 
