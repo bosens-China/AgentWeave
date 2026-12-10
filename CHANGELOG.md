@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.5.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.5.0...cli-v0.5.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **adapter-pi:** 支持选择性删除同步与 ~/ 路径展开 ([ce617fb](https://github.com/bosens-China/AgentWeave/commit/ce617fb025c7bd11f9379d40f19ceebe1d99ad21))
+* **cli:** 加固 npm 适配器安装并修复 /plugins 刷新 404、GitHub Release 探测与非核心冲突直导 ([0984190](https://github.com/bosens-China/AgentWeave/commit/09841905dd0fcbde52f3b50c41ddcb38bc79e553))
+* **core:** 统一 tar 归档码点排序并拒绝路径中的换行符 ([9e2707b](https://github.com/bosens-China/AgentWeave/commit/9e2707b0f943512702fbdd03c5a3048e582a02f6))
+* **web:** 避免同步应用期间重复预览、修正弹窗重挂载并清理废弃界面组件 ([a2193d9](https://github.com/bosens-China/AgentWeave/commit/a2193d9e913c3718ce9634c8d9a206a636111dbe))
+
 ## [0.5.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.4.0...cli-v0.5.0) (2026-12-10)
 
 
