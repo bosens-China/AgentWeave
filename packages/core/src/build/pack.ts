@@ -137,7 +137,9 @@ function makeFallbackUstarName(entryPath: string, index: number): string {
  * (USTAR + PAX extended headers for long or non-ASCII paths), then gzips it.
  */
 export async function createTarGzBuffer(entries: TarEntry[]): Promise<Buffer> {
-  const sorted = [...entries].sort((a, b) => a.path.localeCompare(b.path))
+  const sorted = [...entries].sort((a, b) =>
+    a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+  )
   const chunks: Buffer[] = []
 
   for (const [index, entry] of sorted.entries()) {
@@ -224,7 +226,9 @@ async function collectDirFiles(
 
   async function walk(current: string) {
     const list = await readdir(current, { withFileTypes: true })
-    for (const item of list.sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const item of list.sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    )) {
       const fullPath = join(current, item.name)
       const info = await lstat(fullPath)
       if (info.isSymbolicLink()) {

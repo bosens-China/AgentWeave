@@ -62,6 +62,9 @@ export function defineConfig(config: AgentWeaveConfig): AgentWeaveConfig {
 }
 
 export function normalizeRelativePath(value: string, label: string): string {
+  if (/[\0\r\n]/u.test(value)) {
+    throw new Error(`${label} 不能包含控制字符：${value}`)
+  }
   const trimmed = value.trim().replace(/\\/g, '/')
   if (label === 'outDir' && (trimmed === '.' || trimmed === './')) {
     return '.'
@@ -70,7 +73,7 @@ export function normalizeRelativePath(value: string, label: string): string {
   if (!cleaned || cleaned === '.') {
     throw new Error(`${label} 不能为空或指向当前目录`)
   }
-  if (cleaned.startsWith('/') || cleaned.includes('\0'))
+  if (cleaned.startsWith('/'))
     throw new Error(`${label} 必须是相对路径：${value}`)
   const parts = cleaned.split('/')
   if (parts.some((part) => !part || part === '.' || part === '..'))
