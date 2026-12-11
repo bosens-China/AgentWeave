@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.2.1...install-v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **install:** 支持全局规则区块写入、升级自动清理与按平台卸载 ([7ab6c26](https://github.com/bosens-China/AgentWeave/commit/7ab6c269b1a4baed0f19e45d22d0c4d963ad2c0f))
+
 ## [0.2.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.2.0...install-v0.2.1) (2026-12-10)
 
 

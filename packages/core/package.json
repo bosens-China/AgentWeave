@@ -1,6 +1,6 @@
 {
   "name": "@agentweave/core",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Cross-platform agent plugin source model, compiler, extractor, adapter SDK, and CI builder",
   "author": "yliu",
   "license": "MIT",
