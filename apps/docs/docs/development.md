@@ -10,17 +10,17 @@ npm run setup
 
 ## Workspace 结构
 
-仓库维护三个核心 npm 包和独立发布的官方 Pi 适配器。
+仓库维护三个公开 npm 入口包，所有官方平台适配器以私有 monorepo 包统一维护并在构建入口包时内联打包。
 
-| 目录                  | 包名 / 可见性                    | 内容                                                                                                                  |
-| --------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `packages/core`       | `@agentweave/core`（公开）       | 跨平台插件源码规范、编译器、提取器、适配器 SDK 与 `agentweave-core` 构建 CLI。                                        |
-| `packages/installer`  | `@agentweave/install`（公开）    | 零运行时依赖的独立插件安装器 CLI（`agentweave-install`），严格消费 `agentweave-build.json`。                          |
-| `packages/cli`        | `@agentweave/cli`（公开）        | 管理型 CLI（`agentweave`）、本机 WebSocket 接口、静态网页服务（`agentweave ui` 内置 `apps/web` 构建产物）与同步引擎。 |
-| `packages/adapter-pi` | `@agentweave/adapter-pi`（公开） | 独立维护和发布的官方 Pi 平台插件，通过适配器机制按需安装。                                                            |
-| `apps/web`            | `@agentweave/web`（私有）        | React TSX 管理界面，构建直出 `packages/cli/dist/ui/`，随 `@agentweave/cli` 一并发布。                                 |
-| `packages/protocol`   | `@agentweave/protocol`（私有）   | 内部共享协议与类型定义，在构建公开包时内联打包。                                                                      |
-| `apps/docs`           | `@agentweave/docs`（私有）       | 使用 Rspress 构建的文档站。Markdown 源文件位于 `apps/docs/docs`。                                                     |
+| 目录                 | 包名 / 可见性                  | 内容                                                                                                                              |
+| -------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `packages/core`      | `@agentweave/core`（公开）     | 跨平台插件源码规范、编译器、提取器、适配器 SDK 与 `agentweave-core` 构建 CLI。                                                    |
+| `packages/installer` | `@agentweave/install`（公开）  | 零运行时依赖的独立插件安装与卸载 CLI（`agentweave-install`），严格消费 `agentweave-build.json` 并按平台派发卸载。                 |
+| `packages/cli`       | `@agentweave/cli`（公开）      | 管理型 CLI（`agentweave`）、本机 WebSocket 接口、静态网页服务（`agentweave ui` 内置 `apps/web` 构建产物）与同步引擎。             |
+| `adapters/`          | `@agentweave/adapters`（私有） | 统一官方平台适配器注册表（`codex`、`claude`、`cursor`、`antigravity`、`pi`），按 4 阶段纯 TypeScript 能力对象提供给三端内联打包。 |
+| `apps/web`           | `@agentweave/web`（私有）      | React TSX 管理界面，构建直出 `packages/cli/dist/ui/`，随 `@agentweave/cli` 一并发布。                                             |
+| `packages/protocol`  | `@agentweave/protocol`（私有） | 内部共享协议与类型定义，在构建公开包时内联打包。                                                                                  |
+| `apps/docs`          | `@agentweave/docs`（私有）     | 使用 Rspress 构建的文档站。Markdown 源文件位于 `apps/docs/docs`。                                                                 |
 
 ## 本地开发
 
@@ -58,9 +58,9 @@ agentweave ui
 
 ## 自动发布 npm 版本（独立版本）
 
-GitHub Actions 检查通过后，Release Please 为各包独立创建或更新发布 PR。Core、安装器和 Pi 适配器跟踪各自的包目录。CLI 组件跟踪仓库根目录，覆盖随安装包发布的 Web UI 和共享源码，并在发布 PR 中更新 `packages/cli/package.json`。
+GitHub Actions 检查通过后，Release Please 为各公开入口包独立创建或更新发布 PR。Core 和安装器跟踪各自的包目录，CLI 组件跟踪仓库根目录（覆盖随安装包发布的 Web UI 与内置适配器），并在发布 PR 中更新 `packages/cli/package.json`。
 
-合并发布 PR 后，工作流会创建对应的 Git 标签（`core-v*`、`install-v*`、`cli-v*` 或 `adapter-pi-v*`）和 GitHub Release，再通过 GitHub OIDC 发布 npm 包。
+合并发布 PR 后，工作流会创建对应的 Git 标签（`core-v*`、`install-v*` 或 `cli-v*`）和 GitHub Release，再通过 GitHub OIDC 发布 npm 包。
 
 | 提交消息示例                                         | 版本变化                       |
 | ---------------------------------------------------- | ------------------------------ |
@@ -74,7 +74,7 @@ GitHub Actions 检查通过后，Release Please 为各包独立创建或更新�
 
 ### 发布配置
 
-为 `@agentweave/core`、`@agentweave/install`、`@agentweave/cli` 和 `@agentweave/adapter-pi` 各自配置 GitHub Actions Trusted Publisher。owner 为 `bosens-China`，仓库为 `AgentWeave`，Workflow filename 为 `release.yml`，Environment name 留空，并授予 `npm publish` 权限。新包需先手工发布初始版本，再绑定 Trusted Publisher。GitHub 仓库也需允许 Actions 创建 PR。 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+为 `@agentweave/core`、`@agentweave/install` 和 `@agentweave/cli` 各自配置 GitHub Actions Trusted Publisher。owner 为 `bosens-China`，仓库为 `AgentWeave`，Workflow filename 为 `release.yml`，Environment name 留空，并授予 `npm publish` 权限。新包需先手工发布初始版本，再绑定 Trusted Publisher。GitHub 仓库也需允许 Actions 创建 PR，详见 [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)。
 
 CI 使用 GitHub OIDC 授权。如果 npm 发布任务失败，先确认该版本是否已经出现在 npm；未发布时，在对应的 Actions 运行中重新运行失败的任务。
 

@@ -42,7 +42,7 @@ my-plugin-repo/
     ├── mcp.json                  # 中立标准 MCP 定义（见下方规范）
     ├── agents/                   # 子智能体定义（*.md，自动转换到支持平台）
     │   └── reviewer.md
-    ├── rules/                    # 常驻规则（*.md → Cursor .mdc 自动补 alwaysApply: true / Antigravity 合并为 rules/AGENTS.md）
+    ├── rules/                    # 单层常驻规则（仅 *.md；支持 <!-- agentweave:cursor ... --> 注释指令；不支持原生规则的平台默认降级写入全局规则区块）
     │   └── style.md
     ├── .claude/                  # Claude Code 专属私货（Hooks 等，编译时原样叠加到根目录）
     │   └── hooks/hooks.json
@@ -99,9 +99,24 @@ my-plugin-repo/
 
 ### 编写 `agentweave/rules/*.md`
 
-- 写纯 Markdown 正文即可，无需手写特定平台 frontmatter。
-- 构建到 **Cursor** 时：`rules/<name>.md` 自动转为 `rules/<name>.mdc`，若原文件未声明 `alwaysApply` 则自动补充 `alwaysApply: true`（或保留你显式写的 frontmatter）。
-- 构建到 **Antigravity** 时：`rules/*.md` 自动合并为 `rules/AGENTS.md`。
+- 约定目录严格守门：`rules/` 仅认**单层 `*.md`**（`agents/` 仅认单层 `*.md`，`skills/` 仅认含 `SKILL.md` 的技能目录）；目录内混入子目录、`.mdc` 或其他非规范文件时，扫描阶段输出警告并忽略，不会写入 `assets` 或平台产物。
+- 如需为 **Cursor** 声明 `.mdc` 专属元数据（`description`、`globs`、`alwaysApply`），在标准 `.md` 中写入平台注释指令即可，其他平台会自动剥离该注释：
+
+```markdown
+<!-- agentweave:cursor
+description: TypeScript 编码规范
+globs: "**/*.ts"
+alwaysApply: false
+-->
+
+正文规则内容……
+```
+
+- 构建到 **Cursor** 时：`rules/<name>.md` 自动转为 `rules/<name>.mdc`（未声明 `alwaysApply` 时默认补 `alwaysApply: true`），反向提取也能无损还原回标准 `rules/<name>.md`。
+- 构建到 **Antigravity** 时：`rules/*.md` 剥离注释与 frontmatter 后合并为 `rules/AGENTS.md`。
+- 构建到不支持原生插件规则的平台（**Codex / Claude Code / Pi**）：
+  - 当插件同时包含 `skills/`、`mcp.json` 等宿主组件且 `rules` 降级开启（默认开启）时，插件包本体不含 `rules/`，构建清单自动追加 `upsert-instruction-block` 步骤，安装时以 `<!-- agentweave:<pluginName>:start --> ... <!-- agentweave:<pluginName>:end -->` 写入目标全局规则文件（单文件直接写正文，多文件按 `## 文件名.md` 拼接）。
+  - 仅含 `rules/` 的纯规则插件在不支持空包的平台上直接跳过不报错，不单独写入规则区块。
 
 ---
 
@@ -111,11 +126,15 @@ my-plugin-repo/
 
 ```ts
 import { defineConfig } from '@agentweave/core'
-// import piAdapter from '@agentweave/adapter-pi' // 或本地适配器 ./adapters/pi.ts
+// import myAdapter from './adapters/my-agent.ts' // 或第三方 npm 适配器
 
 export default defineConfig({
   outDir: '.', // 默认 '.'（同时默认生成 Codex/Claude/Cursor marketplace 清单）；设为 'dist' 时默认关闭 marketplace 以保持根目录干净
-  targets: ['codex', 'claude', 'cursor', 'antigravity'], // 可额外加入自定义平台 ID
+  targets: ['codex', 'claude', 'cursor', 'antigravity'], // 也可直接加入内置适配器 'pi' 或自定义平台 ID
+  rules: {
+    // 默认开启：不支持原生插件 rules 的平台（如 Codex/Claude/Pi）自动降级写入全局规则区块；设为 false 可关闭
+    fallbackToInstructions: true,
+  },
   marketplace: {
     // 可选：显式控制 marketplace 清单
     enabled: true,
@@ -156,7 +175,7 @@ agentweave pack ./dist --out ./agentweave-dist.tar.gz
 构建产物：
 
 - `<outDir>/<targetId>/<pluginName>/`：各平台可直接消费的成品包；
-- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`）；
+- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）；
 - `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：平铺 `outDir` 内容的 POSIX `.tar.gz` Release 归档（保留 `+x` 权限，拒绝符号链接，适合 GitHub Releases 分发）。
 
 ---
@@ -202,23 +221,24 @@ export default defineAdapter({
 
 ## 4. 独立安装器 CLI（`npx @agentweave/install`）
 
-用户或 AI 在任意终端无需安装 `@agentweave/core` 或第三方适配器，即可消费构建产物完成全局安装。支持 **主分支 / 指定分支 / GitHub Releases** 三种分发模式：
+用户或 AI 在任意终端无需安装 `@agentweave/core` 或第三方适配器，即可消费构建产物完成全局安装。支持**主分支 / 指定分支 / GitHub Releases** 三种分发模式：
 
 ```sh
 npx @agentweave/install <仓库地址、构建目录或 .tar.gz 归档> [选项]
+npx @agentweave/install uninstall <插件名> [-t AGENT ...] [--all] [--dry-run] [-y] [--json]
 ```
 
 | 参数                   | 说明                                                                                                                |
 | :--------------------- | :------------------------------------------------------------------------------------------------------------------ |
-| `<source>`             | 必填。支持 `owner/repo` 简写、公开 Git HTTPS/SSH 地址、本地构建目录、以及本地或远程 `.tar.gz` / `.tgz` 归档         |
-| `-t, --target <AGENT>` | 指定目标平台（可重复 `-t codex -t cursor` 或逗号分隔 `-t codex,cursor`）                                            |
-| `--all`                | 安装到本机**全部已检测到且支持声明式安装**的构建目标                                                                |
+| `<source>`             | 必填。支持 `owner/repo` 简写、公开 Git HTTPS/SSH 地址、本地构建目录，以及本地或远程 `.tar.gz` / `.tgz` 归档         |
+| `-t, --target <AGENT>` | 指定要安装或卸载的目标平台（可重复 `-t codex -t cursor` 或逗号分隔 `-t codex,cursor`）                              |
+| `--all`                | 安装到本机**全部已检测且支持声明式安装**的平台，或从全部已检测到该插件的平台卸载                                    |
 | `-p, --plugin <NAME>`  | 多插件构建产物中，仅安装指定插件（可重复传入）                                                                      |
 | `--dir <SUBDIR>`       | 指定构建产物所在子目录（默认自动识别根目录或 `dist/`）                                                              |
 | `--ref <REF>`          | 远程仓库分支或标签；未传 `--release` 时走 Git 分支/标签，配合 `--release` 时指定 Release 标签（如 `--ref v1.2.0`）  |
 | `--release`            | 强制从 GitHub Releases 拉取成品包（优先直链 `agentweave-dist.tar.gz`，找不到再通过 API 匹配 `*.agentweave.tar.gz`） |
 | `--asset <FILE>`       | 在 Release 模式下显式指定资产文件名（用于单 Release 含多个产物包的场景）                                            |
-| `--dry-run`            | 仅预览将执行的全局安装步骤与目标路径，**不写入磁盘**                                                                |
+| `--dry-run`            | 仅预览将执行的全局安装或卸载步骤与目标路径，**不修改磁盘**                                                          |
 | `-y, --yes`            | 非交互跳过确认直接写入（AI Agent / 脚本 / CI 必传）                                                                 |
 | `--json`               | 输出结构化 JSON，便于程序或 AI 解析                                                                                 |
 
