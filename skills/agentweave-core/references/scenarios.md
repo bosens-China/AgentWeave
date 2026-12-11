@@ -91,12 +91,13 @@ npx @agentweave/install ./dist -t cursor -t antigravity --dry-run --json
 npx @agentweave/install ./dist -t cursor -t antigravity -y
 ```
 
-内置 4 平台的全局落盘行为：
+官方内置 5 平台的全局落盘行为：
 
-- **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包。
-- **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包。
-- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为带 `alwaysApply: true` 的 `.mdc`）。
+- **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包；插件含 `rules/*.md` 且开启降级（默认开启）时，自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入 `~/.codex/AGENTS.md`（或 `AGENTS.override.md`）。
+- **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包；插件含 `rules/*.md` 时默认降级写入 `~/.claude/CLAUDE.md` 规则区块。
+- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为 `.mdc`，支持 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`）。
 - **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；`rules/*.md` 已合并为 `rules/AGENTS.md`）。
+- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：Skills 打包复制到 `~/.pi/agent/agentweave-packages/<pluginName>` 并登记 `settings.json`，MCP 自动拆包合并到 `~/.pi/agent/mcp.json`，`rules/*.md` 默认降级写入 `~/.pi/agent/AGENTS.md` 规则区块。
 
 ---
 
@@ -167,6 +168,11 @@ npx @agentweave/install https://example.com/releases/agentweave-dist.tar.gz --al
 
 # 产物不在根目录或 dist/，而在自定义子目录（如 release/agents）
 npx @agentweave/install owner/my-team-kit --dir release/agents -t antigravity -y
+
+# 5. 按插件名卸载（同步清理插件本体与注入的全局规则区块）
+npx @agentweave/install uninstall my-team-kit --all --dry-run --json
+npx @agentweave/install uninstall my-team-kit --all -y --json
+npx @agentweave/install uninstall my-team-kit -t codex,claude -y
 ```
 
 执行机制：
@@ -279,7 +285,7 @@ export default defineAdapter({
 
   compile(source) {
     // 返回编译后的 { tree: { files, modes }, warnings }
-    // 完整参考仓库内 packages/adapter-pi/index.ts
+    // 完整参考仓库内 adapters/pi/index.ts
     return {
       tree: {
         files: {
@@ -320,17 +326,17 @@ export default defineAdapter({
 })
 ```
 
-### 4.5 在 Core 构建中接入外部适配器
+### 4.5 在 Core 构建中接入自定义适配器
 
 ```ts
 // agentweave.config.ts
 import { defineConfig } from '@agentweave/core'
-import piAdapter from './adapters/pi.ts'
+import myAgentAdapter from './adapters/myagent.ts'
 
 export default defineConfig({
   outDir: 'dist',
-  targets: ['codex', 'claude', 'cursor', 'antigravity', 'pi'],
-  adapters: [piAdapter],
+  targets: ['codex', 'claude', 'cursor', 'antigravity', 'pi', 'myagent'],
+  adapters: [myAgentAdapter],
 })
 ```
 
