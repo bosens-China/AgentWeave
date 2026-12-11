@@ -111,24 +111,27 @@ jobs:
             pkg_name=$(echo "$pkg" | jq -r '.name')
             pkg_version=$(echo "$pkg" | jq -r '.version')
             tag=$(echo "$pkg" | jq -r '.tag')
+            publish_npm=$(echo "$pkg" | jq -r 'if has("publishNpm") then .publishNpm else true end')
 
-            # Publish to npm (or verify identical already-published tarball) BEFORE tagging,
-            # so a failed npm publish never leaves a Git tag blocking workflow_dispatch recovery.
-            # pnpm applies publishConfig.exports and resolves workspace references.
-            pnpm --config.ignore-scripts=true --dir "$pkg_path" pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
-            tarball=$(jq -er '.filename' "$RUNNER_TEMP/pack.json")
-            integrity=$(node -e 'const { createHash } = require("node:crypto"); const { readFileSync } = require("node:fs"); process.stdout.write("sha512-" + createHash("sha512").update(readFileSync(process.argv[1])).digest("base64"))' "$tarball")
-            encoded_name=$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "$pkg_name")
-            status=$(curl --silent --show-error --output "$RUNNER_TEMP/npm-version.json" --write-out '%{http_code}' "https://registry.npmjs.org/${encoded_name}/${pkg_version}")
-            if [ "$status" = 200 ]; then
-              published_integrity=$(jq -r '.dist.integrity' "$RUNNER_TEMP/npm-version.json")
-              test "$published_integrity" = "$integrity" || { echo "Published package ${pkg_name}@${pkg_version} differs from this build"; exit 1; }
-              echo "Identical package ${pkg_name}@${pkg_version} already published"
-            elif [ "$status" = 404 ]; then
-              npm publish "$tarball" --access public
-            else
-              echo "Unable to check npm registry for ${pkg_name}@${pkg_version}: HTTP $status"
-              exit 1
+            if [ "$publish_npm" = "true" ]; then
+              # Publish to npm (or verify identical already-published tarball) BEFORE tagging,
+              # so a failed npm publish never leaves a Git tag blocking workflow_dispatch recovery.
+              # pnpm applies publishConfig.exports and resolves workspace references.
+              pnpm --config.ignore-scripts=true --dir "$pkg_path" pack --json --pack-destination "$RUNNER_TEMP" > "$RUNNER_TEMP/pack.json"
+              tarball=$(jq -er '.filename' "$RUNNER_TEMP/pack.json")
+              integrity=$(node -e 'const { createHash } = require("node:crypto"); const { readFileSync } = require("node:fs"); process.stdout.write("sha512-" + createHash("sha512").update(readFileSync(process.argv[1])).digest("base64"))' "$tarball")
+              encoded_name=$(node -e 'console.log(encodeURIComponent(process.argv[1]))' "$pkg_name")
+              status=$(curl --silent --show-error --output "$RUNNER_TEMP/npm-version.json" --write-out '%{http_code}' "https://registry.npmjs.org/${encoded_name}/${pkg_version}")
+              if [ "$status" = 200 ]; then
+                published_integrity=$(jq -r '.dist.integrity' "$RUNNER_TEMP/npm-version.json")
+                test "$published_integrity" = "$integrity" || { echo "Published package ${pkg_name}@${pkg_version} differs from this build"; exit 1; }
+                echo "Identical package ${pkg_name}@${pkg_version} already published"
+              elif [ "$status" = 404 ]; then
+                npm publish "$tarball" --access public
+              else
+                echo "Unable to check npm registry for ${pkg_name}@${pkg_version}: HTTP $status"
+                exit 1
+              fi
             fi
 
             if ! gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${tag}" -f "sha=${COMMIT_SHA}" >/dev/null; then

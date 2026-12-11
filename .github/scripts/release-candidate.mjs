@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import process from 'node:process'
 import console from 'node:console'
@@ -52,28 +52,66 @@ const configuredPackages = Object.entries(config.packages ?? {}).map(
   ([releasePath, entry]) => {
     // The CLI tracks the repo root because it ships code from multiple workspaces.
     const pkgPath = releasePath === '.' ? 'packages/cli' : releasePath
-    const pkgJson = JSON.parse(
-      readFileSync(join(rootDir, pkgPath, 'package.json'), 'utf8'),
-    )
+    const pkgJsonPath = join(rootDir, pkgPath, 'package.json')
+    const pluginJsonPath = join(rootDir, pkgPath, 'plugin.json')
+    const isNpmPackage = existsSync(pkgJsonPath)
+    const metaPath = isNpmPackage ? pkgJsonPath : pluginJsonPath
+    const metaJson = JSON.parse(readFileSync(metaPath, 'utf8'))
     const component =
       typeof entry?.component === 'string' && entry.component
         ? entry.component
         : basename(pkgPath)
     const manifestVersion = manifest[releasePath]
     if (
-      typeof pkgJson.version !== 'string' ||
-      !SEMVER_RE.test(pkgJson.version) ||
-      pkgJson.version !== manifestVersion
+      typeof metaJson.version !== 'string' ||
+      !SEMVER_RE.test(metaJson.version) ||
+      metaJson.version !== manifestVersion
     ) {
-      throw new Error(`包 ${pkgPath} 的 package.json 与 manifest 版本不一致`)
+      const metaLabel = isNpmPackage ? 'package.json' : 'plugin.json'
+      throw new Error(`包 ${pkgPath} 的 ${metaLabel} 与 manifest 版本不一致`)
+    }
+    if (entry?.['release-type'] === 'simple') {
+      const versionTxtPath = join(rootDir, releasePath, 'version.txt')
+      if (existsSync(versionTxtPath)) {
+        const versionTxt = readFileSync(versionTxtPath, 'utf8').trim()
+        if (versionTxt !== manifestVersion) {
+          throw new Error(
+            `文件 ${join(releasePath, 'version.txt')} 的版本（${versionTxt}）与 manifest 版本（${manifestVersion}）不一致`,
+          )
+        }
+      }
+    }
+    for (const extra of Array.isArray(entry?.['extra-files'])
+      ? entry['extra-files']
+      : []) {
+      if (
+        extra?.type === 'json' &&
+        extra?.jsonpath === '$.version' &&
+        typeof extra?.path === 'string' &&
+        extra.path
+      ) {
+        const extraRelPath = join(releasePath, extra.path)
+        const extraJson = JSON.parse(
+          readFileSync(join(rootDir, extraRelPath), 'utf8'),
+        )
+        if (
+          typeof extraJson.version !== 'string' ||
+          extraJson.version !== manifestVersion
+        ) {
+          throw new Error(
+            `附加文件 ${extraRelPath} 的版本（${extraJson.version ?? '缺失'}）与 manifest 版本（${manifestVersion}）不一致`,
+          )
+        }
+      }
     }
     return {
       releasePath,
       path: pkgPath,
-      name: pkgJson.name,
+      name: metaJson.name,
       component,
-      version: pkgJson.version,
-      tag: `${component}-v${pkgJson.version}`,
+      version: metaJson.version,
+      tag: `${component}-v${metaJson.version}`,
+      publishNpm: isNpmPackage,
     }
   },
 )

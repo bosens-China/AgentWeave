@@ -29,6 +29,12 @@ async function createFixture() {
       JSON.stringify({ name, version }),
     )
   }
+  await mkdir(join(dir, 'agentweave'), { recursive: true })
+  await writeFile(
+    join(dir, 'agentweave/plugin.json'),
+    JSON.stringify({ name: 'agentweave', version: '0.2.0' }),
+  )
+  await writeFile(join(dir, 'agentweave/version.txt'), '0.2.0\n')
   const config = join(dir, 'release-please-config.json')
   const manifest = join(dir, '.release-please-manifest.json')
   const pulls = join(dir, 'pulls.json')
@@ -38,6 +44,7 @@ async function createFixture() {
     JSON.stringify({
       'packages/core': '0.1.1',
       'packages/installer': '0.1.0',
+      agentweave: '0.2.0',
       '.': '0.4.1',
     }),
   )
@@ -92,16 +99,26 @@ test('identifies package releases with separate versions and the root CLI compon
     head: { ref: 'release-please--branches--main--components--install' },
     merge_commit_sha: 'install-sha',
   }
+  const pluginPr = {
+    ...corePr,
+    number: 15,
+    title: 'chore(main): release plugin 0.2.0',
+    head: { ref: 'release-please--branches--main--components--plugin' },
+    merge_commit_sha: 'plugin-sha',
+  }
 
-  await writeFile(pulls, JSON.stringify([cliPr, corePr, installPr]))
+  await writeFile(pulls, JSON.stringify([cliPr, corePr, installPr, pluginPr]))
   expect(run('cli-sha')).toContain(
-    'release=true\npr=12\npackages=[{"path":"packages/cli","name":"@agentweave/cli","component":"cli","version":"0.4.1","tag":"cli-v0.4.1"}]',
+    'release=true\npr=12\npackages=[{"path":"packages/cli","name":"@agentweave/cli","component":"cli","version":"0.4.1","tag":"cli-v0.4.1","publishNpm":true}]',
   )
   expect(run('core-sha')).toContain(
-    'release=true\npr=13\npackages=[{"path":"packages/core","name":"@agentweave/core","component":"core","version":"0.1.1","tag":"core-v0.1.1"}]',
+    'release=true\npr=13\npackages=[{"path":"packages/core","name":"@agentweave/core","component":"core","version":"0.1.1","tag":"core-v0.1.1","publishNpm":true}]',
   )
   expect(run('install-sha')).toContain(
-    'release=true\npr=14\npackages=[{"path":"packages/installer","name":"@agentweave/install","component":"install","version":"0.1.0","tag":"install-v0.1.0"}]',
+    'release=true\npr=14\npackages=[{"path":"packages/installer","name":"@agentweave/install","component":"install","version":"0.1.0","tag":"install-v0.1.0","publishNpm":true}]',
+  )
+  expect(run('plugin-sha')).toContain(
+    'release=true\npr=15\npackages=[{"path":"agentweave","name":"agentweave","component":"plugin","version":"0.2.0","tag":"plugin-v0.2.0","publishNpm":false}]',
   )
   expect(run('other-sha')).toBe('release=false\n')
 
@@ -149,6 +166,7 @@ test('identifies all bumped packages from a single combined release-please PR', 
     JSON.stringify({
       'packages/core': '0.1.0',
       'packages/installer': '0.1.0',
+      agentweave: '0.1.0',
       '.': '0.4.0',
     }),
   )
@@ -166,6 +184,15 @@ test('identifies all bumped packages from a single combined release-please PR', 
       component: 'core',
       version: '0.1.1',
       tag: 'core-v0.1.1',
+      publishNpm: true,
+    },
+    {
+      path: 'agentweave',
+      name: 'agentweave',
+      component: 'plugin',
+      version: '0.2.0',
+      tag: 'plugin-v0.2.0',
+      publishNpm: false,
     },
     {
       path: 'packages/cli',
@@ -173,6 +200,7 @@ test('identifies all bumped packages from a single combined release-please PR', 
       component: 'cli',
       version: '0.4.1',
       tag: 'cli-v0.4.1',
+      publishNpm: true,
     },
   ])
 
@@ -182,6 +210,7 @@ test('identifies all bumped packages from a single combined release-please PR', 
     JSON.stringify({
       'packages/core': '0.1.1',
       'packages/installer': '0.1.0',
+      agentweave: '0.2.0',
       '.': '0.4.1',
     }),
   )
@@ -200,7 +229,7 @@ test('supports --dispatch backfill for untagged manifest versions and attaches p
     labels: [{ name: 'autorelease: pending' }],
   }
   await writeFile(pulls, JSON.stringify([pendingPr]))
-  await writeFile(tagsFile, 'install-v0.1.0\ncli-v0.4.0\n')
+  await writeFile(tagsFile, 'install-v0.1.0\nplugin-v0.2.0\ncli-v0.4.0\n')
 
   const output = run('fix-sha', undefined, ['--dispatch', '--tags', tagsFile])
   expect(output).toContain('release=true\npr=8\n')
@@ -213,8 +242,41 @@ test('supports --dispatch backfill for untagged manifest versions and attaches p
     'cli-v0.4.1',
   ])
 
-  await writeFile(tagsFile, 'core-v0.1.1\ninstall-v0.1.0\ncli-v0.4.1\n')
+  await writeFile(
+    tagsFile,
+    'core-v0.1.1\ninstall-v0.1.0\nplugin-v0.2.0\ncli-v0.4.1\n',
+  )
   expect(run('fix-sha', undefined, ['--dispatch', '--tags', tagsFile])).toBe(
     'release=false\n',
   )
+})
+
+test('rejects release when plugin.json or version.txt drifts from manifest', async () => {
+  const { dir, pulls, run } = await createFixture()
+  await writeFile(
+    join(dir, 'agentweave/plugin.json'),
+    JSON.stringify({ name: 'agentweave', version: '0.1.9' }),
+  )
+  await writeFile(
+    pulls,
+    JSON.stringify([
+      {
+        number: 30,
+        title: 'chore(main): release plugin 0.2.0',
+        merged_at: '2026-01-04T00:00:00Z',
+        merge_commit_sha: 'drift-sha',
+        base: { ref: 'main' },
+        head: { ref: 'release-please--branches--main--components--plugin' },
+        labels: [{ name: 'autorelease: pending' }],
+      },
+    ]),
+  )
+  expect(() => run('drift-sha')).toThrow(/plugin\.json/)
+
+  await writeFile(
+    join(dir, 'agentweave/plugin.json'),
+    JSON.stringify({ name: 'agentweave', version: '0.2.0' }),
+  )
+  await writeFile(join(dir, 'agentweave/version.txt'), '0.1.9\n')
+  expect(() => run('drift-sha')).toThrow(/version\.txt/)
 })
