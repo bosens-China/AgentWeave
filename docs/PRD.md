@@ -67,4 +67,4 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 - Web 采用清晰的分组导航：**资源库（插件 / Skills & MCP）**、**全局规则（个人规则 / 平台规则检查）**、**发现与导入（本机发现 / GitHub 来源）**、**平台**、**设置**；保存中央资源仅等待轻量刷新，同步状态与 GitHub 检查后台静默更新。
 - 管理型 CLI（`agentweave`）与 Web 能力 1:1 对齐，所有读写查询均支持 `--json` 与非交互参数（`--yes` / `--apply`），便于终端脚本与 AI Agent 直接调用。
 
-安装与使用见 [快速上手](../apps/docs/docs/guide/getting-started.md) 与 [CLI 命令](../apps/docs/docs/reference/cli.md)。
+安装与接入方式见 [README](../README.md) 与内置 [AI Skills](../agentweave/skills/)。
