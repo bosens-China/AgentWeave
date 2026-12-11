@@ -1,11 +1,20 @@
 {
   "name": "agentweave",
+  "displayName": "AgentWeave",
   "version": "0.5.1",
   "description": "AgentWeave 官方插件：内置 agentweave-core（跨平台插件开发、构建与独立安装）与 agentweave-cli（本机中央仓库与多平台同步管理）两个 Skill",
   "author": {
     "name": "yliu"
   },
   "homepage": "https://github.com/bosens-China/AgentWeave",
+  "repository": "https://github.com/bosens-China/AgentWeave",
   "license": "MIT",
-  "keywords": ["agentweave", "skills", "mcp", "plugins", "cross-platform"]
+  "category": "Developer Tools",
+  "logo": "./logo.svg",
+  "keywords": ["agentweave", "skills", "mcp", "plugins", "cross-platform"],
+  "suggestedPrompts": [
+    "把本机 Codex 的全局规则和 Skills 导入中央仓库，再同步到 Cursor 和 Claude Code",
+    "把当前仓库改造成 AgentWeave 跨平台插件，并配置构建与 Release 打包",
+    "检查本机各 AI 平台的全局规则文件，清理已卸载插件残留的规则区块"
+  ]
 }

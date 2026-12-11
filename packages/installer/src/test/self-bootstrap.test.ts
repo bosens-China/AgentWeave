@@ -1,5 +1,5 @@
 import { buildPluginProject, packBuildArtifacts } from '@agentweave/core'
-import { cp, stat } from 'node:fs/promises'
+import { cp, mkdir, readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runInstallerCli } from '../index.js'
@@ -22,6 +22,10 @@ describe('AgentWeave repo self-bootstrap', () => {
     const repoCopy = join(temp, 'repo')
     const home = join(temp, 'home')
 
+    const pluginPkg = JSON.parse(
+      await readFile(join(REPO_ROOT, 'agentweave/plugin.json'), 'utf8'),
+    ) as { version: string }
+
     await cp(join(REPO_ROOT, 'agentweave'), join(repoCopy, 'agentweave'), {
       recursive: true,
     })
@@ -30,9 +34,15 @@ describe('AgentWeave repo self-bootstrap', () => {
       join(repoCopy, 'agentweave.config.ts'),
     )
     await cp(join(REPO_ROOT, 'LICENSE'), join(repoCopy, 'LICENSE'))
+    await mkdir(join(repoCopy, 'apps/web/public'), { recursive: true })
+    await cp(
+      join(REPO_ROOT, 'apps/web/public/favicon.svg'),
+      join(repoCopy, 'apps/web/public/favicon.svg'),
+    )
 
     const manifest = await buildPluginProject({ from: repoCopy })
     expect(manifest.pluginName).toBe('agentweave')
+    expect(manifest.pluginVersion).toBe(pluginPkg.version)
     expect(manifest.targets.map((item) => item.targetId)).toEqual([
       'codex',
       'claude',
@@ -64,6 +74,9 @@ describe('AgentWeave repo self-bootstrap', () => {
       join(home, '.pi/agent/agentweave-packages/agentweave'),
     ]
     for (const dir of installedDirs) {
+      expect(await exists(join(dir, 'logo.svg'))).toBe(true)
+      expect(await exists(join(dir, 'version.txt'))).toBe(false)
+      expect(await exists(join(dir, 'CHANGELOG.md'))).toBe(false)
       expect(await exists(join(dir, 'skills/agentweave-core/SKILL.md'))).toBe(
         true,
       )
@@ -71,6 +84,18 @@ describe('AgentWeave repo self-bootstrap', () => {
         true,
       )
     }
+    const agyManifest = JSON.parse(
+      await readFile(
+        join(home, '.gemini/config/plugins/agentweave/plugin.json'),
+        'utf8',
+      ),
+    ) as Record<string, unknown>
+    expect(agyManifest.displayName).toBe('AgentWeave')
+    expect(agyManifest.logo).toBe('./logo.svg')
+    expect(agyManifest.repository).toBe(
+      'https://github.com/bosens-China/AgentWeave',
+    )
+    expect(Array.isArray(agyManifest.suggestedPrompts)).toBe(true)
 
     await runInstallerCli({
       argv: ['uninstall', 'agentweave', '-t', 'cursor,antigravity,pi', '-y'],
