@@ -7,6 +7,10 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./node": {
+      "types": "./src/node-uninstall.ts",
+      "default": "./src/node-uninstall.ts"
     }
   },
   "scripts": {

@@ -11,6 +11,7 @@ export const SUPPORTED_INSTALL_STEP_TYPES = [
   'copy-skills',
   'merge-json',
   'register-json-array',
+  'upsert-instruction-block',
 ] as const
 
 /**
@@ -54,6 +55,17 @@ export type BuildInstallStep =
       key: string
       /** Path string to append if not already present (supports `~/` and `{{pluginName}}`). */
       value: string
+    }
+  | {
+      type: 'upsert-instruction-block'
+      /** Default global instructions file path under the user's home directory (supports `~/`). */
+      path: string
+      /** Optional higher-priority override paths checked before `path` (e.g. `~/.codex/AGENTS.override.md`). */
+      overridePaths?: string[]
+      /** Managed block identifier (e.g. `agentweave:<pluginName>`). */
+      blockId: string
+      /** Clean Markdown body placed inside the managed comment block. */
+      content: string
     }
 
 export type BuildInstallMethod =

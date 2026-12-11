@@ -57,6 +57,7 @@ export default tseslint.config(
   },
   {
     files: [
+      'adapters/**/*.ts',
       'packages/**/*.ts',
       'scripts/**/*.ts',
       'examples/**/*.ts',

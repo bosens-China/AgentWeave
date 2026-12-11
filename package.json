@@ -22,12 +22,11 @@
     "typecheck": "tsc --noEmit && pnpm -r run typecheck",
     "lint": "eslint .",
     "test": "vitest run",
-    "format": "prettier --write apps packages scripts docs README.md package.json pnpm-workspace.yaml tsconfig.json vitest.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
+    "format": "prettier --write apps packages adapters scripts docs README.md package.json pnpm-workspace.yaml tsconfig.json vitest.config.ts --ignore-path .gitignore --ignore-path .prettierignore",
     "pack:core": "pnpm --filter @agentweave/core pack --pack-destination dist",
     "pack:install": "pnpm --filter @agentweave/install pack --pack-destination dist",
     "pack:cli": "pnpm --filter @agentweave/cli pack --pack-destination dist",
-    "pack:adapter-pi": "pnpm --filter @agentweave/adapter-pi pack --pack-destination dist",
-    "pack:all": "pnpm run pack:core && pnpm run pack:install && pnpm run pack:cli && pnpm run pack:adapter-pi"
+    "pack:all": "pnpm run pack:core && pnpm run pack:install && pnpm run pack:cli"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

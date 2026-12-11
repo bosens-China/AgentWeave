@@ -9,6 +9,7 @@ import type {
 export * from './mcp.js'
 export * from './adapter.js'
 export * from './build-manifest.js'
+export * from './instruction-block.js'
 
 export type ResourceKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
 export type NewResource = { id: string; tags?: string[] } & (
@@ -345,6 +346,16 @@ export type Overview = {
   mcpProtocolBaseline: string
 }
 
-export type { Api, ApiAction, SocketRequest, SocketResponse } from './api.js'
+export type {
+  Api,
+  ApiAction,
+  CleanInstructionBlockTarget,
+  CleanInstructionFilePreview,
+  PluginInstructionBlockStatus,
+  SocketRequest,
+  SocketResponse,
+  TargetInstructionFileSnapshot,
+  TargetInstructionPluginBlock,
+} from './api.js'
 
 export * from './operations.js'

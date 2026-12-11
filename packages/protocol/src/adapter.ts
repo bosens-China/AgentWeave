@@ -1,3 +1,8 @@
+import type {
+  BuildInstallStep,
+  BuildTargetInstallPlan,
+} from './build-manifest.js'
+
 export const ADAPTER_API_VERSION = 1 as const
 export const SUPPORTED_ADAPTER_API_VERSIONS = [1] as const
 
@@ -30,14 +35,30 @@ export type ExternalPluginRulesFormat = 'none' | 'antigravity' | 'cursor-mdc'
 export type ExternalPluginSpec = {
   installDir: string
   manifestPath?: string
+  manifestSchema?: string
   mcpPath?: string
+  mcpSchema?: string
   mcpVariant?: ExternalMcpVariant
   rootVariable?: string
   supportsAgents?: boolean
   rulesFormat?: ExternalPluginRulesFormat
   allowedManifestFields?: string[]
+  portableMcpTypes?: boolean
   privateDir?: string
   mergeManifest?: boolean
+}
+
+export type AdapterUninstallContext = {
+  pluginName: string
+  home: string
+  dryRun: boolean
+}
+
+export type AdapterUninstallResult = {
+  found: boolean
+  paths: string[]
+  warnings: string[]
+  removedItems: string[]
 }
 
 export type CopyRule =
@@ -70,10 +91,18 @@ export type MarketplaceOptions = {
 
 export type MarketplaceConfig = boolean | MarketplaceOptions
 
+export type RulesOptions = {
+  /** Fallback plugin `rules/*.md` into global instructions files on platforms without native plugin rules (default `true`). */
+  fallbackToInstructions?: boolean
+}
+
+export type RulesConfig = boolean | RulesOptions
+
 export type AgentWeaveSourceConfig = {
   outDir?: string
   targets?: string[]
   marketplace?: MarketplaceConfig
+  rules?: RulesConfig
   copy?: CopyRule[]
   exclude?: ExcludeRule[]
 }
@@ -116,4 +145,161 @@ export type ExternalAdapterConfig = {
   mcp?: ExternalAdapterMcpConfig
   detectCommands?: string[]
   detectPaths?: string[]
+}
+
+export type AdapterTree = {
+  files: Record<string, string>
+  modes?: Record<string, number>
+}
+
+export type AdapterDetectConfig = {
+  commands?: string[]
+  paths?: string[]
+}
+
+export type AdapterPaths = {
+  root: string
+  skills?: string
+  usesSharedSkills?: boolean
+  privateSkills?: string
+  sharedSkills?: string[]
+  flatSkills?: boolean
+  instructions?: string | string[]
+  instructionsLimit?: number
+  instructionsBlockId?: string
+  mcp?: ExternalAdapterMcpConfig
+  pluginDir?: string
+}
+
+export type AdapterPluginSourceLike = {
+  meta: {
+    id: string
+    name: string
+    version?: string
+    description?: string
+    category?: string
+    displayName?: string
+  }
+  config?: {
+    rules?: {
+      fallbackToInstructions?: boolean
+    }
+  }
+  skills: Array<{
+    id: string
+    files: Record<string, string>
+    modes?: Record<string, number>
+  }>
+  mcps: Array<{
+    id: string
+    config: Record<string, unknown>
+  }>
+  agents: Array<{
+    id: string
+    filename: string
+    content: string
+  }>
+  rules: Array<{
+    id: string
+    filename: string
+    content: string
+  }>
+  platforms: Record<string, AdapterTree>
+  assets?: AdapterTree
+  runtimeFiles?: AdapterTree
+  warnings?: string[]
+}
+
+export type AdapterCompileResultLike = {
+  tree: AdapterTree
+  warnings: string[]
+}
+
+export type AdapterMarketplaceContextLike = {
+  marketName: string
+  displayName: string
+  description: string
+  owner: { name: string; email?: string; url?: string }
+  category?: string
+  version?: string
+  sourcePrefix?: string
+  sources: AdapterPluginSourceLike[]
+  outDir: string
+}
+
+export type AdapterInstallPlanContextLike = {
+  source: AdapterPluginSourceLike
+  pluginName: string
+  warnings: string[]
+  buildMcpStep: () => BuildInstallStep | null
+  buildRulesFallbackStep: () => BuildInstallStep | null
+}
+
+export type AdapterBuildSlice = {
+  pluginSpec?: ExternalPluginSpec
+  privateDir?: string
+  compile?: (
+    source: AdapterPluginSourceLike,
+    ctx: unknown,
+  ) => AdapterCompileResultLike | Promise<AdapterCompileResultLike>
+  buildMarketplace?: (
+    ctx: AdapterMarketplaceContextLike,
+  ) => Record<string, string> | Promise<Record<string, string>>
+}
+
+export type AdapterInstallerSlice = {
+  support: PluginSupport
+  buildInstallPlan?: (
+    ctx: AdapterInstallPlanContextLike,
+  ) =>
+    | Omit<BuildTargetInstallPlan, 'targetName'>
+    | Promise<Omit<BuildTargetInstallPlan, 'targetName'>>
+  uninstall?: (
+    ctx: AdapterUninstallContext,
+  ) => AdapterUninstallResult | Promise<AdapterUninstallResult>
+}
+
+export type AdapterManageSlice = {
+  nativePluginKind?: 'codex' | 'claude' | 'cursor' | 'antigravity'
+  discoverRemote?: (ctx: {
+    files: Record<string, string>
+    modes: Record<string, number>
+    helpers: {
+      toText: (base64: string) => string
+      subtree: <T>(
+        record: Record<string, T> | undefined,
+        directory: string,
+      ) => Record<string, T>
+    }
+  }) => unknown
+  readPlugins?: (...args: never[]) => Promise<unknown>
+  planPlugins?: (...args: never[]) => Promise<unknown>
+}
+
+/**
+ * Unified 4-slice pure-TS platform adapter contract consumed on demand by:
+ * - `@agentweave/core` (`paths` + `build` + `installer.buildInstallPlan`)
+ * - `@agentweave/install` (`paths` + `installer`)
+ * - `@agentweave/cli` / Web (`paths` + `resolvePaths` + `build` + `installer` + `manage`)
+ */
+export type PlatformAdapter = {
+  apiVersion?: number
+  id: string
+  name: string
+  platformVersion?: string
+  homepage?: string
+  /** Include in default `agentweave-core build` targets when user omits `targets`. */
+  defaultBuildTarget?: boolean
+  detect?: AdapterDetectConfig
+  paths: AdapterPaths
+  resolvePaths?: (home: string) => AdapterPaths | Promise<AdapterPaths>
+  build?: AdapterBuildSlice
+  installer?: AdapterInstallerSlice
+  manage?: AdapterManageSlice
+}
+
+export function definePlatformAdapter<T extends PlatformAdapter>(
+  adapter: T,
+): T {
+  return adapter
 }

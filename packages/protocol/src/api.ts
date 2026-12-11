@@ -138,6 +138,64 @@ export interface Api {
       rawContent: string
     }
   }
+  'inspect-target-instructions': {
+    request: { targetIds?: string[] }
+    response: {
+      files: TargetInstructionFileSnapshot[]
+    }
+  }
+  'preview-clean-instruction-blocks': {
+    request: { items: CleanInstructionBlockTarget[] }
+    response: {
+      previews: CleanInstructionFilePreview[]
+    }
+  }
+  'apply-clean-instruction-blocks': {
+    request: { items: CleanInstructionBlockTarget[] }
+    response: {
+      cleaned: CleanInstructionFilePreview[]
+    }
+  }
+}
+
+export type PluginInstructionBlockStatus = 'installed' | 'disabled' | 'orphaned'
+
+export type TargetInstructionPluginBlock = {
+  blockId: string
+  pluginName: string
+  status: PluginInstructionBlockStatus
+  content: string
+  startLine: number
+  endLine: number
+}
+
+export type TargetInstructionFileSnapshot = {
+  targetId: string
+  targetName: string
+  path: string
+  exists: boolean
+  isOverride?: boolean
+  managed: boolean
+  rawContent: string
+  personalContent?: string
+  pluginBlocks: TargetInstructionPluginBlock[]
+  error?: string
+}
+
+export type CleanInstructionBlockTarget = {
+  targetId: string
+  path: string
+  blockId: string
+}
+
+export type CleanInstructionFilePreview = {
+  targetId: string
+  targetName: string
+  path: string
+  blockIds: string[]
+  beforeText: string
+  afterText: string
+  willDeleteFile: boolean
 }
 
 export type ApiAction = keyof Api

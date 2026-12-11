@@ -11,10 +11,6 @@
       "release-type": "node",
       "component": "install"
     },
-    "packages/adapter-pi": {
-      "release-type": "node",
-      "component": "adapter-pi"
-    },
     ".": {
       "release-type": "simple",
       "component": "cli",
