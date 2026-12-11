@@ -7,6 +7,7 @@ import type {
   ExternalPluginSpec,
   MarketplaceConfig,
   MarketplaceOptions,
+  RulesConfig,
 } from '@agentweave/protocol'
 import type {
   AdapterBuildContext,
@@ -32,6 +33,10 @@ export type ResolvedExcludeRule = {
 
 export type ResolvedMarketplaceConfig = MarketplaceOptions & {
   enabled: boolean
+}
+
+export type ResolvedRulesConfig = {
+  fallbackToInstructions: boolean
 }
 
 export type PluginMeta = {
@@ -116,7 +121,7 @@ export type CompileResult = {
 }
 
 /**
- * Custom platform build adapter plugin, such as `@agentweave/adapter-pi`.
+ * Custom platform build adapter plugin (e.g. a third-party `agentweave-adapter-*` package).
  * Can supply a declarative `TargetCompileSpec` / `pluginSpec`, a `compile` function,
  * overlay transforms, or custom marketplace generators — and matches `defineAdapter(...)`.
  */
@@ -158,9 +163,10 @@ export type BuildTargetPlugin =
 
 export type AgentWeaveConfig = Omit<
   AgentWeaveSourceConfig,
-  'marketplace' | 'copy' | 'exclude'
+  'marketplace' | 'rules' | 'copy' | 'exclude'
 > & {
   marketplace?: MarketplaceConfig
+  rules?: RulesConfig
   copy?: CopyRule[]
   exclude?: ExcludeRule[]
   /** Extra target platform adapters/plugins (e.g. third-party npm packages) */
@@ -175,6 +181,7 @@ export type ResolvedSourceConfig = {
   explicitTargets: boolean
   marketplace: ResolvedMarketplaceConfig
   explicitMarketplace: boolean
+  rules: ResolvedRulesConfig
   copy: ResolvedCopyRule[]
   exclude: ResolvedExcludeRule[]
   adapters: BuildTargetPlugin[]
@@ -194,6 +201,8 @@ export type PluginSource = {
   assets?: CoreTree
   /** Optional local runtime files referenced by MCP servers */
   runtimeFiles?: CoreTree
+  /** Non-fatal warnings emitted while scanning the plugin source directory */
+  warnings?: string[]
 }
 
 export type SourceConfigInput = AgentWeaveConfig | null | undefined

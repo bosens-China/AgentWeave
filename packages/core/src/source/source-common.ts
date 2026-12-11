@@ -6,6 +6,19 @@ import type {
   PluginSkillEntry,
 } from '../types.js'
 
+export {
+  cleanRuleBodyForPlainTarget,
+  extractCursorRuleDirective,
+  formatCursorRuleDirective,
+  formatRulesForInstructionBlock,
+  splitFrontmatter,
+  stripFrontmatter,
+  stripPlatformRuleDirectives,
+  toCursorAlwaysApplyMdc,
+  toCursorRuleMdc,
+  type CursorRuleDirective,
+} from './rule-directives.js'
+
 export const RESERVED_DOT_DIRS = new Set([
   '.git',
   '.github',
@@ -80,52 +93,6 @@ export function subtree<T>(
     }
   }
   return result
-}
-
-export function splitFrontmatter(markdown: string): {
-  frontmatter: Record<string, string>
-  body: string
-  hasFrontmatter: boolean
-} {
-  const normalized = markdown.replace(/\r\n/g, '\n')
-  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(normalized)
-  if (!match) {
-    return { frontmatter: {}, body: normalized, hasFrontmatter: false }
-  }
-  const frontmatter: Record<string, string> = {}
-  for (const line of match[1].split('\n')) {
-    const colon = line.indexOf(':')
-    if (colon <= 0) continue
-    const key = line.slice(0, colon).trim()
-    const rawValue = line.slice(colon + 1).trim()
-    if (!key) continue
-    frontmatter[key] = rawValue.replace(/^['"]|['"]$/g, '')
-  }
-  return {
-    frontmatter,
-    body: normalized.slice(match[0].length),
-    hasFrontmatter: true,
-  }
-}
-
-export function stripFrontmatter(markdown: string): string {
-  return splitFrontmatter(markdown).body.trim()
-}
-
-export function toCursorAlwaysApplyMdc(
-  markdown: string,
-  fallbackDescription: string,
-): string {
-  const { frontmatter, body } = splitFrontmatter(markdown)
-  const description = frontmatter.description || fallbackDescription
-  const lines = ['---']
-  lines.push(`description: ${JSON.stringify(description)}`)
-  lines.push('alwaysApply: true')
-  lines.push('---')
-  const trimmedBody = body.trim()
-  return trimmedBody
-    ? `${lines.join('\n')}\n\n${trimmedBody}\n`
-    : `${lines.join('\n')}\n`
 }
 
 export function readJsonFile(

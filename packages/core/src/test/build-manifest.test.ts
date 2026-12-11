@@ -64,15 +64,6 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
     const repo = join(dir, 'repo')
     await createSamplePluginRepo(repo)
 
-    const piAdapter = (
-      await loadTsModule<{ default: UnifiedAdapter }>(
-        resolve(
-          import.meta.dirname,
-          '../../../../packages/adapter-pi/index.ts',
-        ),
-      )
-    ).default
-
     const opencodeAdapter = (
       await loadTsModule<{ default: UnifiedAdapter }>(
         resolve(
@@ -100,7 +91,7 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
 
     const manifest = await buildPluginProject({
       from: repo,
-      extraAdapters: [piAdapter, opencodeAdapter, exoticAdapter],
+      extraAdapters: [opencodeAdapter, exoticAdapter],
       targets: [
         'codex',
         'claude',
@@ -120,12 +111,29 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
     expect(byTarget.get('codex')?.install).toMatchObject({
       method: 'native-cli',
       supported: true,
-      steps: [{ type: 'native-cli', cli: 'codex' }],
+      steps: [
+        { type: 'native-cli', cli: 'codex' },
+        {
+          type: 'upsert-instruction-block',
+          path: '~/.codex/AGENTS.md',
+          overridePaths: ['~/.codex/AGENTS.override.md'],
+          blockId: 'agentweave:demo-kit',
+          content: 'Keep functions small.',
+        },
+      ],
     })
     expect(byTarget.get('claude')?.install).toMatchObject({
       method: 'native-cli',
       supported: true,
-      steps: [{ type: 'native-cli', cli: 'claude' }],
+      steps: [
+        { type: 'native-cli', cli: 'claude' },
+        {
+          type: 'upsert-instruction-block',
+          path: '~/.claude/CLAUDE.md',
+          blockId: 'agentweave:demo-kit',
+          content: 'Keep functions small.',
+        },
+      ],
     })
     expect(byTarget.get('cursor')?.install).toMatchObject({
       method: 'package',
@@ -142,7 +150,7 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
       ],
     })
 
-    // Pi partial adapter emits package copy + settings.json registration + mcp.json merge
+    // Pi partial adapter emits package copy + settings.json registration + mcp.json merge + rules fallback block
     expect(byTarget.get('pi')?.install).toMatchObject({
       method: 'partial',
       supported: true,
@@ -161,6 +169,12 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
           type: 'merge-json',
           path: '~/.pi/agent/mcp.json',
           key: 'mcpServers',
+        },
+        {
+          type: 'upsert-instruction-block',
+          path: '~/.pi/agent/AGENTS.md',
+          blockId: 'agentweave:demo-kit',
+          content: 'Keep functions small.',
         },
       ],
     })

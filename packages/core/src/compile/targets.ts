@@ -1,71 +1,15 @@
+import {
+  ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
+  antigravityAdapter,
+  claudeAdapter,
+  codexAdapter,
+  cursorAdapter,
+} from '@agentweave/adapters'
 import type { ExternalPluginSpec } from '@agentweave/protocol'
 import type { BuiltinTargetId } from '../config.js'
 import type { TargetCompileSpec } from '../types.js'
 
-export const ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS = [
-  '$schema',
-  'name',
-  'description',
-  'logo',
-  'suggestedPrompts',
-  'displayName',
-  'version',
-  'author',
-  'homepage',
-  'repository',
-  'license',
-  'keywords',
-  'skills',
-  'extensions',
-  'disabled',
-]
-
-export const BUILTIN_COMPILE_SPECS: Record<BuiltinTargetId, TargetCompileSpec> =
-  {
-    codex: {
-      id: 'codex',
-      name: 'Codex',
-      manifestPath: 'plugin.json',
-      manifestSchema:
-        'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
-      mcpPath: 'mcp.json',
-      mcpSchema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
-      mcpVariant: 'codex',
-      rootVariable: '${PLUGIN_ROOT}',
-      supportsAgents: true,
-      rulesFormat: 'none',
-      portableMcpTypes: true,
-    },
-    claude: {
-      id: 'claude',
-      name: 'Claude Code',
-      manifestPath: '.claude-plugin/plugin.json',
-      mcpPath: '.mcp.json',
-      mcpVariant: 'claude',
-      rootVariable: '${CLAUDE_PLUGIN_ROOT}',
-      supportsAgents: true,
-      rulesFormat: 'none',
-    },
-    cursor: {
-      id: 'cursor',
-      name: 'Cursor',
-      manifestPath: '.cursor-plugin/plugin.json',
-      mcpPath: '.mcp.json',
-      mcpVariant: 'cursor',
-      supportsAgents: true,
-      rulesFormat: 'cursor-mdc',
-    },
-    antigravity: {
-      id: 'antigravity',
-      name: 'Antigravity',
-      manifestPath: 'plugin.json',
-      mcpPath: 'mcp_config.json',
-      mcpVariant: 'antigravity',
-      supportsAgents: true,
-      rulesFormat: 'antigravity',
-      allowedManifestFields: ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
-    },
-  }
+export { ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS }
 
 export function compileSpecFromExternal(input: {
   id: string
@@ -78,12 +22,17 @@ export function compileSpecFromExternal(input: {
     id: input.id,
     name: input.name,
     manifestPath: spec.manifestPath ?? 'plugin.json',
+    ...(spec.manifestSchema && { manifestSchema: spec.manifestSchema }),
     mcpPath: spec.mcpPath ?? 'mcp.json',
+    ...(spec.mcpSchema && { mcpSchema: spec.mcpSchema }),
     mcpVariant: spec.mcpVariant ?? 'standard',
     rootVariable: spec.rootVariable,
     supportsAgents: spec.supportsAgents ?? true,
     rulesFormat: spec.rulesFormat ?? 'none',
     allowedManifestFields: spec.allowedManifestFields,
+    ...(spec.portableMcpTypes !== undefined && {
+      portableMcpTypes: spec.portableMcpTypes,
+    }),
     ...(spec.privateDir || input.privateDir
       ? { privateDir: spec.privateDir ?? input.privateDir }
       : {}),
@@ -92,6 +41,30 @@ export function compileSpecFromExternal(input: {
     }),
   }
 }
+
+export const BUILTIN_COMPILE_SPECS: Record<BuiltinTargetId, TargetCompileSpec> =
+  {
+    codex: compileSpecFromExternal({
+      id: codexAdapter.id,
+      name: codexAdapter.name,
+      pluginSpec: codexAdapter.build!.pluginSpec!,
+    }),
+    claude: compileSpecFromExternal({
+      id: claudeAdapter.id,
+      name: claudeAdapter.name,
+      pluginSpec: claudeAdapter.build!.pluginSpec!,
+    }),
+    cursor: compileSpecFromExternal({
+      id: cursorAdapter.id,
+      name: cursorAdapter.name,
+      pluginSpec: cursorAdapter.build!.pluginSpec!,
+    }),
+    antigravity: compileSpecFromExternal({
+      id: antigravityAdapter.id,
+      name: antigravityAdapter.name,
+      pluginSpec: antigravityAdapter.build!.pluginSpec!,
+    }),
+  }
 
 export function resolveCompileSpec(
   targetId: string,

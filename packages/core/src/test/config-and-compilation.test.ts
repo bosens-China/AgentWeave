@@ -109,7 +109,7 @@ describe('@agentweave/core', () => {
     expect(codex.tree.files['hooks/hooks.json']).toBeDefined()
     expect(codex.tree.files['.app.json']).toBeDefined()
     expect(codex.tree.files['rules/AGENTS.md']).toBeUndefined()
-    expect(codex.warnings.some((w) => w.includes('常驻规则'))).toBe(true)
+    expect(codex.warnings.some((w) => w.includes('不含 rules'))).toBe(true)
     const codexMcp = JSON.parse(decodeBase64(codex.tree.files['mcp.json']))
     expect(codexMcp.mcpServers.docs.type).toBe('streamable-http')
     expect(codexMcp.mcpServers.localTool.type).toBe('stdio')
@@ -221,9 +221,12 @@ describe('@agentweave/core', () => {
       },
     }
     const cursorExtracted = extractPluginSource(cursorNative, 'cursor')
-    expect(cursorExtracted.rules.map((r) => r.id)).toEqual(['global'])
+    expect(cursorExtracted.rules.map((r) => r.id)).toEqual(['global', 'scoped'])
+    expect(cursorExtracted.rules[1].content).toContain('<!-- agentweave:cursor')
+    expect(cursorExtracted.rules[1].content).toContain('globs: "*.py"')
+    expect(cursorExtracted.rules[1].content).toContain('alwaysApply: false')
     expect(
       cursorExtracted.platforms.cursor?.files['rules/scoped.mdc'],
-    ).toBeDefined()
+    ).toBeUndefined()
   })
 })

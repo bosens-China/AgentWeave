@@ -224,6 +224,8 @@ export type MarketplaceBuildContext = {
   description: string
   owner: { name: string; email?: string; url?: string }
   category?: string
+  version?: string
+  sourcePrefix?: string
   sources: PluginSource[]
   outDir: string
 }
@@ -234,6 +236,21 @@ export type InstallPlanBuildContext = {
   warnings: string[]
   /** Build an encoded `merge-json` install step from this adapter's `mcp` config. */
   buildMcpStep: () => BuildInstallStep | null
+  /** Build an `upsert-instruction-block` step from `source.rules` when fallback is enabled. */
+  buildRulesFallbackStep: () => BuildInstallStep | null
+}
+
+export type AdapterUninstallContext = {
+  pluginName: string
+  home: string
+  dryRun: boolean
+}
+
+export type AdapterUninstallResult = {
+  found: boolean
+  paths: string[]
+  warnings: string[]
+  removedItems: string[]
 }
 
 export type UnifiedAdapter = {
@@ -280,6 +297,14 @@ export type UnifiedAdapter = {
   ) =>
     | Omit<BuildTargetInstallPlan, 'targetName'>
     | Promise<Omit<BuildTargetInstallPlan, 'targetName'>>
+  /**
+   * Optional platform-specific uninstall handler invoked by `@agentweave/install uninstall`.
+   * Inspects the target platform under `home`, and removes the plugin and any managed
+   * `<!-- agentweave:<pluginName>:start/end -->` global rule block when `dryRun` is false.
+   */
+  uninstall?: (
+    ctx: AdapterUninstallContext,
+  ) => AdapterUninstallResult | Promise<AdapterUninstallResult>
   discoverPlugin?: (ctx: {
     files: Record<string, string>
     modes: Record<string, number>

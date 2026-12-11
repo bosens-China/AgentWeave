@@ -280,7 +280,15 @@ export async function packBuildArtifacts(
   })
 
   const visitedTargetDirs = new Set<string>()
+  let packedTargets = 0
   for (const target of manifest.targets) {
+    if (
+      target.files === 0 &&
+      !target.integrity &&
+      target.install?.supported === false
+    ) {
+      continue
+    }
     if (typeof target.dir !== 'string' || !target.dir.trim()) {
       throw new Error(`构建清单包含无效目标目录：${target.targetId}`)
     }
@@ -312,6 +320,10 @@ export async function packBuildArtifacts(
     for (const entry of entries) {
       entriesByPath.set(entry.path, entry)
     }
+    packedTargets++
+  }
+  if (packedTargets === 0) {
+    throw new Error('构建清单中没有可打包的目标构建目录')
   }
 
   // Include marketplace manifests when they live inside buildDir.

@@ -1,5 +1,6 @@
 import { join, resolve } from 'node:path'
 import { ADAPTER_CORE_HELPERS, type UnifiedAdapter } from '../adapter.js'
+import { OFFICIAL_ADAPTERS } from '../adapters/registry.js'
 import { compilePlugin } from '../compile/compile.js'
 import {
   findPackageAgentWeaveDirs,
@@ -292,6 +293,7 @@ export async function loadPluginProjectSources(options: {
   }
   const extraSpecs = options.extraTargets ?? {}
   const allConfiguredAdapters: BuildTargetPlugin[] = [
+    ...OFFICIAL_ADAPTERS,
     ...(options.extraAdapters ?? []),
     ...(rawConfigInput?.adapters ?? []),
   ]

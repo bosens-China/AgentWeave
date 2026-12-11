@@ -1,5 +1,6 @@
 export * from './types.js'
 export * from './adapter.js'
+export * from './adapters/registry.js'
 export * from './mcp.js'
 export * from './module-loader.js'
 export * from './config.js'

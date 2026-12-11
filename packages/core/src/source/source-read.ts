@@ -1,14 +1,12 @@
-import { posix } from 'node:path'
 import {
   AGENTWEAVE_CONFIG_FILES,
   BUILD_MANIFEST_FILE,
   FIXED_SOURCE_PATHS,
   resolveSourceConfig,
 } from '../config.js'
-import { BUILTIN_COMPILE_SPECS } from '../compile/targets.js'
 import {
-  RESERVED_DOT_DIRS,
   PLATFORM_DIR_PATTERN,
+  RESERVED_DOT_DIRS,
   collectMarkdownDir,
   collectSkillsFromDir,
   decodeBase64,
@@ -21,13 +19,12 @@ import {
 import type {
   CoreTree,
   PluginAgentEntry,
-  PluginMcpEntry,
   PluginRuleEntry,
-  PluginSkillEntry,
   PluginSource,
   SourceConfigInput,
-  TargetCompileSpec,
 } from '../types.js'
+
+export { extractPluginSource } from './source-extract.js'
 
 export function readPluginSource(
   tree: CoreTree,
@@ -64,7 +61,19 @@ export function readPluginSource(
     ...AGENTWEAVE_CONFIG_FILES,
   ])
 
+  const warnings: string[] = []
   const skills = collectSkillsFromDir(tree, FIXED_SOURCE_PATHS.skills, consumed)
+  for (const path of Object.keys(tree.files).sort()) {
+    if (
+      !consumed.has(path) &&
+      path.startsWith(`${FIXED_SOURCE_PATHS.skills}/`)
+    ) {
+      consumed.add(path)
+      warnings.push(
+        `已忽略 skills/ 下的游离文件：${path}（技能必须位于包含 SKILL.md 的子目录中）`,
+      )
+    }
+  }
   const mcps = readMcpEntries(tree.files, FIXED_SOURCE_PATHS.mcp)
   if (Object.hasOwn(tree.files, FIXED_SOURCE_PATHS.mcp))
     consumed.add(FIXED_SOURCE_PATHS.mcp)
@@ -75,13 +84,56 @@ export function readPluginSource(
     ['.md'],
     consumed,
   ).map(({ id, filename, content }) => ({ id, filename, content }))
+  for (const path of Object.keys(tree.files).sort()) {
+    if (
+      !consumed.has(path) &&
+      path.startsWith(`${FIXED_SOURCE_PATHS.agents}/`)
+    ) {
+      consumed.add(path)
+      warnings.push(
+        `已忽略 agents/ 下的不合规文件：${path}（agents/ 仅支持单层 .md 文件）`,
+      )
+    }
+  }
 
-  const rules: PluginRuleEntry[] = collectMarkdownDir(
-    tree.files,
-    FIXED_SOURCE_PATHS.rules,
-    ['.md', '.mdc'],
-    consumed,
-  ).map(({ id, filename, content }) => ({ id, filename, content }))
+  const rules: PluginRuleEntry[] = []
+  const rulesPrefix = `${FIXED_SOURCE_PATHS.rules}/`
+  for (const path of Object.keys(tree.files).sort()) {
+    if (consumed.has(path) || !path.startsWith(rulesPrefix)) continue
+    consumed.add(path)
+    const rel = path.slice(rulesPrefix.length)
+    if (rel.includes('/')) {
+      warnings.push(
+        `已忽略 rules/ 下的子目录文件：${path}（标准 rules/ 仅支持单层 .md 文件；平台专属规则请放入 .cursor/rules/ 等平台目录）`,
+      )
+      continue
+    }
+    if (!rel.endsWith('.md')) {
+      if (rel.endsWith('.mdc')) {
+        warnings.push(
+          `已忽略 rules/ 下的 Cursor 专属格式文件：${path}（请改为单层 .md 并使用 <!-- agentweave:cursor ... --> 注释指令，或移至 .cursor/rules/）`,
+        )
+      } else {
+        warnings.push(
+          `已忽略 rules/ 下的非 .md 文件：${path}（标准 rules/ 仅支持单层 .md 文件）`,
+        )
+      }
+      continue
+    }
+    const content = decodeBase64(tree.files[path])
+    const { frontmatter } = splitFrontmatter(content)
+    if (frontmatter.globs || frontmatter.alwaysApply === 'false') {
+      warnings.push(
+        `已忽略含条件触发 frontmatter 的规则文件：${path}（请改用 <!-- agentweave:cursor ... --> 注释指令，或移至 .cursor/rules/）`,
+      )
+      continue
+    }
+    rules.push({
+      id: rel.slice(0, -'.md'.length),
+      filename: rel,
+      content,
+    })
+  }
 
   const privateDirMap = options?.privateDirMap ?? {}
   const platforms: Record<string, CoreTree> = {}
@@ -153,217 +205,6 @@ export function readPluginSource(
         ...(Object.keys(runtimeModes).length && { modes: runtimeModes }),
       },
     }),
-  }
-}
-
-export function extractPluginSource(
-  tree: CoreTree,
-  sourcePlatform: string,
-  spec?: TargetCompileSpec,
-  options?: { privateDirMap?: Record<string, string> },
-): PluginSource {
-  const effectiveSpec =
-    spec ??
-    (sourcePlatform in BUILTIN_COMPILE_SPECS
-      ? BUILTIN_COMPILE_SPECS[
-          sourcePlatform as keyof typeof BUILTIN_COMPILE_SPECS
-        ]
-      : undefined)
-
-  const privateDirMap = options?.privateDirMap ?? {}
-  const hasExplicitPlatformDirs = Object.keys(tree.files).some((path) => {
-    const top = path.split('/')[0]
-    if (path.includes('/') && Object.hasOwn(privateDirMap, top)) return true
-    return (
-      !RESERVED_DOT_DIRS.has(top) &&
-      PLATFORM_DIR_PATTERN.test(top) &&
-      path.includes('/')
-    )
-  })
-  const hasConfigFile = AGENTWEAVE_CONFIG_FILES.some((file) =>
-    Object.hasOwn(tree.files, file),
-  )
-  const hasNativeOverlayManifest =
-    Object.hasOwn(tree.files, '.claude-plugin/plugin.json') ||
-    Object.hasOwn(tree.files, '.cursor-plugin/plugin.json') ||
-    Object.hasOwn(tree.files, '.codex-plugin/plugin.json') ||
-    Object.hasOwn(tree.files, 'mcp_config.json') ||
-    Object.hasOwn(tree.files, 'rules/AGENTS.md')
-  const hasCanonicalRules = Object.keys(tree.files).some(
-    (path) =>
-      path.startsWith('rules/') &&
-      !path.slice('rules/'.length).includes('/') &&
-      path.endsWith('.md') &&
-      path !== 'rules/AGENTS.md',
-  )
-  if (
-    Object.hasOwn(tree.files, 'plugin.json') &&
-    (hasExplicitPlatformDirs ||
-      hasConfigFile ||
-      (hasCanonicalRules && !hasNativeOverlayManifest))
-  ) {
-    return readPluginSource(tree, { privateDirMap })
-  }
-
-  const config = resolveSourceConfig()
-  const manifestCandidates = [
-    ...(effectiveSpec ? [effectiveSpec.manifestPath] : []),
-    'plugin.json',
-    '.codex-plugin/plugin.json',
-    '.claude-plugin/plugin.json',
-    '.cursor-plugin/plugin.json',
-  ]
-  let manifestPath: string | undefined
-  let manifest: Record<string, unknown> | null = null
-  for (const candidate of manifestCandidates) {
-    const parsed = readJsonFile(tree.files, candidate)
-    if (parsed) {
-      manifestPath = candidate
-      manifest = parsed
-      break
-    }
-  }
-  if (!manifest || !manifestPath) {
-    throw new Error(`无法从 ${sourcePlatform} 插件中识别清单文件`)
-  }
-
-  const meta = extractMeta(manifest, 'plugin')
-  const consumed = new Set<string>([manifestPath])
-  if (
-    manifestPath === 'plugin.json' &&
-    Object.hasOwn(tree.files, '.codex-plugin/plugin.json')
-  ) {
-    consumed.add('.codex-plugin/plugin.json')
-  }
-
-  const skillDirs: string[] = []
-  if (typeof manifest.skills === 'string') {
-    skillDirs.push(manifest.skills.replace(/^\.\//u, '').replace(/\/$/u, ''))
-  } else if (Array.isArray(manifest.skills)) {
-    for (const item of manifest.skills) {
-      if (typeof item === 'string') {
-        skillDirs.push(item.replace(/^\.\//u, '').replace(/\/$/u, ''))
-      }
-    }
-  } else {
-    skillDirs.push('skills')
-  }
-
-  const skillMap = new Map<string, PluginSkillEntry>()
-  for (const dir of skillDirs) {
-    const directSkillPath = dir ? `${dir}/SKILL.md` : 'SKILL.md'
-    if (Object.hasOwn(tree.files, directSkillPath)) {
-      const id = posix.basename(dir)
-      const files = subtree(tree.files, dir)
-      const modes = subtree(tree.modes, dir)
-      for (const rel of Object.keys(files)) consumed.add(`${dir}/${rel}`)
-      skillMap.set(id, {
-        id,
-        files,
-        ...(Object.keys(modes).length && { modes }),
-      })
-    } else {
-      for (const entry of collectSkillsFromDir(tree, dir, consumed)) {
-        skillMap.set(entry.id, entry)
-      }
-    }
-  }
-  const skills = [...skillMap.values()]
-
-  const mcpCandidates = [
-    ...(typeof manifest.mcpServers === 'string'
-      ? [manifest.mcpServers.replace(/^\.\//u, '')]
-      : []),
-    ...(effectiveSpec ? [effectiveSpec.mcpPath] : []),
-    'mcp.json',
-    '.mcp.json',
-    'mcp_config.json',
-  ]
-  const extraRootVars = effectiveSpec?.rootVariable
-    ? [effectiveSpec.rootVariable]
-    : []
-  const mcpMap = new Map<string, PluginMcpEntry>()
-  for (const candidate of mcpCandidates) {
-    if (!Object.hasOwn(tree.files, candidate) || consumed.has(candidate))
-      continue
-    consumed.add(candidate)
-    for (const entry of readMcpEntries(tree.files, candidate, extraRootVars)) {
-      mcpMap.set(entry.id, entry)
-    }
-  }
-  const mcps = [...mcpMap.values()]
-
-  const agents: PluginAgentEntry[] = collectMarkdownDir(
-    tree.files,
-    'agents',
-    ['.md'],
-    consumed,
-  ).map(({ id, filename, content }) => ({ id, filename, content }))
-
-  const rules: PluginRuleEntry[] = []
-  const platformExtras: CoreTree = { files: {}, modes: {} }
-
-  for (const path of Object.keys(tree.files).sort()) {
-    if (consumed.has(path) || !path.startsWith('rules/')) continue
-    const rel = path.slice('rules/'.length)
-    if (rel.includes('/')) continue
-    if (rel.endsWith('.mdc')) {
-      const content = decodeBase64(tree.files[path])
-      const { frontmatter, body } = splitFrontmatter(content)
-      const isAlwaysApply =
-        frontmatter.alwaysApply === 'true' && !frontmatter.globs
-      if (isAlwaysApply) {
-        consumed.add(path)
-        const id = rel.slice(0, -'.mdc'.length)
-        const clean = frontmatter.description
-          ? `---\ndescription: ${JSON.stringify(frontmatter.description)}\n---\n\n${body.trim()}\n`
-          : `${body.trim()}\n`
-        rules.push({ id, filename: `${id}.md`, content: clean })
-      }
-    } else if (rel.endsWith('.md')) {
-      consumed.add(path)
-      const id = rel.slice(0, -'.md'.length)
-      rules.push({
-        id: id === 'AGENTS' ? 'default' : id,
-        filename: id === 'AGENTS' ? 'default.md' : rel,
-        content: decodeBase64(tree.files[path]),
-      })
-    }
-  }
-
-  const runtimeFiles = subtree(tree.files, '.agentweave-runtime')
-  const runtimeModes = subtree(tree.modes, '.agentweave-runtime')
-  for (const rel of Object.keys(runtimeFiles)) {
-    consumed.add(`.agentweave-runtime/${rel}`)
-  }
-
-  for (const path of Object.keys(tree.files).sort()) {
-    if (consumed.has(path)) continue
-    platformExtras.files[path] = tree.files[path]
-    if (tree.modes?.[path]) {
-      platformExtras.modes = platformExtras.modes ?? {}
-      platformExtras.modes[path] = tree.modes[path]
-    }
-  }
-
-  const platforms: Record<string, CoreTree> = {}
-  if (Object.keys(platformExtras.files).length) {
-    platforms[sourcePlatform] = platformExtras
-  }
-
-  return {
-    config,
-    meta,
-    skills,
-    mcps,
-    agents,
-    rules,
-    platforms,
-    ...(Object.keys(runtimeFiles).length && {
-      runtimeFiles: {
-        files: runtimeFiles,
-        ...(Object.keys(runtimeModes).length && { modes: runtimeModes }),
-      },
-    }),
+    ...(warnings.length && { warnings }),
   }
 }

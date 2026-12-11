@@ -1,64 +1,14 @@
-import type {
-  BuildInstallStep,
-  BuildTargetInstallPlan,
-  ExternalMcpVariant,
+import {
+  pluginInstructionBlockId,
+  type BuildInstallStep,
+  type BuildTargetInstallPlan,
+  type ExternalMcpVariant,
 } from '@agentweave/protocol'
 import type { UnifiedAdapter } from '../adapter.js'
-import type { BuiltinTargetId } from '../config.js'
+import { resolveOfficialAdapter } from '../adapters/registry.js'
 import { encodeStandardMcpForVariant } from '../mcp.js'
+import { formatRulesForInstructionBlock } from '../source/source.js'
 import type { BuildTargetPlugin, PluginSource } from '../types.js'
-
-const BUILTIN_INSTALL_META: Record<
-  BuiltinTargetId,
-  Omit<BuildTargetInstallPlan, 'steps'> & { steps: BuildInstallStep[] }
-> = {
-  codex: {
-    targetName: 'Codex',
-    method: 'native-cli',
-    root: '~/.codex',
-    detectCommands: ['codex'],
-    detectPaths: ['~/.codex'],
-    supported: true,
-    steps: [{ type: 'native-cli', cli: 'codex' }],
-  },
-  claude: {
-    targetName: 'Claude Code',
-    method: 'native-cli',
-    root: '~/.claude',
-    detectCommands: ['claude'],
-    detectPaths: ['~/.claude'],
-    supported: true,
-    steps: [{ type: 'native-cli', cli: 'claude' }],
-  },
-  cursor: {
-    targetName: 'Cursor',
-    method: 'package',
-    root: '~/.cursor',
-    detectCommands: ['cursor', 'cursor-agent'],
-    detectPaths: ['~/.cursor'],
-    supported: true,
-    steps: [
-      {
-        type: 'copy-dir',
-        to: '~/.cursor/plugins/local/{{pluginName}}',
-      },
-    ],
-  },
-  antigravity: {
-    targetName: 'Antigravity',
-    method: 'package',
-    root: '{{antigravityRoot}}',
-    detectCommands: ['antigravity', 'agy'],
-    detectPaths: ['{{antigravityRoot}}'],
-    supported: true,
-    steps: [
-      {
-        type: 'copy-dir',
-        to: '{{antigravityRoot}}/plugins/{{pluginName}}',
-      },
-    ],
-  },
-}
 
 export function buildEncodedMcpEntries(
   source: PluginSource,
@@ -112,6 +62,39 @@ export function buildMcpMergeStep(
   }
 }
 
+export function buildRulesFallbackStep(
+  source: PluginSource,
+  adapter: Pick<UnifiedAdapter, 'instructions' | 'pluginSpec'>,
+): BuildInstallStep | null {
+  if (!source.config.rules.fallbackToInstructions) return null
+  if (!source.rules.length) return null
+  const rulesFormat = adapter.pluginSpec?.rulesFormat ?? 'none'
+  if (rulesFormat !== 'none') return null
+  if (!adapter.instructions) return null
+
+  const instructionPaths = (
+    Array.isArray(adapter.instructions)
+      ? adapter.instructions
+      : [adapter.instructions]
+  )
+    .map((p) => p.trim())
+    .filter(Boolean)
+  if (!instructionPaths.length) return null
+
+  const content = formatRulesForInstructionBlock(source.rules)
+  if (!content) return null
+
+  const path = instructionPaths[instructionPaths.length - 1]
+  const overridePaths = instructionPaths.slice(0, -1)
+  return {
+    type: 'upsert-instruction-block',
+    path,
+    ...(overridePaths.length && { overridePaths }),
+    blockId: pluginInstructionBlockId(source.meta.name),
+    content,
+  }
+}
+
 function asUnifiedAdapter(plugin: BuildTargetPlugin): UnifiedAdapter {
   return plugin as UnifiedAdapter
 }
@@ -122,19 +105,9 @@ export async function resolveTargetInstallPlan(
   plugin: BuildTargetPlugin | undefined,
   warnings: string[],
 ): Promise<BuildTargetInstallPlan> {
-  if (targetId in BUILTIN_INSTALL_META) {
-    const builtin = BUILTIN_INSTALL_META[targetId as BuiltinTargetId]
-    return {
-      ...builtin,
-      detectCommands: builtin.detectCommands
-        ? [...builtin.detectCommands]
-        : undefined,
-      detectPaths: builtin.detectPaths ? [...builtin.detectPaths] : undefined,
-      steps: builtin.steps.map((step) => ({ ...step })),
-    }
-  }
+  const resolvedPlugin = plugin ?? resolveOfficialAdapter(targetId)
 
-  if (!plugin) {
+  if (!resolvedPlugin) {
     return {
       targetName: targetId,
       method: 'unsupported',
@@ -144,7 +117,7 @@ export async function resolveTargetInstallPlan(
     }
   }
 
-  const adapter = asUnifiedAdapter(plugin)
+  const adapter = asUnifiedAdapter(resolvedPlugin)
   const commonMeta = {
     targetName: adapter.name,
     ...(adapter.root && { root: adapter.root }),
@@ -163,6 +136,7 @@ export async function resolveTargetInstallPlan(
       pluginName: source.meta.name,
       warnings,
       buildMcpStep: () => buildMcpMergeStep(source, adapter, warnings),
+      buildRulesFallbackStep: () => buildRulesFallbackStep(source, adapter),
     })
     const steps = [...custom.steps]
     // For partial adapters with MCP config, automatically append MCP merge step if not already present.
@@ -193,16 +167,19 @@ export async function resolveTargetInstallPlan(
   // 2. Full declarative plugin directory (`pluginSpec.installDir`)
   if (adapter.pluginSpec?.installDir) {
     const baseDir = adapter.pluginSpec.installDir.replace(/\/+$/u, '')
+    const steps: BuildInstallStep[] = [
+      {
+        type: 'copy-dir',
+        to: `${baseDir}/{{pluginName}}`,
+      },
+    ]
+    const rulesStep = buildRulesFallbackStep(source, adapter)
+    if (rulesStep) steps.push(rulesStep)
     return {
       ...commonMeta,
       method: 'package',
       supported: true,
-      steps: [
-        {
-          type: 'copy-dir',
-          to: `${baseDir}/{{pluginName}}`,
-        },
-      ],
+      steps,
     }
   }
 

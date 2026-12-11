@@ -1,11 +1,11 @@
 import { deepMergeRecords } from '../adapter.js'
 import { encodeStandardMcpForVariant } from '../mcp.js'
 import {
+  cleanRuleBodyForPlainTarget,
   decodeBase64,
   encodeBase64,
   encodeJson,
-  stripFrontmatter,
-  toCursorAlwaysApplyMdc,
+  toCursorRuleMdc,
 } from '../source/source.js'
 import type {
   CompileOptions,
@@ -15,6 +15,18 @@ import type {
   PluginSource,
   TargetCompileSpec,
 } from '../types.js'
+
+export class EmptyTargetPluginError extends Error {
+  readonly targetId: string
+  readonly targetName: string
+
+  constructor(targetId: string, targetName: string, message?: string) {
+    super(message ?? '插件中没有目标可用的组件')
+    this.name = 'EmptyTargetPluginError'
+    this.targetId = targetId
+    this.targetName = targetName
+  }
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -111,7 +123,7 @@ export function compilePlugin(
 ): CompileResult {
   const files: Record<string, string> = {}
   const modes: Record<string, number> = {}
-  const warnings: string[] = []
+  const warnings: string[] = [...(source.warnings ?? [])]
 
   // 1. Skills
   for (const skill of source.skills) {
@@ -196,25 +208,29 @@ export function compilePlugin(
     }
   }
 
-  // 4. Rules (always-apply rules)
+  // 4. Rules (always-apply rules + Cursor directive support)
   if (source.rules.length) {
     if (target.rulesFormat === 'cursor-mdc') {
       for (const rule of source.rules) {
         files[`rules/${rule.id}.mdc`] = encodeBase64(
-          toCursorAlwaysApplyMdc(rule.content, rule.id),
+          toCursorRuleMdc(rule.content, rule.id),
         )
       }
     } else if (target.rulesFormat === 'antigravity') {
       const merged = source.rules
-        .map((rule) => stripFrontmatter(rule.content))
+        .map((rule) => cleanRuleBodyForPlainTarget(rule.content))
         .filter(Boolean)
         .join('\n\n')
       if (merged) {
         files['rules/AGENTS.md'] = encodeBase64(`${merged}\n`)
       }
+    } else if (!source.config.rules.fallbackToInstructions) {
+      warnings.push(
+        `${source.meta.name} → ${target.name}：该平台不支持插件级规则，构建产物不会包含 rules（${source.rules.map((r) => r.filename).join('、')}）`,
+      )
     } else {
       warnings.push(
-        `${source.meta.name} → ${target.name}：该平台不支持插件级常驻规则，已跳过 rules（${source.rules.map((r) => r.filename).join('、')}）`,
+        `${source.meta.name} → ${target.name}：该平台不支持插件级规则，插件包不含 rules（${source.rules.map((r) => r.filename).join('、')}），将在安装时写入全局规则区块`,
       )
     }
   }
@@ -277,7 +293,13 @@ export function compilePlugin(
     (path) => path !== target.manifestPath,
   ).length
   if (nonManifestCount === 0) {
-    throw new Error('插件中没有目标可用的组件')
+    throw new EmptyTargetPluginError(
+      target.id,
+      target.name,
+      source.rules.length && target.rulesFormat === 'none'
+        ? `${source.meta.name} → ${target.name}：该平台不支持插件级规则，且插件不含其他可用组件，已跳过`
+        : '插件中没有目标可用的组件',
+    )
   }
 
   return {

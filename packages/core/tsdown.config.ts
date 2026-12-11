@@ -11,10 +11,18 @@ export default defineConfig({
   fixedExtension: true,
   clean: true,
   deps: {
-    alwaysBundle: ['@agentweave/protocol'],
+    alwaysBundle: [
+      '@agentweave/protocol',
+      '@agentweave/protocol/node',
+      '@agentweave/adapters',
+    ],
   },
   dts: {
-    resolve: ['@agentweave/protocol'],
+    resolve: [
+      '@agentweave/protocol',
+      '@agentweave/protocol/node',
+      '@agentweave/adapters',
+    ],
     tsc: { eager: true },
   },
 })

@@ -8,7 +8,14 @@ export {
   subtree,
   splitFrontmatter,
   stripFrontmatter,
+  extractCursorRuleDirective,
+  stripPlatformRuleDirectives,
+  formatCursorRuleDirective,
+  cleanRuleBodyForPlainTarget,
+  formatRulesForInstructionBlock,
+  toCursorRuleMdc,
   toCursorAlwaysApplyMdc,
+  type CursorRuleDirective,
 } from './source-common.js'
 export { readPluginSource, extractPluginSource } from './source-read.js'
 export { serializePluginSource } from './source-write.js'

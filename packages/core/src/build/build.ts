@@ -6,22 +6,24 @@ import {
 } from '@agentweave/protocol'
 import { relative, resolve, sep } from 'node:path'
 import { assertAdapterApiVersion, type UnifiedAdapter } from '../adapter.js'
+import { OFFICIAL_ADAPTERS } from '../adapters/registry.js'
+import { EmptyTargetPluginError } from '../compile/compile.js'
+import { resolveTargetInstallPlan } from '../compile/install-plan.js'
+import { resolveCompileSpec } from '../compile/targets.js'
+import { AGENTWEAVE_SOURCE_DIR, normalizeRelativePath } from '../config.js'
+import type { BuildTargetPlugin, CoreTree, PluginSource } from '../types.js'
+import { commitBuild } from './build-commit.js'
 import {
   applyCopyRules,
   applyExcludeRules,
   computeTreeIntegrity,
 } from './build-files.js'
-import { commitBuild } from './build-commit.js'
 import {
   compileForAdapter,
   loadPluginProjectSources,
   ownerFromMeta,
   type BuildPluginProjectOptions,
 } from './build-prepare.js'
-import { AGENTWEAVE_SOURCE_DIR, normalizeRelativePath } from '../config.js'
-import { resolveTargetInstallPlan } from '../compile/install-plan.js'
-import { resolveCompileSpec } from '../compile/targets.js'
-import type { BuildTargetPlugin, CoreTree } from '../types.js'
 
 export { computeTreeIntegrity } from './build-files.js'
 export {
@@ -29,20 +31,45 @@ export {
   type BuildPluginProjectOptions,
 } from './build-prepare.js'
 
+function skippedInstallMeta(
+  targetId: string,
+  adapter: BuildTargetPlugin | undefined,
+  reason: string,
+) {
+  const unified = adapter as UnifiedAdapter | undefined
+  return {
+    targetName: unified?.name ?? targetId,
+    method: 'unsupported' as const,
+    ...(unified?.root && { root: unified.root }),
+    ...(unified?.detectCommands?.length && {
+      detectCommands: [...unified.detectCommands],
+    }),
+    ...(unified?.detectPaths?.length && {
+      detectPaths: [...unified.detectPaths],
+    }),
+    supported: false,
+    unsupportedReason: reason,
+    steps: [],
+  }
+}
+
 export async function buildPluginProject(
   options: BuildPluginProjectOptions,
 ): Promise<BuildManifest> {
   const { repoRoot, sourceDirLabel, sources, primary, config } =
     await loadPluginProjectSources(options)
   const extraSpecs = options.extraTargets ?? {}
-  const customAdapters = new Map<string, BuildTargetPlugin>()
+  const adapters = new Map<string, BuildTargetPlugin>()
+  for (const adapter of OFFICIAL_ADAPTERS) {
+    adapters.set(adapter.id, adapter)
+  }
   for (const adapter of options.extraAdapters ?? []) {
     assertAdapterApiVersion(adapter as UnifiedAdapter)
-    customAdapters.set(adapter.id, adapter)
+    adapters.set(adapter.id, adapter)
   }
   for (const adapter of config.adapters) {
     assertAdapterApiVersion(adapter as UnifiedAdapter)
-    customAdapters.set(adapter.id, adapter)
+    adapters.set(adapter.id, adapter)
   }
 
   const targetIds = options.targets?.length
@@ -73,23 +100,52 @@ export async function buildPluginProject(
   // Any failure here aborts cleanly before touching any existing files on disk.
   const preparedTargets: Array<{
     dir: string
-    tree: CoreTree
+    tree: CoreTree | null
     summary: BuildTargetSummary
   }> = []
+  const builtSourcesByTarget = new Map<string, PluginSource[]>()
+  const skipErrors: string[] = []
+
   for (const source of sources) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(source.meta.name)) {
+      throw new Error(`插件名称包含非法路径字符：${source.meta.name}`)
+    }
     for (const targetId of targetIds) {
-      const compiled = await compileForAdapter(
-        targetId,
-        source,
-        customAdapters,
-        extraSpecs,
-        options.compileOptions,
-      )
+      const relTargetDir = `${targetId}/${source.meta.name}`
+      const plugin = adapters.get(targetId)
+      let compiled: Awaited<ReturnType<typeof compileForAdapter>>
+      try {
+        compiled = await compileForAdapter(
+          targetId,
+          source,
+          adapters,
+          extraSpecs,
+          options.compileOptions,
+        )
+      } catch (error) {
+        if (error instanceof EmptyTargetPluginError) {
+          const warnings = [...(source.warnings ?? []), error.message]
+          skipErrors.push(error.message)
+          preparedTargets.push({
+            dir: relTargetDir,
+            tree: null,
+            summary: {
+              targetId,
+              pluginName: source.meta.name,
+              dir: relTargetDir,
+              files: 0,
+              warnings,
+              install: skippedInstallMeta(targetId, plugin, error.message),
+            },
+          })
+          continue
+        }
+        throw error
+      }
       if (config.copy.length) {
         await applyCopyRules(repoRoot, targetId, config.copy, compiled.tree)
       }
       if (config.exclude.length) {
-        const plugin = customAdapters.get(targetId)
         const manifestPath =
           plugin && 'pluginSpec' in plugin && plugin.pluginSpec?.manifestPath
             ? plugin.pluginSpec.manifestPath
@@ -109,10 +165,30 @@ export async function buildPluginProject(
       const install = await resolveTargetInstallPlan(
         targetId,
         source,
-        customAdapters.get(targetId),
+        plugin,
         warnings,
       )
-      const relTargetDir = `${targetId}/${source.meta.name}`
+      const fileCount = Object.keys(compiled.tree.files).length
+      if (fileCount === 0 && !install.supported) {
+        const reason = install.unsupportedReason ?? '插件中没有目标可用的组件'
+        skipErrors.push(reason)
+        preparedTargets.push({
+          dir: relTargetDir,
+          tree: null,
+          summary: {
+            targetId,
+            pluginName: source.meta.name,
+            dir: relTargetDir,
+            files: 0,
+            warnings,
+            install,
+          },
+        })
+        continue
+      }
+      const list = builtSourcesByTarget.get(targetId) ?? []
+      list.push(source)
+      builtSourcesByTarget.set(targetId, list)
       preparedTargets.push({
         dir: relTargetDir,
         tree: compiled.tree,
@@ -120,13 +196,23 @@ export async function buildPluginProject(
           targetId,
           pluginName: source.meta.name,
           dir: relTargetDir,
-          files: Object.keys(compiled.tree.files).length,
+          files: fileCount,
           integrity: computeTreeIntegrity(compiled.tree.files),
           warnings,
           install,
         },
       })
     }
+  }
+
+  const emittedTargets = preparedTargets.filter(
+    (
+      item,
+    ): item is { dir: string; tree: CoreTree; summary: BuildTargetSummary } =>
+      item.tree !== null,
+  )
+  if (!emittedTargets.length) {
+    throw new Error(skipErrors[0] ?? '插件中没有目标可用的组件')
   }
 
   const marketAtRoot = outAtRoot || marketplaceOpts.location === 'root'
@@ -147,68 +233,11 @@ export async function buildPluginProject(
       primary.meta.name
     const marketOwner = marketplaceOpts.owner ?? ownerFromMeta(primary.meta)
 
-    if (targetIds.includes('codex')) {
-      const market = {
-        name: marketName,
-        interface: { displayName: marketDisplayName },
-        plugins: sources.map((source) => {
-          const category = marketplaceOpts.category ?? source.meta.category
-          return {
-            name: source.meta.name,
-            source: {
-              source: 'local',
-              path: `./${marketSourcePrefix}codex/${source.meta.name}`,
-            },
-            policy: {
-              installation: 'AVAILABLE',
-              authentication: 'ON_INSTALL',
-            },
-            ...(category && { category }),
-          }
-        }),
-      }
-      preparedMarketFiles['.agents/plugins/marketplace.json'] =
-        `${JSON.stringify(market, null, 2)}\n`
-    }
-    if (targetIds.includes('claude')) {
-      const market = {
-        name: marketName,
-        owner: marketOwner,
-        description: marketDescription,
-        ...(primary.meta.version && { version: primary.meta.version }),
-        plugins: sources.map((source) => ({
-          name: source.meta.name,
-          source: `./${marketSourcePrefix}claude/${source.meta.name}`,
-          description: source.meta.description ?? source.meta.name,
-          ...(source.meta.version && { version: source.meta.version }),
-        })),
-      }
-      preparedMarketFiles['.claude-plugin/marketplace.json'] =
-        `${JSON.stringify(market, null, 2)}\n`
-    }
-    if (targetIds.includes('cursor')) {
-      const market = {
-        name: marketName,
-        owner: { name: marketOwner.name },
-        metadata: {
-          description: marketDescription,
-          ...(primary.meta.version && { version: primary.meta.version }),
-        },
-        plugins: sources.map((source) => ({
-          name: source.meta.name,
-          source: `${marketSourcePrefix}cursor/${source.meta.name}`,
-          description: source.meta.description ?? source.meta.name,
-          ...(source.meta.version && { version: source.meta.version }),
-        })),
-      }
-      preparedMarketFiles['.cursor-plugin/marketplace.json'] =
-        `${JSON.stringify(market, null, 2)}\n`
-    }
-
-    // Custom adapter marketplace generators
     for (const targetId of targetIds) {
-      const adapter = customAdapters.get(targetId)
+      const adapter = adapters.get(targetId)
+      const builtSources = builtSourcesByTarget.get(targetId) ?? []
       if (
+        builtSources.length &&
         adapter &&
         'buildMarketplace' in adapter &&
         typeof adapter.buildMarketplace === 'function'
@@ -219,7 +248,9 @@ export async function buildPluginProject(
           description: marketDescription,
           owner: marketOwner,
           category: marketplaceOpts.category ?? primary.meta.category,
-          sources,
+          ...(primary.meta.version && { version: primary.meta.version }),
+          sourcePrefix: marketSourcePrefix,
+          sources: builtSources,
           outDir: marketBaseDir,
         })
         for (const [relPath, content] of Object.entries(extraFiles)) {
@@ -248,7 +279,7 @@ export async function buildPluginProject(
   }
   return commitBuild({
     manifest,
-    preparedTargets,
+    preparedTargets: emittedTargets,
     marketAtRoot,
     finalOutDir,
     preparedMarketFiles,
