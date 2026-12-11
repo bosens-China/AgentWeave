@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.6.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.5.1...cli-v0.6.0) (2026-12-11)
+
+
+### Features
+
+* **cli,web:** 新增平台全局规则检查、残留扫描清理与暗黑模式适配 ([8f07ca4](https://github.com/bosens-China/AgentWeave/commit/8f07ca40c248b32374bf08afbd0ccdec921a99f0))
+* **core:** 收紧插件约定目录并支持 Cursor 注释指令与全局规则区块降级 ([84803ee](https://github.com/bosens-China/AgentWeave/commit/84803eed2fafc460f400e1209b0b353dd6da6c64))
+* **protocol,adapters:** 统一官方平台适配器注册表与规则区块卸载协议 ([967f113](https://github.com/bosens-China/AgentWeave/commit/967f11377ec2e6acc81756622c59b08d95df4f08))
+
 ## [0.5.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.5.0...cli-v0.5.1) (2026-12-10)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.2.1...core-v0.3.0) (2026-12-11)
+
+
+### Features
+
+* **core:** 收紧插件约定目录并支持 Cursor 注释指令与全局规则区块降级 ([84803ee](https://github.com/bosens-China/AgentWeave/commit/84803eed2fafc460f400e1209b0b353dd6da6c64))
+
 ## [0.2.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.2.0...core-v0.2.1) (2026-12-10)
 
 
