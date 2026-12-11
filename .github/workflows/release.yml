@@ -30,7 +30,7 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm pack:all
-      - run: pnpm docs:build
+      - run: pnpm build:plugin
 
   candidate:
     name: Identify release
@@ -94,6 +94,8 @@ jobs:
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - name: Build self-hosted AgentWeave plugin bundle
+        run: pnpm build:plugin
       - name: Publish npm packages and create GitHub releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -141,6 +143,7 @@ jobs:
                 gh release create "$tag" --verify-tag --title "$tag" --generate-notes
               fi
             fi
+            gh release upload "$tag" dist/agentweave-dist.tar.gz --clobber
           done
       - name: Mark release PR as published
         if: needs.candidate.outputs.pr != ''

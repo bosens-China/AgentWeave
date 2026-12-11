@@ -19,15 +19,18 @@
           "type": "json",
           "path": "packages/cli/package.json",
           "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "agentweave/plugin.json",
+          "jsonpath": "$.version"
         }
       ],
       "exclude-paths": [
-        "apps/docs",
         "docs",
         "examples",
         "packages/adapter-pi",
-        "packages/installer",
-        "skills"
+        "packages/installer"
       ]
     }
   }
