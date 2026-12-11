@@ -46,6 +46,13 @@ export function RootApp() {
               borderRadius: 10,
             },
         components: {
+          ...(isDark
+            ? {
+                Button: {
+                  dangerColor: '#ffffff',
+                },
+              }
+            : {}),
           Layout: {
             bodyBg: isDark ? '#111214' : '#fafafa',
             headerBg: isDark ? '#111214' : '#fafafa',

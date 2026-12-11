@@ -12,7 +12,12 @@ export default defineConfig({
   fixedExtension: true,
   clean: ['dist/*.mjs'],
   deps: {
-    alwaysBundle: ['@agentweave/core', '@agentweave/protocol'],
+    alwaysBundle: [
+      '@agentweave/core',
+      '@agentweave/adapters',
+      '@agentweave/protocol',
+      '@agentweave/protocol/node',
+    ],
   },
   dts: false,
 })

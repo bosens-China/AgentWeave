@@ -126,12 +126,41 @@ export function AppSidebar({
           }
         />
 
-        <NavButton
-          active={route.section === 'instructions'}
-          icon={<FileTextOutlined />}
-          label="全局规则"
-          onClick={() => onNavigate({ to: '/instructions' })}
-        />
+        <div className="flex flex-col gap-0.5">
+          <NavButton
+            active={
+              route.section === 'instructions' ||
+              route.section === 'instructions-inspect'
+            }
+            icon={<FileTextOutlined />}
+            label="全局规则"
+            onClick={() => onNavigate({ to: '/instructions' })}
+          />
+          <div className="ml-4 pl-2.5 border-l border-l-solid border-[var(--aw-divider)] flex flex-col gap-0.5 my-0.5">
+            <button
+              type="button"
+              onClick={() => onNavigate({ to: '/instructions' })}
+              className={`w-full px-2.5 py-1.5 rounded-md text-[12.5px] text-left border-0 cursor-pointer transition-colors ${
+                route.section === 'instructions'
+                  ? 'bg-[var(--aw-subtle)] text-[var(--aw-text)] font-medium'
+                  : 'bg-transparent text-[var(--aw-text-muted)] hover:bg-[var(--aw-hover)] hover:text-[var(--aw-text)]'
+              }`}
+            >
+              个人规则
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate({ to: '/instructions-inspect' })}
+              className={`w-full px-2.5 py-1.5 rounded-md text-[12.5px] text-left border-0 cursor-pointer transition-colors ${
+                route.section === 'instructions-inspect'
+                  ? 'bg-[var(--aw-subtle)] text-[var(--aw-text)] font-medium'
+                  : 'bg-transparent text-[var(--aw-text-muted)] hover:bg-[var(--aw-hover)] hover:text-[var(--aw-text)]'
+              }`}
+            >
+              平台规则检查
+            </button>
+          </div>
+        </div>
 
         <NavButton
           active={route.section === 'local' || route.section === 'github'}

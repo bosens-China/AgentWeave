@@ -179,7 +179,7 @@ export function GlobalInstructionsPage() {
   return (
     <div className="w-full flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+        <div className="flex items-center gap-2 flex-1 min-w-[240px] flex-wrap">
           <span className="text-xs text-[var(--aw-text-muted)]">
             {storePath ? (
               <>

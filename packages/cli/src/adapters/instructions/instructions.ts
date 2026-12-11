@@ -1,4 +1,4 @@
-import type { Resource } from '@agentweave/protocol'
+import { stripPluginManagedBlocks, type Resource } from '@agentweave/protocol'
 import { utf8Text } from '../../central/validation.js'
 import type { NativeTarget, ResourceEntry, SectionPlan } from '../types.js'
 import { readFile } from 'node:fs/promises'
@@ -57,11 +57,10 @@ export async function readInstructions(target: NativeTarget) {
     }
     const block = extractManagedBlock(rawText, blockId)
     const managed = block.found
-    const text = block.found
-      ? block.content
-      : isMdcPath(path)
-        ? splitMdcFrontmatter(rawText).body
-        : rawText
+    const rawBody = isMdcPath(path)
+      ? splitMdcFrontmatter(rawText).body
+      : rawText
+    const text = block.found ? block.content : stripPluginManagedBlocks(rawBody)
     entries.push({
       path,
       expected: await pathState(path),

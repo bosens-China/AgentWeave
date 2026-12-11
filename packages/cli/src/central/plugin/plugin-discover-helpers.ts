@@ -1,3 +1,4 @@
+import { PLATFORM_ADAPTERS } from '@agentweave/adapters'
 import {
   AGENTWEAVE_CONFIG_FILES,
   AGENTWEAVE_SOURCE_DIR,
@@ -17,6 +18,39 @@ import { jsonAt, mcpResources, toText } from './plugin.js'
 export type ExternalDiscoverAdapter = {
   config: ExternalAdapterConfig
   pluginDriver?: ExternalPluginDriver
+}
+
+export function mergeDiscoverAdapters(
+  externalAdapters: ExternalDiscoverAdapter[],
+): ExternalDiscoverAdapter[] {
+  const seen = new Set(externalAdapters.map((a) => a.config.id))
+  const official: ExternalDiscoverAdapter[] = []
+  for (const adapter of PLATFORM_ADAPTERS) {
+    if (seen.has(adapter.id)) continue
+    if (adapter.manage?.nativePluginKind) continue
+    if (!adapter.manage?.discoverRemote && !adapter.build?.pluginSpec) continue
+    official.push({
+      config: {
+        id: adapter.id,
+        name: adapter.name,
+        root: adapter.paths.root,
+        ...(adapter.build?.privateDir && {
+          privateDir: adapter.build.privateDir,
+        }),
+        ...(adapter.build?.pluginSpec && {
+          pluginSpec: adapter.build.pluginSpec,
+        }),
+      },
+      ...(adapter.manage?.discoverRemote && {
+        pluginDriver: {
+          discoverPlugin: adapter.manage.discoverRemote as NonNullable<
+            ExternalDiscoverAdapter['pluginDriver']
+          >['discoverPlugin'],
+        },
+      }),
+    })
+  }
+  return [...official, ...externalAdapters]
 }
 
 const CANONICAL_BUILD_ORDER = ['cursor', 'antigravity', 'claude', 'codex']
@@ -79,6 +113,7 @@ export function ignoredBuildDirectories(files: Tree['files']): Set<string> {
         targetId: item.targetId,
         pluginName: item.pluginName ?? parsed.pluginName ?? '',
         dir: buildDir ? posix.join(buildDir, item.dir) : item.dir,
+        files: item.files,
       }))
     if (!targetDirs.length) continue
     if (hasCanonicalSource) {
@@ -90,7 +125,7 @@ export function ignoredBuildDirectories(files: Tree['files']): Set<string> {
         for (const entry of targetDirs) ignored.add(entry.dir)
       }
     } else {
-      // Output-only repo: per plugin, keep a single canonical target and ignore other compiled copies.
+      // Output-only repo: per plugin, keep a single non-empty canonical target and ignore other compiled copies.
       const byPlugin = new Map<string, typeof targetDirs>()
       for (const entry of targetDirs) {
         const list = byPlugin.get(entry.pluginName) ?? []
@@ -98,10 +133,12 @@ export function ignoredBuildDirectories(files: Tree['files']): Set<string> {
         byPlugin.set(entry.pluginName, list)
       }
       for (const entries of byPlugin.values()) {
+        const nonEmpty = entries.filter((entry) => entry.files > 0)
+        const candidates = nonEmpty.length ? nonEmpty : entries
         const preferred =
           CANONICAL_BUILD_ORDER.map((id) =>
-            entries.find((entry) => entry.targetId === id),
-          ).find(Boolean) ?? entries[0]
+            candidates.find((entry) => entry.targetId === id),
+          ).find(Boolean) ?? candidates[0]
         for (const entry of entries) {
           if (entry.dir !== preferred.dir) ignored.add(entry.dir)
         }

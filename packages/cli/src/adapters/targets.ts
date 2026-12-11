@@ -1,36 +1,22 @@
-import { installedTarget } from './installed.js'
-import { errorCode } from '../errors.js'
+import { PLATFORM_ADAPTERS } from '@agentweave/adapters'
+import type { PlatformAdapter } from '@agentweave/protocol'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
 import {
   expandHomePath,
   hasRuntimePluginDriver,
   loadExternalAdapters,
 } from './external/external.js'
+import { installedTarget } from './installed.js'
 import { mcpTransports } from './mcp/mcp-format.js'
-import type { McpLocation, NativeTarget, TargetConfig } from './types.js'
-import { stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import type {
+  ExternalPluginDriver,
+  McpLocation,
+  NativeTarget,
+  TargetConfig,
+} from './types.js'
 
 export const UNIVERSAL_SKILLS_REL = '.agents/skills'
-
-function envDirectory(home: string, variable: string, fallback: string) {
-  const configured =
-    home === resolve(homedir()) ? process.env[variable] : undefined
-  return configured && isAbsolute(configured)
-    ? configured
-    : resolve(home, fallback)
-}
-
-async function exists(path: string) {
-  try {
-    await stat(path)
-    return true
-  } catch (error) {
-    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR')
-      return false
-    throw error
-  }
-}
 
 function mcp(
   path: string,
@@ -41,83 +27,161 @@ function mcp(
   return { path, key, format, variant }
 }
 
+async function resolvePlatformTargetConfig(
+  adapter: PlatformAdapter,
+  home: string,
+  universal: string,
+): Promise<TargetConfig> {
+  const resolved = adapter.resolvePaths
+    ? await adapter.resolvePaths(home)
+    : {
+        ...adapter.paths,
+        root: expandHomePath(home, adapter.paths.root),
+        ...(adapter.paths.skills && {
+          skills: expandHomePath(home, adapter.paths.skills),
+        }),
+        ...(adapter.paths.privateSkills && {
+          privateSkills: expandHomePath(home, adapter.paths.privateSkills),
+        }),
+        ...(adapter.paths.sharedSkills && {
+          sharedSkills: adapter.paths.sharedSkills.map((p) =>
+            expandHomePath(home, p),
+          ),
+        }),
+        ...(adapter.paths.instructions && {
+          instructions: Array.isArray(adapter.paths.instructions)
+            ? adapter.paths.instructions.map((p) => expandHomePath(home, p))
+            : expandHomePath(home, adapter.paths.instructions),
+        }),
+        ...(adapter.paths.mcp && {
+          mcp: {
+            ...adapter.paths.mcp,
+            path: expandHomePath(home, adapter.paths.mcp.path),
+          },
+        }),
+        ...(adapter.paths.pluginDir && {
+          pluginDir: expandHomePath(home, adapter.paths.pluginDir),
+        }),
+      }
+
+  const instructionList = resolved.instructions
+    ? Array.isArray(resolved.instructions)
+      ? resolved.instructions
+      : [resolved.instructions]
+    : undefined
+  const usesSharedSkills = resolved.usesSharedSkills === true
+  const privateSkills = resolved.privateSkills
+    ? resolved.privateSkills
+    : usesSharedSkills
+      ? undefined
+      : (resolved.skills ?? join(resolved.root, 'skills'))
+
+  const pluginDriver: ExternalPluginDriver | undefined =
+    adapter.manage?.readPlugins ||
+    adapter.manage?.planPlugins ||
+    adapter.manage?.discoverRemote
+      ? {
+          ...((adapter.installer?.support === 'full' ||
+            adapter.installer?.support === 'partial') && {
+            pluginSupport: adapter.installer.support,
+          }),
+          ...(adapter.manage.readPlugins && {
+            readPlugins: adapter.manage
+              .readPlugins as ExternalPluginDriver['readPlugins'],
+          }),
+          ...(adapter.manage.planPlugins && {
+            planPlugins: adapter.manage
+              .planPlugins as ExternalPluginDriver['planPlugins'],
+          }),
+          ...(adapter.manage.discoverRemote && {
+            discoverPlugin: adapter.manage
+              .discoverRemote as ExternalPluginDriver['discoverPlugin'],
+          }),
+        }
+      : undefined
+  const hasRuntimeDriver = hasRuntimePluginDriver(pluginDriver)
+
+  const nativeKind = adapter.manage?.nativePluginKind
+  const plugin: TargetConfig['plugin'] = nativeKind
+    ? {
+        kind: nativeKind,
+        root: resolved.pluginDir ?? resolved.root,
+      }
+    : !hasRuntimeDriver && adapter.build?.pluginSpec?.installDir
+      ? {
+          kind: 'custom',
+          root: expandHomePath(home, adapter.build.pluginSpec.installDir),
+          spec: {
+            ...adapter.build.pluginSpec,
+            ...(adapter.build.privateDir &&
+              !adapter.build.pluginSpec.privateDir && {
+                privateDir: adapter.build.privateDir,
+              }),
+          },
+        }
+      : undefined
+
+  return {
+    id: adapter.id,
+    name: adapter.name,
+    root: resolved.root,
+    builtin: true,
+    pluginSupport: plugin
+      ? 'full'
+      : hasRuntimeDriver
+        ? (adapter.installer?.support ?? 'partial')
+        : 'none',
+    usesSharedSkills,
+    skills: usesSharedSkills
+      ? universal
+      : (resolved.skills ?? join(resolved.root, 'skills')),
+    ...(usesSharedSkills &&
+      privateSkills &&
+      resolve(privateSkills) !== universal && { privateSkills }),
+    ...(resolved.sharedSkills?.length && {
+      sharedSkills: resolved.sharedSkills,
+    }),
+    ...(resolved.flatSkills && { flatSkills: true }),
+    ...(instructionList?.length && {
+      instructions: instructionList[instructionList.length - 1],
+      ...(instructionList.length > 1 && {
+        instructionsPaths: instructionList,
+      }),
+    }),
+    ...(resolved.instructionsLimit !== undefined && {
+      instructionsLimit: resolved.instructionsLimit,
+    }),
+    ...(resolved.instructionsBlockId && {
+      instructionsBlockId: resolved.instructionsBlockId,
+    }),
+    ...(adapter.build?.privateDir && { privateDir: adapter.build.privateDir }),
+    ...(resolved.mcp && {
+      mcp: mcp(
+        resolved.mcp.path,
+        resolved.mcp.key ?? 'mcpServers',
+        resolved.mcp.format ?? 'jsonc',
+        resolved.mcp.variant ?? 'standard',
+      ),
+    }),
+    ...(plugin && { plugin }),
+    ...(pluginDriver && { pluginDriver }),
+    detectCommands: adapter.detect?.commands,
+    detectPaths: adapter.detect?.paths,
+  }
+}
+
 export async function resolveTargets({
   home = homedir(),
   repositoryRoot,
 }: { home?: string; repositoryRoot?: string } = {}): Promise<NativeTarget[]> {
   home = resolve(home)
-  const codex = envDirectory(home, 'CODEX_HOME', '.codex')
-  const claude = envDirectory(home, 'CLAUDE_CONFIG_DIR', '.claude')
-  const cursor = join(home, '.cursor')
-  const gemini = join(home, '.gemini')
-  const antigravity =
-    (await exists(join(gemini, 'antigravity/skills'))) &&
-    !(await exists(join(gemini, 'config/.migrated'))) &&
-    !(await exists(join(gemini, 'config/skills')))
-      ? join(gemini, 'antigravity')
-      : join(gemini, 'config')
   const universal = join(home, UNIVERSAL_SKILLS_REL)
 
-  const builtinConfigs: TargetConfig[] = [
-    {
-      id: 'codex',
-      name: 'Codex',
-      root: codex,
-      builtin: true,
-      usesSharedSkills: true,
-      skills: universal,
-      instructions: join(codex, 'AGENTS.md'),
-      instructionsPaths: [
-        join(codex, 'AGENTS.override.md'),
-        join(codex, 'AGENTS.md'),
-      ],
-      mcp: mcp(join(codex, 'config.toml'), 'mcp_servers', 'toml', 'codex'),
-      plugin: { kind: 'codex', root: codex },
-    },
-    {
-      id: 'claude',
-      name: 'Claude Code',
-      root: claude,
-      builtin: true,
-      instructions: join(claude, 'CLAUDE.md'),
-      mcp: mcp(
-        claude === join(home, '.claude')
-          ? join(home, '.claude.json')
-          : join(claude, '.claude.json'),
-        'mcpServers',
-        'jsonc',
-        'claude',
-      ),
-      plugin: { kind: 'claude', root: claude },
-    },
-    {
-      id: 'cursor',
-      name: 'Cursor',
-      root: cursor,
-      builtin: true,
-      usesSharedSkills: true,
-      skills: universal,
-      privateSkills: join(cursor, 'skills'),
-      sharedSkills: [join(claude, 'skills'), join(codex, 'skills')],
-      instructions: join(cursor, 'rules/agentweave.mdc'),
-      mcp: mcp(join(cursor, 'mcp.json'), 'mcpServers', 'jsonc', 'cursor'),
-      plugin: { kind: 'cursor', root: join(cursor, 'plugins/local') },
-    },
-    {
-      id: 'antigravity',
-      name: 'Antigravity',
-      root: antigravity,
-      builtin: true,
-      instructions: join(gemini, 'GEMINI.md'),
-      mcp: mcp(
-        join(antigravity, 'mcp_config.json'),
-        'mcpServers',
-        'jsonc',
-        'antigravity',
-      ),
-      plugin: { kind: 'antigravity', root: join(antigravity, 'plugins') },
-    },
-  ]
+  const builtinConfigs: TargetConfig[] = await Promise.all(
+    PLATFORM_ADAPTERS.map((adapter) =>
+      resolvePlatformTargetConfig(adapter, home, universal),
+    ),
+  )
 
   const externalAdapters = await loadExternalAdapters(repositoryRoot)
   const externalConfigs: TargetConfig[] = externalAdapters.map(
@@ -153,7 +217,7 @@ export async function resolveTargets({
           resolve(privateSkills) !== universal && { privateSkills }),
         ...(adapter.flatSkills && { flatSkills: true }),
         ...(instructionPaths?.length && {
-          instructions: instructionPaths[0],
+          instructions: instructionPaths[instructionPaths.length - 1],
           instructionsPaths: instructionPaths,
         }),
         ...(adapter.instructionsLimit !== undefined && {
@@ -193,7 +257,11 @@ export async function resolveTargets({
     },
   )
 
-  const configs = [...builtinConfigs, ...externalConfigs]
+  const mergedById = new Map<string, TargetConfig>()
+  for (const config of builtinConfigs) mergedById.set(config.id, config)
+  for (const config of externalConfigs) mergedById.set(config.id, config)
+  const configs = [...mergedById.values()]
+
   return Promise.all(
     configs.map(async (target) => {
       const path = target.skills ?? join(target.root, 'skills')
@@ -206,7 +274,13 @@ export async function resolveTargets({
               detectCommands: target.detectCommands,
               detectPaths: target.detectPaths,
             }
-          : undefined,
+          : target.detectCommands?.length
+            ? {
+                root: target.root,
+                detectCommands: target.detectCommands,
+                builtinAppLookup: true,
+              }
+            : undefined,
       )
       return {
         ...target,

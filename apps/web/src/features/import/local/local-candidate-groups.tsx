@@ -15,6 +15,7 @@ const FORMAT_LABELS: Record<string, string> = {
   claude: 'Claude Code',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
+  pi: 'Pi',
 }
 
 export type CandidateGroup = {

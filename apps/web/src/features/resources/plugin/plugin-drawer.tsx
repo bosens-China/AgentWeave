@@ -27,6 +27,7 @@ const FORMAT_LABELS: Record<string, string> = {
   claude: 'Claude Code',
   cursor: 'Cursor',
   antigravity: 'Antigravity',
+  pi: 'Pi',
 }
 
 const RESERVED_PLUGIN_DOT_DIRS = new Set([

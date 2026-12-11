@@ -93,9 +93,10 @@ export async function installedTarget(
     root: string
     detectCommands?: string[]
     detectPaths?: string[]
+    builtinAppLookup?: boolean
   },
 ) {
-  if (external) {
+  if (external && !external.builtinAppLookup) {
     if (external.detectCommands?.length) {
       if (await agentExecutable(id, home, false, external.detectCommands))
         return true
@@ -109,7 +110,8 @@ export async function installedTarget(
     if (external.detectCommands?.length) return false
     return pathExists(external.root)
   }
-  if (await agentExecutable(id, home)) return true
+  if (await agentExecutable(id, home, false, external?.detectCommands))
+    return true
   const currentUser = home === resolve(homedir())
   const app = apps[id]
   if (app && process.platform === 'darwin') {

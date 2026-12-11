@@ -27,6 +27,7 @@ import {
   insideAnyFolder,
   isAgentWeaveSourceDir,
   isStandardRootPlugin,
+  mergeDiscoverAdapters,
   sortLayer2Plugins,
   type ExternalDiscoverAdapter,
 } from './plugin-discover-helpers.js'
@@ -42,10 +43,11 @@ export function discoverResources(
   warnings?: string[],
   externalAdapters: ExternalDiscoverAdapter[] = [],
 ): Resource[] {
+  const effectiveAdapters = mergeDiscoverAdapters(externalAdapters)
   const resources: Resource[] = []
   const pluginFolders = new Set<string>()
   const skippedBuildDirs = ignoredBuildDirectories(files)
-  const extraPrivateDirs = collectExternalPrivateDirs(externalAdapters)
+  const extraPrivateDirs = collectExternalPrivateDirs(effectiveAdapters)
   function inspect<T>(path: string, parse: () => T): T | undefined {
     try {
       return parse()
@@ -107,7 +109,7 @@ export function discoverResources(
     if (foundTier1SourceDir) {
       collectNativePluginOutputDirs(
         allPaths,
-        externalAdapters,
+        effectiveAdapters,
         skippedBuildDirs,
       )
     }
@@ -155,7 +157,7 @@ export function discoverResources(
         const dirFiles = subtree(files, directory)
         if (
           !explicitFormat &&
-          claimedByExternalSpec(dirFiles, externalAdapters)
+          claimedByExternalSpec(dirFiles, effectiveAdapters)
         ) {
           continue
         }
@@ -186,8 +188,8 @@ export function discoverResources(
         layer2Items.push({ resource: plugin, sourcePath: directory, path })
       }
 
-      if (externalAdapters.length) {
-        for (const adapter of externalAdapters) {
+      if (effectiveAdapters.length) {
+        for (const adapter of effectiveAdapters) {
           if (adapter.config.pluginSpec) {
             const manifestRel =
               adapter.config.pluginSpec.manifestPath ?? 'plugin.json'

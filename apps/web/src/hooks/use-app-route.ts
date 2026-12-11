@@ -11,13 +11,27 @@ export type AppRoute =
   | { section: 'plugins' }
   | { section: 'resources'; kind: 'skill' | 'mcp' }
   | { section: 'agent'; targetId: string | null }
-  | { section: 'instructions' | 'local' | 'github' | 'settings' }
+  | {
+      section:
+        | 'instructions'
+        | 'instructions-inspect'
+        | 'local'
+        | 'github'
+        | 'settings'
+    }
 
 export type NavDestination =
   | { to: '/plugins' }
   | { to: '/resources'; search: { kind: ResourceKind } }
   | { to: '/agents'; search?: { target?: string } }
-  | { to: '/instructions' | '/local' | '/github' | '/settings' }
+  | {
+      to:
+        | '/instructions'
+        | '/instructions-inspect'
+        | '/local'
+        | '/github'
+        | '/settings'
+    }
 
 export function useAppRoute(confirmDiscard: () => Promise<boolean>) {
   const router = useRouter()
@@ -26,6 +40,10 @@ export function useAppRoute(confirmDiscard: () => Promise<boolean>) {
   const agent = useMatch({ from: '/agents', shouldThrow: false })
   const resources = useMatch({ from: '/resources', shouldThrow: false })
   const instructions = useMatch({ from: '/instructions', shouldThrow: false })
+  const instructionsInspect = useMatch({
+    from: '/instructions-inspect',
+    shouldThrow: false,
+  })
   const index = useMatch({ from: '/', shouldThrow: false })
   const local = useMatch({ from: '/local', shouldThrow: false })
   const github = useMatch({ from: '/github', shouldThrow: false })
@@ -37,15 +55,17 @@ export function useAppRoute(confirmDiscard: () => Promise<boolean>) {
       ? { section: 'agent', targetId: agent.search.target ?? null }
       : instructions
         ? { section: 'instructions' }
-        : local
-          ? { section: 'local' }
-          : github
-            ? { section: 'github' }
-            : settings
-              ? { section: 'settings' }
-              : matchedKind === 'skill' || matchedKind === 'mcp'
-                ? { section: 'resources', kind: matchedKind }
-                : { section: 'plugins' }
+        : instructionsInspect
+          ? { section: 'instructions-inspect' }
+          : local
+            ? { section: 'local' }
+            : github
+              ? { section: 'github' }
+              : settings
+                ? { section: 'settings' }
+                : matchedKind === 'skill' || matchedKind === 'mcp'
+                  ? { section: 'resources', kind: matchedKind }
+                  : { section: 'plugins' }
   const [localDirty, setLocalDirty] = useState(false)
   const onboardingChecked = useRef(false)
 

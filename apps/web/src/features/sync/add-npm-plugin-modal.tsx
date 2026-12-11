@@ -180,7 +180,7 @@ export function AddNpmPluginModal({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 onPressEnter={() => void search(query)}
-                placeholder="搜索或输入 npm 包名（如 @agentweave/adapter-pi）"
+                placeholder="搜索或输入 npm 包名（如 agentweave-adapter-xxx）"
                 prefix={<SearchOutlined />}
                 allowClear
               />

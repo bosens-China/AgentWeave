@@ -37,6 +37,7 @@ export function useTheme() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = isDark ? 'dark' : 'light'
+    document.documentElement.classList.toggle('dark', isDark)
     try {
       window.localStorage.setItem(STORAGE_KEY, mode)
     } catch {

@@ -1,20 +1,12 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { afterEach, expect, it, vi } from 'vitest'
+import { join } from 'node:path'
+import { afterEach, expect, it } from 'vitest'
 import { pluginFromFiles } from '../central/plugin/plugin.js'
-import { installExternalAdapter } from '../adapters/external/external.js'
 import { applySync, previewSync } from '../adapters/index.js'
-import { handleAdapterCommand } from '../commands/adapters.js'
-import type { CliContext, CliValues } from '../cli-io.js'
 import { createService } from '../service/index.js'
 import { installFixtureAgents } from './installed-fixture.js'
 
-const repoRoot = resolve(
-  fileURLToPath(new URL('../../../../', import.meta.url)),
-)
-const piAdapterDir = join(repoRoot, 'packages', 'adapter-pi')
 const encode = (text: string) => Buffer.from(text).toString('base64')
 const temps: string[] = []
 
@@ -24,43 +16,18 @@ afterEach(async () => {
   )
 })
 
-it('loads the official Pi adapter as an opt-in partial-plugin extension', async () => {
+it('exposes the unified Pi adapter out of the box with partial-plugin sync alongside custom unpack adapters', async () => {
   const home = await mkdtemp(join(tmpdir(), 'aw-pi-ext-'))
   temps.push(home)
   const root = join(home, 'AgentWeave')
   const service = createService({ home, root })
 
-  // Built-in full-plugin platform + Pi binary + pure JSON unpack-only platform
+  // Built-in full-plugin platform + Pi binary + custom unpack-only platform
   await installFixtureAgents(home, 'cursor', 'pi')
   await mkdir(join(home, '.pi/agent'), { recursive: true })
   await mkdir(join(home, '.config/opencode'), { recursive: true })
-  const before = await service.run('overview', { checkDrift: false })
-  expect(before.targets.some((target) => target.id === 'pi')).toBe(false)
 
-  const makeCtx = (values: CliValues = { json: true }): CliContext => ({
-    values,
-    run: service.run,
-    print: vi.fn(),
-    question: vi.fn(),
-    confirm: async () => true,
-    chooseCandidates: vi.fn(),
-    printPlan: vi.fn(),
-  })
-
-  // 1) Install Pi external adapter plugin directory via CLI
-  const addCtx = makeCtx()
-  await handleAdapterCommand(['add', piAdapterDir], addCtx)
-  expect(addCtx.print).toHaveBeenCalledWith(
-    expect.objectContaining({
-      id: 'pi',
-      name: 'Pi',
-      pluginSupport: 'partial',
-      npmPackage: '@agentweave/adapter-pi',
-      entry: './index.ts',
-    }),
-  )
-
-  // Also register a pure JSON adapter (pluginSupport: 'none')
+  // Register a pure JSON adapter (pluginSupport: 'none')
   await service.run('save-adapter', {
     adapter: {
       id: 'opencode',
@@ -80,7 +47,7 @@ it('loads the official Pi adapter as an opt-in partial-plugin extension', async 
   const byId = new Map(overview.targets.map((t) => [t.id, t]))
   expect(byId.get('cursor')?.pluginSupport).toBe('full')
   expect(byId.get('pi')).toMatchObject({
-    builtin: false,
+    builtin: true,
     pluginSupport: 'partial',
   })
   expect(byId.get('opencode')?.pluginSupport).toBe('none')
@@ -190,20 +157,12 @@ it('loads the official Pi adapter as an opt-in partial-plugin extension', async 
     await readFile(join(home, '.pi/agent/mcp.json'), 'utf8'),
   )
   expect(mcpAfter.mcpServers?.docs).toBeUndefined()
-
-  // 4) Remove Pi adapter via CLI
-  const removeCtx = makeCtx()
-  await handleAdapterCommand(['remove', 'pi'], removeCtx)
-  expect(removeCtx.print).toHaveBeenCalledWith({ removed: true })
-  const afterRemove = await service.run('overview', { checkDrift: false })
-  expect(afterRemove.targets.some((t) => t.id === 'pi')).toBe(false)
 })
 
 async function installedPiKit() {
   const home = await mkdtemp(join(tmpdir(), 'aw-pi-update-'))
   temps.push(home)
   const repositoryRoot = join(home, 'repo')
-  await installExternalAdapter(repositoryRoot, piAdapterDir)
   const skillText =
     '---\nname: review\ndescription: Review\n---\nCentral version'
   const files = {
@@ -289,7 +248,6 @@ it('imports a native Pi local package into central workspace and reloads cleanly
   const root = join(home, 'AgentWeave')
   const service = createService({ home, root })
   await installFixtureAgents(home, 'pi')
-  await installExternalAdapter(root, piAdapterDir)
 
   const pkgDir = join(home, '.pi/agent/local-packs/demo-pack')
   await mkdir(join(pkgDir, 'skills/hello'), { recursive: true })
@@ -340,7 +298,6 @@ it('expands ~/ paths in Pi settings.json and uninstalls deleted Pi plugins durin
   const root = join(home, 'AgentWeave')
   const service = createService({ home, root })
   await installFixtureAgents(home, 'pi')
-  await installExternalAdapter(root, piAdapterDir)
 
   // 1) ~/ path in Pi settings.json resolves against home
   const tildePkg = join(home, 'custom-pi-packs/tilde-kit')

@@ -1,3 +1,4 @@
+import { PLATFORM_ADAPTERS } from '@agentweave/adapters'
 import type { ResourceKind } from '@agentweave/protocol'
 import { posix } from 'node:path'
 import type { LoadedExternalAdapter } from '../../adapters/external/external.js'
@@ -68,9 +69,12 @@ export function selectedScope(
       directory = posix.dirname(directory)
   } else if (
     name === 'package.json' &&
-    externalAdapters.some(({ pluginDriver }) =>
-      Boolean(pluginDriver?.discoverPlugin),
-    )
+    (PLATFORM_ADAPTERS.some((adapter) =>
+      Boolean(adapter.manage?.discoverRemote),
+    ) ||
+      externalAdapters.some(({ pluginDriver }) =>
+        Boolean(pluginDriver?.discoverPlugin),
+      ))
   ) {
     only = 'plugin'
   } else if (

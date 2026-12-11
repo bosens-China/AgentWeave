@@ -168,8 +168,8 @@ export function SettingsPage({
             <p className="m-0 text-[13px] text-[var(--aw-text-secondary)] leading-relaxed">
               AgentWeave 是面向本机 AI Coding Agent
               的统一资源管理与同步工具，集中管理各平台的
-              Skills、MCP、全局指令区块与插件，内置支持 Codex、Claude
-              Code、Cursor 与 Antigravity，并允许通过纯 TypeScript 或 npm
+              Skills、MCP、全局规则区块与插件，内置支持 Codex、Claude
+              Code、Cursor、Antigravity 与 Pi，并允许通过纯 TypeScript 或 npm
               平台适配器扩展接入其他 Agent。
             </p>
           </div>

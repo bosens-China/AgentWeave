@@ -21,7 +21,6 @@ async function createFixture() {
   for (const [pkgPath, name, version] of [
     ['packages/core', '@agentweave/core', '0.1.1'],
     ['packages/installer', '@agentweave/install', '0.1.0'],
-    ['packages/adapter-pi', '@agentweave/adapter-pi', '1.0.1'],
     ['packages/cli', '@agentweave/cli', '0.4.1'],
   ] as const) {
     await mkdir(join(dir, pkgPath), { recursive: true })
@@ -39,7 +38,6 @@ async function createFixture() {
     JSON.stringify({
       'packages/core': '0.1.1',
       'packages/installer': '0.1.0',
-      'packages/adapter-pi': '1.0.1',
       '.': '0.4.1',
     }),
   )
@@ -87,23 +85,23 @@ test('identifies package releases with separate versions and the root CLI compon
     labels: [{ name: 'autorelease: pending' }],
   }
 
-  const piPr = {
+  const installPr = {
     ...corePr,
     number: 14,
-    title: 'chore(main): release adapter-pi 1.0.1',
-    head: { ref: 'release-please--branches--main--components--adapter-pi' },
-    merge_commit_sha: 'pi-sha',
+    title: 'chore(main): release install 0.1.0',
+    head: { ref: 'release-please--branches--main--components--install' },
+    merge_commit_sha: 'install-sha',
   }
 
-  await writeFile(pulls, JSON.stringify([cliPr, corePr, piPr]))
+  await writeFile(pulls, JSON.stringify([cliPr, corePr, installPr]))
   expect(run('cli-sha')).toContain(
     'release=true\npr=12\npackages=[{"path":"packages/cli","name":"@agentweave/cli","component":"cli","version":"0.4.1","tag":"cli-v0.4.1"}]',
   )
   expect(run('core-sha')).toContain(
     'release=true\npr=13\npackages=[{"path":"packages/core","name":"@agentweave/core","component":"core","version":"0.1.1","tag":"core-v0.1.1"}]',
   )
-  expect(run('pi-sha')).toContain(
-    'release=true\npr=14\npackages=[{"path":"packages/adapter-pi","name":"@agentweave/adapter-pi","component":"adapter-pi","version":"1.0.1","tag":"adapter-pi-v1.0.1"}]',
+  expect(run('install-sha')).toContain(
+    'release=true\npr=14\npackages=[{"path":"packages/installer","name":"@agentweave/install","component":"install","version":"0.1.0","tag":"install-v0.1.0"}]',
   )
   expect(run('other-sha')).toBe('release=false\n')
 
@@ -128,7 +126,6 @@ test('identifies package releases with separate versions and the root CLI compon
     JSON.stringify({
       'packages/core': '0.1.1',
       'packages/installer': '0.1.0',
-      'packages/adapter-pi': '1.0.1',
       '.': '0.4.2',
     }),
   )
@@ -152,7 +149,6 @@ test('identifies all bumped packages from a single combined release-please PR', 
     JSON.stringify({
       'packages/core': '0.1.0',
       'packages/installer': '0.1.0',
-      'packages/adapter-pi': '1.0.0',
       '.': '0.4.0',
     }),
   )
@@ -172,13 +168,6 @@ test('identifies all bumped packages from a single combined release-please PR', 
       tag: 'core-v0.1.1',
     },
     {
-      path: 'packages/adapter-pi',
-      name: '@agentweave/adapter-pi',
-      component: 'adapter-pi',
-      version: '1.0.1',
-      tag: 'adapter-pi-v1.0.1',
-    },
-    {
       path: 'packages/cli',
       name: '@agentweave/cli',
       component: 'cli',
@@ -193,7 +182,6 @@ test('identifies all bumped packages from a single combined release-please PR', 
     JSON.stringify({
       'packages/core': '0.1.1',
       'packages/installer': '0.1.0',
-      'packages/adapter-pi': '1.0.1',
       '.': '0.4.1',
     }),
   )
@@ -222,14 +210,10 @@ test('supports --dispatch backfill for untagged manifest versions and attaches p
   const published = JSON.parse(packagesLine.slice('packages='.length))
   expect(published.map((pkg: { tag: string }) => pkg.tag)).toEqual([
     'core-v0.1.1',
-    'adapter-pi-v1.0.1',
     'cli-v0.4.1',
   ])
 
-  await writeFile(
-    tagsFile,
-    'core-v0.1.1\ninstall-v0.1.0\nadapter-pi-v1.0.1\ncli-v0.4.1\n',
-  )
+  await writeFile(tagsFile, 'core-v0.1.1\ninstall-v0.1.0\ncli-v0.4.1\n')
   expect(run('fix-sha', undefined, ['--dispatch', '--tags', tagsFile])).toBe(
     'release=false\n',
   )

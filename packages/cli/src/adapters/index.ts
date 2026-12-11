@@ -227,7 +227,11 @@ export async function scanTargets({
           'instructions',
           () => readInstructions(target),
           ({ effective }) => {
-            if (effective) add(effective)
+            if (
+              effective &&
+              (effective.managed || effective.resource.text?.trim())
+            )
+              add(effective)
           },
         )
       if (target.mcp) {

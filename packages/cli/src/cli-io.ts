@@ -34,8 +34,12 @@ export const help = `AgentWeave
   agentweave rules set (--file FILE | --text TEXT)
                                          保存全局规则到中央仓库
   agentweave rules import AGENT [--save] 从指定平台导入全局规则（--save 直接存入中央仓库）
-  agentweave rules sync [--target AGENT ...] [--apply]
+  agentweave rules sync [AGENT ...] [--target AGENT ...] [--apply]
                                          预览或分发全局规则到本机已安装平台
+  agentweave rules inspect [AGENT ...] [--target AGENT ...] [--raw]
+                                         查看各平台当前全局规则文件及插件规则区块状态
+  agentweave rules clean [AGENT ...] [--target AGENT ...] [--plugin NAME ...] [--apply] [--yes]
+                                         预览或清理全局规则文件中的插件规则区块（默认仅清理残留）
   agentweave create skill ID --description TEXT --file FILE [--tag TAG ...]
   agentweave create mcp ID --command PROGRAM [--arg ARG ...] [--env KEY=VALUE ...] [--tag TAG ...]
   agentweave create mcp ID --url URL [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag TAG ...]
@@ -101,6 +105,8 @@ export function parseCliArgs() {
       asset: { type: 'string' },
       'sub-path': { type: 'string' },
       target: { type: 'string', multiple: true },
+      plugin: { type: 'string', multiple: true },
+      raw: { type: 'boolean' },
       kind: { type: 'string', multiple: true },
       revision: { type: 'string' },
       overwrite: { type: 'boolean' },

@@ -41,6 +41,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@agentweave/adapters": "workspace:*",
     "@agentweave/core": "workspace:*",
     "@agentweave/protocol": "workspace:*",
     "@types/proper-lockfile": "^4.1.4",

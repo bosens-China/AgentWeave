@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -52,10 +52,6 @@ function makeTarHeader(options: {
   header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii')
   return header
 }
-const piAdapterDir = resolve(
-  import.meta.dirname,
-  '../../../../../packages/adapter-pi',
-)
 const tempDirs: string[] = []
 
 async function makeTempDir(prefix = 'agentweave-npm-store-') {
@@ -75,8 +71,7 @@ describe('3-tier discovery priority and npm adapter marketplace', () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'repo')
 
-    // Install Pi adapter (with discoverPlugin hook) + custom pure-TS pluginSpec adapter
-    await installExternalAdapter(repo, piAdapterDir)
+    // Pi adapter is officially registered out of the box; install a custom pure-TS pluginSpec adapter
     const customDir = join(dir, 'myagent-adapter')
     await mkdir(customDir, { recursive: true })
     await writeFile(

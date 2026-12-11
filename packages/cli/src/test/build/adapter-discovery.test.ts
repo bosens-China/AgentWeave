@@ -1,9 +1,8 @@
 import { encodeBase64, encodeJson } from '@agentweave/core'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  installExternalAdapter,
   loadExternalAdapters,
   saveExternalAdapter,
 } from '../../adapters/external/external.js'
@@ -14,15 +13,10 @@ import { githubCandidates } from '../../central/github/repository-github.js'
 import { makeTempDir, exec, cliEntry, tsxBin } from './fixture.js'
 
 describe('core build CLI, zero-code pluginSpec adapters, and CI discovery dedup', () => {
-  it('builds for the installed Pi adapter via agentweave build --target pi', async () => {
+  it('builds for the official Pi adapter via agentweave build --target pi out of the box', async () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'repo')
     const sourceDir = join(dir, 'plugin-src')
-    const piAdapterDir = resolve(
-      import.meta.dirname,
-      '../../../../../packages/adapter-pi',
-    )
-    await installExternalAdapter(repo, piAdapterDir)
 
     await mkdir(join(sourceDir, 'agentweave/skills/hello'), { recursive: true })
     await mkdir(join(sourceDir, 'agentweave/.pi'), { recursive: true })
@@ -77,11 +71,6 @@ describe('core build CLI, zero-code pluginSpec adapters, and CI discovery dedup'
   it('enforces 3-tier discovery without antigravity swallowing Tier 3 or short-circuiting monorepo external adapters', async () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'repo')
-    const piAdapterDir = resolve(
-      import.meta.dirname,
-      '../../../../../packages/adapter-pi',
-    )
-    await installExternalAdapter(repo, piAdapterDir)
     await saveExternalAdapter(repo, {
       id: 'acme',
       name: 'Acme',

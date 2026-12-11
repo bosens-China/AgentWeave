@@ -19,6 +19,7 @@ import {
 } from './plugin.js'
 import {
   collectExternalPrivateDirs,
+  mergeDiscoverAdapters,
   type ExternalDiscoverAdapter,
 } from './plugin-discover-helpers.js'
 
@@ -29,7 +30,8 @@ export function parsePluginWithAdapters(
   validate = false,
   externalAdapters: ExternalDiscoverAdapter[] = [],
 ): Resource | null {
-  const extraPrivateDirs = collectExternalPrivateDirs(externalAdapters)
+  const effectiveAdapters = mergeDiscoverAdapters(externalAdapters)
+  const extraPrivateDirs = collectExternalPrivateDirs(effectiveAdapters)
   const builtin = pluginFromFiles(
     files,
     modes,
@@ -38,7 +40,7 @@ export function parsePluginWithAdapters(
     extraPrivateDirs,
   )
   if (builtin) return builtin
-  for (const adapter of externalAdapters) {
+  for (const adapter of effectiveAdapters) {
     if (adapter.config.pluginSpec) {
       const parsed = pluginFromFilesWithSpec(
         files,

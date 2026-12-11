@@ -82,6 +82,7 @@ function buildFallbackSource(resource: Resource): PluginSource {
       explicitTargets: false,
       marketplace: { enabled: true },
       explicitMarketplace: false,
+      rules: { fallbackToInstructions: true },
       copy: [],
       exclude: [],
       adapters: [],

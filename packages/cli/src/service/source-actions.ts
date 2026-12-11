@@ -1,8 +1,10 @@
-import type {
-  Api,
-  ApiAction,
-  GithubSourceMode,
-  GithubSourceOptions,
+import {
+  stripPluginManagedBlocks,
+  type Api,
+  type ApiAction,
+  type CleanInstructionBlockTarget,
+  type GithubSourceMode,
+  type GithubSourceOptions,
 } from '@agentweave/protocol'
 import {
   deleteExternalAdapter,
@@ -14,6 +16,11 @@ import {
   installNpmAdapter,
   searchNpmAdapters,
 } from '../adapters/external/npm-adapters.js'
+import {
+  applyCleanInstructionBlocks,
+  inspectTargetInstructions,
+  previewCleanInstructionBlocks,
+} from '../adapters/instructions/inspect.js'
 import { readInstructions } from '../adapters/instructions/instructions.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import type { createRepository } from '../central/index.js'
@@ -32,6 +39,26 @@ type ActionName =
   | 'install-npm-adapter'
   | 'delete-adapter'
   | 'read-target-instructions'
+  | 'inspect-target-instructions'
+  | 'preview-clean-instruction-blocks'
+  | 'apply-clean-instruction-blocks'
+
+function parseCleanItems(raw: unknown): CleanInstructionBlockTarget[] {
+  if (!Array.isArray(raw)) {
+    throw new Error('清理项列表 items 必须是数组')
+  }
+  return raw.map((entry, index) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new Error(`items[${index}] 必须是对象`)
+    }
+    const record = entry as Record<string, unknown>
+    return {
+      targetId: requiredString(record.targetId, `items[${index}].targetId`),
+      path: requiredString(record.path, `items[${index}].path`),
+      blockId: requiredString(record.blockId, `items[${index}].blockId`),
+    }
+  })
+}
 
 function githubOptionsFrom(
   body: Record<string, unknown>,
@@ -152,14 +179,37 @@ export function createSourceActions({
         targetId,
       )
       const { effective } = await readInstructions(target)
+      const managed = effective?.managed ?? false
+      const rawContent = effective?.rawText ?? ''
+      const baseContent = effective?.resource.text ?? ''
+      const content = managed
+        ? baseContent
+        : stripPluginManagedBlocks(baseContent).trim()
       return {
         targetId,
         path: effective?.path ?? target.instructions,
-        managed: effective?.managed ?? false,
-        content: effective?.resource.text ?? '',
-        rawContent: effective?.rawText ?? '',
+        managed,
+        content,
+        rawContent,
       }
     },
+    'inspect-target-instructions': async (body) => {
+      const targetIds = Array.isArray(body.targetIds)
+        ? body.targetIds.filter(
+            (item): item is string => typeof item === 'string',
+          )
+        : undefined
+      return inspectTargetInstructions({ home, repositoryRoot, targetIds })
+    },
+    'preview-clean-instruction-blocks': async (body) => {
+      const items = parseCleanItems(body.items)
+      return previewCleanInstructionBlocks({ home, repositoryRoot, items })
+    },
+    'apply-clean-instruction-blocks': (body) =>
+      mutate(async () => {
+        const items = parseCleanItems(body.items)
+        return applyCleanInstructionBlocks({ home, repositoryRoot, items })
+      }),
   } satisfies {
     [A in Extract<ApiAction, ActionName>]: (
       body: Record<string, unknown>,

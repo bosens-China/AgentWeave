@@ -25,6 +25,7 @@ const spaRoutes = new Set([
   '/plugins',
   '/resources',
   '/instructions',
+  '/instructions-inspect',
   '/agents',
   '/github',
   '/settings',

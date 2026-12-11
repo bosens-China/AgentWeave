@@ -94,14 +94,16 @@ export function AppShell({
       : route.section === 'resources'
         ? `Skills & MCP · ${resourceKinds[route.kind].label}`
         : route.section === 'instructions'
-          ? '全局规则'
-          : route.section === 'agent'
-            ? '平台与适配器'
-            : route.section === 'github'
-              ? '发现与导入 · GitHub 来源'
-              : route.section === 'settings'
-                ? '设置'
-                : '发现与导入 · 本机发现'
+          ? '全局规则 · 个人规则'
+          : route.section === 'instructions-inspect'
+            ? '全局规则 · 平台规则检查'
+            : route.section === 'agent'
+              ? '平台与适配器'
+              : route.section === 'github'
+                ? '发现与导入 · GitHub 来源'
+                : route.section === 'settings'
+                  ? '设置'
+                  : '发现与导入 · 本机发现'
 
   return (
     <div className="flex min-h-screen bg-[var(--aw-bg)] text-[var(--aw-text)]">
