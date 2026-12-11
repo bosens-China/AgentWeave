@@ -13,28 +13,34 @@ import {
   type InstallFromManifestResult,
 } from './execute.js'
 import { acquireInstallSource, loadBuildArtifacts } from './source.js'
+import { runUninstallCli } from './uninstall-cli.js'
 
-const CLI_HELP = `agentweave-install — AgentWeave 成品包全局安装器
+export { runUninstallCli }
+
+export const CLI_HELP = `agentweave-install — AgentWeave 成品包全局安装与卸载器
 
 用法：
   npx @agentweave/install <仓库地址、构建目录或 .tar.gz 归档> [选项]
+  npx @agentweave/install uninstall <插件名> [选项]
 
 示例：
   npx @agentweave/install owner/my-agent-plugin --all -y
   npx @agentweave/install owner/my-agent-plugin --ref dist --all -y
   npx @agentweave/install owner/my-agent-plugin --release --ref v1.0.0 --all -y
   npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run
+  npx @agentweave/install uninstall my-agent-plugin --all -y
+  npx @agentweave/install uninstall my-agent-plugin -t codex,claude --dry-run
 
 选项：
-  -t, --target AGENT   指定要安装的平台（可重复传入或用逗号分隔）
-  --all                安装到本机全部已检测到且支持安装的构建目标
+  -t, --target AGENT   指定要安装/卸载的平台（可重复传入或用逗号分隔）
+  --all                安装到全部已检测且支持的平台，或从全部已检测到该插件的平台卸载
   -p, --plugin NAME    多插件构建产物中仅安装指定插件（可重复传入）
   --dir SUBDIR         指定构建产物所在子目录（默认自动识别根目录或 dist/）
   --ref REF            远程仓库分支或标签（配合 --release 时指定 Release 标签）
   --release            强制从 GitHub Releases 拉取成品包（不传 --ref 时取最新正式版）
   --asset FILE         在 Release 模式下指定要安装的资产文件名
-  --dry-run            仅预览将写入的全局路径，不修改文件
-  -y, --yes            跳过确认直接写入（非交互环境或 CI 使用）
+  --dry-run            仅预览将写入/清理的全局路径，不修改文件
+  -y, --yes            跳过确认直接执行（非交互环境或 CI 使用）
   --json               以 JSON 格式输出结果
   -h, --help           显示帮助信息`
 
@@ -56,7 +62,7 @@ export type RunInstallerCliOptions = {
   fetchImpl?: typeof fetch
 }
 
-function parseTargetArgs(raw?: string[]): string[] {
+export function parseTargetArgs(raw?: string[]): string[] {
   if (!raw?.length) return []
   return [
     ...new Set(
@@ -114,6 +120,11 @@ export async function runInstallerCli(
         rl.close()
       }
     })
+
+  if (positionals[0] === 'uninstall') {
+    await runUninstallCli(options)
+    return null
+  }
 
   const sourceArg = positionals[0]
   const acquired = await acquireInstallSource({

@@ -137,11 +137,7 @@ export async function resolveSafeHomePath(
   if (!trimmed || trimmed.includes('\0')) {
     throw new Error(`${label} 路径无效：${template}`)
   }
-  if (
-    !/^[A-Za-z0-9._-]+$/u.test(pluginName) ||
-    pluginName === '.' ||
-    pluginName === '..'
-  ) {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(pluginName)) {
     throw new Error(`插件名称包含非法路径字符：${pluginName}`)
   }
 

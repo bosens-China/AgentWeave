@@ -41,6 +41,7 @@
     "prepack": "pnpm run build"
   },
   "devDependencies": {
+    "@agentweave/adapters": "workspace:*",
     "@agentweave/core": "workspace:*",
     "@agentweave/protocol": "workspace:*",
     "tsdown": "^0.23.7"

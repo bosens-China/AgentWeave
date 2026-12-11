@@ -9,7 +9,10 @@ import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { resolveSafeHomePath, resolveSafeSubpath } from './detect.js'
-
+import {
+  cleanupStaleInstructionBlocks,
+  executeUpsertInstructionBlockStep,
+} from './instruction-steps.js'
 import { isRecord, readJsonObjectOrEmpty } from './json.js'
 import { executeNativeCliStep } from './native-install.js'
 import {
@@ -26,12 +29,13 @@ function arrayEntrySource(entry: unknown): string | undefined {
 
 async function executeStep(options: {
   step: BuildInstallStep
+  targetId: string
   home: string
   pluginName: string
   builtDir: string
   dryRun: boolean
 }): Promise<{ paths: string[]; warnings: string[]; filesWritten: number }> {
-  const { step, home, pluginName, builtDir, dryRun } = options
+  const { step, targetId, home, pluginName, builtDir, dryRun } = options
 
   if (step.type === 'native-cli') {
     return executeNativeCliStep({
@@ -141,6 +145,16 @@ async function executeStep(options: {
       await writeFile(targetFile, `${JSON.stringify(doc, null, 2)}\n`, 'utf8')
     }
     return { paths: [targetFile], warnings: [], filesWritten: 1 }
+  }
+
+  if (step.type === 'upsert-instruction-block') {
+    return executeUpsertInstructionBlockStep({
+      step,
+      targetId,
+      home,
+      pluginName,
+      dryRun,
+    })
   }
 
   throw new Error(
@@ -271,6 +285,7 @@ export async function installFromBuildManifest(
     for (const step of plan.steps) {
       const stepOutcome = await executeStep({
         step,
+        targetId: entry.targetId,
         home,
         pluginName,
         builtDir,
@@ -279,6 +294,24 @@ export async function installFromBuildManifest(
       paths.push(...stepOutcome.paths)
       warnings.push(...stepOutcome.warnings)
       filesWritten += stepOutcome.filesWritten
+    }
+
+    // Upgrade cleanup: if this target no longer writes a managed rule block,
+    // remove any stale <!-- agentweave:<pluginName>:start/end --> block left by an earlier version.
+    const hasRuleBlockStep = plan.steps.some(
+      (step) => step.type === 'upsert-instruction-block',
+    )
+    if (!hasRuleBlockStep) {
+      const cleaned = await cleanupStaleInstructionBlocks({
+        targetId: entry.targetId,
+        home,
+        pluginName,
+        dryRun,
+      })
+      for (const p of cleaned.paths) {
+        if (!paths.includes(p)) paths.push(p)
+      }
+      warnings.push(...cleaned.warnings)
     }
 
     installedPlugins.add(pluginName)

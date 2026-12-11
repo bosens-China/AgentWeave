@@ -59,12 +59,6 @@ export async function createAndBuildPluginRepo(root: string) {
   )
   await writeFile(join(root, 'agentweave/.pi/pi-note.txt'), 'hello pi\n')
 
-  const piAdapter = (
-    await loadTsModule<{ default: UnifiedAdapter }>(
-      resolve(import.meta.dirname, '../../../../packages/adapter-pi/index.ts'),
-    )
-  ).default
-
   const opencodeAdapter = (
     await loadTsModule<{ default: UnifiedAdapter }>(
       resolve(
@@ -92,7 +86,7 @@ export async function createAndBuildPluginRepo(root: string) {
 
   return buildPluginProject({
     from: root,
-    extraAdapters: [piAdapter, opencodeAdapter, unsupportedAdapter],
+    extraAdapters: [opencodeAdapter, unsupportedAdapter],
     targets: ['cursor', 'antigravity', 'pi', 'opencode', 'exotic'],
   })
 }
