@@ -63,6 +63,7 @@ export default tseslint.config(
       'examples/**/*.ts',
       'examples/**/*.mjs',
       'apps/web/vite.config.ts',
+      'agentweave.config.ts',
       'vitest.config.ts',
       'eslint.config.js',
     ],
