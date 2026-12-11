@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.3.0...install-v0.4.0) (2026-12-11)
+
+
+### Features
+
+* **plugin:** 补齐官方插件展示元信息、图标并排除发版元数据 ([1a9c6a6](https://github.com/bosens-China/AgentWeave/commit/1a9c6a697268eec204505e6589ede565ca81e00c))
+
 ## [0.3.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.2.1...install-v0.3.0) (2026-12-11)
 
 
