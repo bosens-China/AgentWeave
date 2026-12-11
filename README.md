@@ -1,125 +1,90 @@
-# AgentWeave
+<div align="center">
+  <img src="apps/web/public/favicon.svg" alt="AgentWeave" width="56" height="56" />
+  <h1>AgentWeave</h1>
+  <p>统一管理本机 AI Coding Agent 的用户级全局配置，并提供“写一次、编多端、一键装”的跨平台插件工具链。</p>
+  <p>
+    <a href="https://www.npmjs.com/package/@agentweave/cli"><img src="https://img.shields.io/npm/v/@agentweave/cli?label=npm&color=2563eb" alt="npm version" /></a>
+    <img src="https://img.shields.io/badge/node-%3E%3D22.13-4f46e5" alt="Node.js >= 22.13" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-64748b" alt="MIT License" /></a>
+  </p>
+</div>
 
-AgentWeave 用于统一管理本机各 AI Coding Agent 的用户级全局 **Skills、MCP、全局规则和插件**，并提供「写一次、编多端、一键装」的跨平台插件构建与独立安装工具链。
+AgentWeave 面向多 Agent 日常协作场景，集中管理 **Skills、MCP、全局规则和插件**。内置支持 Codex、Claude Code、Cursor、Antigravity 和 Pi，并可通过外部适配器扩展更多平台。
 
-> **AI 优先接入**：本仓库自身就是一个标准 [`agentweave/`](agentweave/) 插件，内置 `agentweave-core` 与 `agentweave-cli` 两个官方 Skill。把它装进你的 Agent 后，直接用自然语言让 AI 帮你完成插件编写、打包、安装与跨平台同步即可。
+```mermaid
+flowchart LR
+  S1["中央仓库（Skills · MCP · 规则 · 插件）"] --> Core["AgentWeave（AI · CLI · Web UI）"]
+  S2["跨平台插件（agentweave/）"] --> Core
+  Core --> T1["Codex"]
+  Core --> T2["Claude Code"]
+  Core --> T3["Cursor"]
+  Core --> T4["Antigravity"]
+  Core --> T5["Pi / 外部适配器"]
+```
 
-## 让你的 Agent 快速接入
+## 接入 AI 协作
 
-### 方式 1：一行命令安装官方插件（推荐）
+本仓库本身就是一个标准 AgentWeave 插件，内置 `agentweave-core` 和 `agentweave-cli` 两个官方 Skill。将其安装到本机 Agent 后，日常操作无需记忆命令或手改配置，直接交给 AI 执行即可。
 
-适用于支持原生 / 部分插件包的平台（Codex、Claude Code、Cursor、Antigravity、Pi）：
+### 安装到本机 Agent
+
+安装到全部已检测平台：
 
 ```sh
-# 先预览将安装到哪些已检测平台（不修改磁盘）
-npx @agentweave/install bosens-China/AgentWeave --all --dry-run
-
-# 安装到本机全部已检测平台（自动拉取最新 GitHub Release 的 agentweave-dist.tar.gz）
 npx @agentweave/install bosens-China/AgentWeave --all
 ```
 
-也可以按平台指定安装或卸载：
+只安装到指定平台（支持 `codex`、`claude`、`cursor`、`antigravity` 和 `pi`，单个或多个均可）：
 
 ```sh
-npx @agentweave/install bosens-China/AgentWeave -t codex -t cursor
+npx @agentweave/install bosens-China/AgentWeave -t codex
+npx @agentweave/install bosens-China/AgentWeave -t codex,cursor
+```
+
+预览将变更的路径，或从本机卸载：
+
+```sh
+npx @agentweave/install bosens-China/AgentWeave --all --dry-run
 npx @agentweave/install uninstall agentweave --all
 ```
 
-### 方式 2：通过管理端导入并分发（适配全部平台）
+### 让 AI 接手工作
 
-如果你同时管理不支持独立插件包的平台（例如通过外部适配器接入的 OpenCode），可以直接用管理端 CLI 从本仓库导入并分发：
+安装完成后，Agent 会加载两个官方 Skill：
 
-```sh
-npm install -g @agentweave/cli
-agentweave github add bosens-China/AgentWeave
-agentweave sync --all plugin --apply
-```
+- [`agentweave-core`](agentweave/skills/agentweave-core/SKILL.md)：编写跨平台插件、开发外部平台适配器、构建打包和分发安装。
+- [`agentweave-cli`](agentweave/skills/agentweave-cli/SKILL.md)：管理本机中央仓库、导入已有配置、同步全局规则和多平台资源。
 
-### 内置的两个官方 Skill
+之后直接用自然语言向 Agent 提需求即可，例如：
 
-| Skill             | 源码位置                                                                                   | 教 Agent 做什么                                                                                                                                       |
-| :---------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `agentweave-core` | [`agentweave/skills/agentweave-core/SKILL.md`](agentweave/skills/agentweave-core/SKILL.md) | 编写 `agentweave/` 跨平台插件、配置 `agentweave.config.ts`、开发自定义平台适配器、用 `@agentweave/core` 构建打包、用 `@agentweave/install` 安装与卸载 |
-| `agentweave-cli`  | [`agentweave/skills/agentweave-cli/SKILL.md`](agentweave/skills/agentweave-cli/SKILL.md)   | 使用 `@agentweave/cli` 与 `agentweave ui`（1:1 一致）扫描导入本机资源、区块托管全局规则、跨平台同步与管理 GitHub 来源 / 外部适配器                    |
+- “把本机 Codex 的全局规则和 Skills 导入中央仓库，再同步到 Cursor 和 Claude Code”
+- “把当前仓库改造成 AgentWeave 跨平台插件，并配置构建和 Release 打包”
+- “为我的自定义 Agent 写一个 AgentWeave 外部平台适配器”
 
-装好之后，直接向你的 Agent 提需求即可，例如：
+## Web 界面与 CLI
 
-- 「帮我把当前仓库改成 AgentWeave 跨平台插件，并配置好构建和 Release 打包」
-- 「帮我把 Codex 的全局规则导入中央仓库，再同步给 Cursor 和 Claude Code」
-- 「帮我为我的自定义 Agent 写一个 AgentWeave 外部平台适配器」
-
----
-
-## 核心模块与公开 npm 包
-
-需要 Node.js 22.13 或更高版本。
-
-| 包名                  | 命令行入口           | 职责                                                                                                       |
-| :-------------------- | :------------------- | :--------------------------------------------------------------------------------------------------------- |
-| `@agentweave/core`    | `agentweave-core`    | 跨平台插件源码模型、编译器、适配器 SDK（`defineConfig` / `defineAdapter`）与构建打包 CLI                   |
-| `@agentweave/install` | `agentweave-install` | 零运行时依赖的独立安装器 CLI，消费 `agentweave-build.json` 或 Release 归档全局安装 / 卸载插件              |
-| `@agentweave/cli`     | `agentweave`         | 管理型 CLI + 内置本地 Web 管理台（`agentweave ui`），1:1 管理中央仓库（`~/AgentWeave/store/`）与多平台同步 |
-
-### 1. Core + 独立安装器（插件开发与分发）
-
-本仓库根目录的 [`agentweave/`](agentweave/) 和 [`agentweave.config.ts`](agentweave.config.ts) 就是一份完整的活示例：
-
-```sh
-# 从 agentweave/ 构建多平台成品包、agentweave-build.json 与 Release 归档
-npx @agentweave/core build . --pack
-
-# 安装本地构建目录 / .tar.gz 归档 / GitHub 仓库或 Release
-npx @agentweave/install ./agentweave-dist.tar.gz --all --dry-run
-npx @agentweave/install owner/repo --all
-```
-
-### 2. Web 界面 + 管理型 CLI（本机资源大管家）
+需要可视化管理，或在终端中直接（或交由 AI Agent）操作中央仓库（默认位于 `~/AgentWeave/store/`）时，全局安装 `@agentweave/cli`：
 
 ```sh
 npm install -g @agentweave/cli
+```
 
-agentweave ui             # 启动内置本地 Web 管理台（默认 http://127.0.0.1:10107）
-agentweave init           # 扫描并导入本机已有 Agent 资源
-agentweave scan           # 查看待导入、冲突与异常资源
-agentweave rules sync     # 预览全局规则区块同步（仅读写 <!-- agentweave:start/end -->，不破坏原文件）
+- **Web 界面**：运行 `agentweave ui` 启动本地管理台（默认 `http://127.0.0.1:10107`），集中管理插件、Skills、MCP、全局规则、本机发现、GitHub 来源和外部适配器。
+- **管理型 CLI**：与 Web 界面保持 1:1 功能一致。所有写入操作默认先预览差异再确认执行，查询和预览命令均支持 `--json`，适合人机共用。
+
+常用命令：
+
+```sh
+agentweave ui             # 启动本地 Web 管理台
+agentweave init           # 扫描并导入本机已有 Agent 配置
+agentweave scan           # 检查待导入、冲突和异常资源
+agentweave rules sync     # 预览全局规则区块同步（不破坏原文件其余内容）
 agentweave sync --all     # 预览全平台同步差异（加 --apply 确认写入）
-agentweave adapter search # 搜索可接入的外部平台适配器
+agentweave github add bosens-China/AgentWeave  # 通过管理端导入并分发（适配非插件包平台）
 ```
 
----
+完整设计与命令说明见 [docs/PRD.md](docs/PRD.md)。
 
-## 支持的平台
+## License
 
-5 个官方平台已统一内置在 [`adapters/`](adapters/) 中，开箱即用：
-
-| 平台            | CLI 标识      | 插件能力                             | Skills 目录                  | 全局规则（区块托管）             |
-| :-------------- | :------------ | :----------------------------------- | :--------------------------- | :------------------------------- |
-| **Codex**       | `codex`       | 完整插件（CLI）                      | `~/.agents/skills`（共享池） | `~/.codex/AGENTS.md`             |
-| **Claude Code** | `claude`      | 完整插件（CLI）                      | `~/.claude/skills`           | `~/.claude/CLAUDE.md`            |
-| **Cursor**      | `cursor`      | 完整插件（本地目录）                 | `~/.agents/skills`（共享池） | `~/.cursor/rules/agentweave.mdc` |
-| **Antigravity** | `antigravity` | 完整插件（本地目录）                 | `~/.gemini/config/skills`    | `~/.gemini/GEMINI.md`            |
-| **Pi**          | `pi`          | 部分插件（Skills 本地包 + 拆包 MCP） | `~/.agents/skills`（共享池） | `~/.pi/agent/AGENTS.md`          |
-
-其他平台可通过纯 TypeScript 适配器（`defineAdapter`）扩展，参考 [`examples/opencode-adapter/adapter.ts`](examples/opencode-adapter/adapter.ts)，并通过 `agentweave adapter add <npm包或本地路径>` 接入。
-
----
-
-## 本地开发与自举验证
-
-仓库使用 pnpm workspace（需 Node.js 22.18+ / 24.11+ / 26+）：
-
-```sh
-pnpm install        # 安装依赖
-pnpm dev            # 同时启动 Web 开发服（:5173）与本地接口（:10107）
-pnpm build          # 构建 core / install / cli / web
-pnpm build:plugin   # 直接用本仓库 core 源码自举构建并打包 dist/agentweave-dist.tar.gz
-pnpm install:plugin -- --all --dry-run  # 直接用本仓库 install 源码预览安装刚打好的自举包
-pnpm typecheck      # 全仓类型检查
-pnpm lint           # ESLint 检查
-pnpm test           # Vitest 全量测试（含自举构建与沙盒安装/卸载验证）
-pnpm pack:all       # 打包三个公开 npm 包到 dist/
-```
-
-每次通过 Release Please 发布新版本时，CI 会自动运行 `agentweave-core build --pack` 生成最新的 `agentweave-dist.tar.gz` 并上传到对应的 GitHub Release，确保 `npx @agentweave/install bosens-China/AgentWeave --all` 始终可用。
-
-更多产品边界与设计决策见 [docs/PRD.md](docs/PRD.md)。
+[MIT](./LICENSE)
