@@ -2,7 +2,12 @@ import { ExportResourceButton } from '../export-resource-button'
 import { PluginEditor } from './plugin-editor'
 import { PluginComponents } from './plugin-components'
 import { PluginFiles } from './plugin-files'
-import { useMemo, useState } from 'react'
+import {
+  PLUGIN_FORMAT_LABELS,
+  RESERVED_PLUGIN_DOT_DIRS,
+  usePluginFileLoader,
+} from './use-plugin-file-loader'
+import { useCallback, useMemo, useState } from 'react'
 import { App, Button, Drawer, Popconfirm, Segmented, Tag } from 'antd'
 import {
   FileTextOutlined,
@@ -11,48 +16,9 @@ import {
 } from '@ant-design/icons'
 import type { Resource } from '@agentweave/protocol'
 import { KindIcon } from '../../../components/shared'
-import {
-  decodeFile,
-  encodeFile,
-  errorMessage,
-  request,
-  resourceKey,
-} from '../../../lib/api'
+import { errorMessage, request, resourceKey } from '../../../lib/api'
 
 type PluginTab = 'files' | 'components'
-
-const FORMAT_LABELS: Record<string, string> = {
-  portable: '标准格式',
-  codex: 'Codex',
-  claude: 'Claude Code',
-  cursor: 'Cursor',
-  antigravity: 'Antigravity',
-  pi: 'Pi',
-}
-
-const RESERVED_PLUGIN_DOT_DIRS = new Set([
-  '.git',
-  '.github',
-  '.agents',
-  '.claude-plugin',
-  '.cursor-plugin',
-  '.codex-plugin',
-  '.antigravity-plugin',
-  '.agentweave-runtime',
-  '.vscode',
-  '.idea',
-])
-
-function pickInitialFile(paths: string[]) {
-  return (
-    paths.find((p) => /(^|\/)plugin\.json$/i.test(p)) ??
-    paths.find((p) => /^package\.json$/i.test(p)) ??
-    paths.find((p) => /^README\.md$/i.test(p)) ??
-    paths.find((p) => /(^|\/)SKILL\.md$/i.test(p)) ??
-    paths[0] ??
-    null
-  )
-}
 
 export function PluginDrawer({
   resource,
@@ -68,8 +34,19 @@ export function PluginDrawer({
   onPreview: (resource: Resource, plugin?: Resource) => void
 }) {
   const { message, notification } = App.useApp()
-  const files = useMemo(() => resource.files ?? {}, [resource.files])
-  const filePaths = useMemo(() => Object.keys(files).sort(), [files])
+  const onLoadError = useCallback(
+    (msg: string) => message.error(msg),
+    [message],
+  )
+  const {
+    key,
+    filePaths,
+    selectedFile,
+    setSelectedFile,
+    selectedText,
+    loadingFile,
+    lineCount,
+  } = usePluginFileLoader(resource, onLoadError)
   const components = resource.components ?? []
   const agentFiles = useMemo(
     () => filePaths.filter((p) => /^agents\/[^/]+\.md$/i.test(p)),
@@ -102,9 +79,7 @@ export function PluginDrawer({
     platformOverlays.length
 
   const [tab, setTab] = useState<PluginTab>('files')
-  const [selectedFile, setSelectedFile] = useState<string | null>(() =>
-    pickInitialFile(filePaths),
-  )
+  const [loadingJson, setLoadingJson] = useState(false)
   const [removing, setRemoving] = useState(false)
 
   const [editor, setEditor] = useState<{ path?: string; text: string } | null>(
@@ -112,28 +87,48 @@ export function PluginDrawer({
   )
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState('')
+
   function edit(text: string, path?: string) {
     setEditError('')
     setEditor({ text, path })
+  }
+  async function openJsonEditor() {
+    if (!resource.omittedFiles?.length) {
+      edit(JSON.stringify(resource, null, 2))
+      return
+    }
+    setLoadingJson(true)
+    try {
+      const full = await request('read-resource', { key })
+      edit(JSON.stringify(full.resource, null, 2))
+    } catch (error) {
+      message.error(errorMessage(error))
+    } finally {
+      setLoadingJson(false)
+    }
   }
   async function saveEdit() {
     if (!editor || !revision) return
     setSaving(true)
     try {
-      const updated = editor.path
-        ? {
-            ...resource,
-            files: { ...files, [editor.path]: encodeFile(editor.text) },
-          }
-        : JSON.parse(editor.text)
-      if (updated?.kind !== 'plugin' || updated.id !== resource.id)
-        throw new Error('请保留此插件的类型和标识。')
-      await request('save-resource', {
-        resource: updated,
-        replace: true,
-        fromFile: true,
-        revision,
-      })
+      if (editor.path) {
+        await request('save-resource-file', {
+          key,
+          path: editor.path,
+          content: editor.text,
+          revision,
+        })
+      } else {
+        const updated = JSON.parse(editor.text)
+        if (updated?.kind !== 'plugin' || updated.id !== resource.id)
+          throw new Error('请保留此插件的类型和标识。')
+        await request('save-resource', {
+          resource: updated,
+          replace: true,
+          fromFile: true,
+          revision,
+        })
+      }
       message.success('已保存插件')
       onClose()
       await onChanged()
@@ -143,12 +138,6 @@ export function PluginDrawer({
       setSaving(false)
     }
   }
-  const selectedText =
-    selectedFile && files[selectedFile] !== undefined
-      ? decodeFile(files[selectedFile])
-      : null
-  const lineCount =
-    selectedText !== null ? selectedText.split(/\r?\n/).length : 0
 
   async function remove() {
     setRemoving(true)
@@ -222,7 +211,7 @@ export function PluginDrawer({
           <span className="font-semibold truncate">{resource.name}</span>
           {resource.format && (
             <Tag variant="filled" className="m-0! text-xs font-mono">
-              {FORMAT_LABELS[resource.format] ?? resource.format}
+              {PLUGIN_FORMAT_LABELS[resource.format] ?? resource.format}
             </Tag>
           )}
           <span className="text-xs font-normal text-[var(--aw-text-muted)]">
@@ -250,7 +239,8 @@ export function PluginDrawer({
           )}
           <Button
             disabled={!revision}
-            onClick={() => edit(JSON.stringify(resource, null, 2))}
+            loading={loadingJson}
+            onClick={() => void openJsonEditor()}
           >
             编辑插件 JSON
           </Button>
@@ -323,6 +313,7 @@ export function PluginDrawer({
             filePaths,
             selectedFile,
             selectedText,
+            loadingFile,
             lineCount,
             setSelectedFile,
             copyContent,

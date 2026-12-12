@@ -58,10 +58,7 @@ export async function handleOverviewCommand(
   if (command === 'show') {
     const key = args[0]
     if (!key) throw new Error('请提供资源标识（如 skill:review）。')
-    const resource = overview.resources.find(
-      (item) => `${item.kind}:${item.id}` === key,
-    )
-    if (!resource) throw new Error(`未找到中央资源 ${key}。`)
+    const { resource, revision } = await run('read-resource', { key })
     if (values.file) {
       if (!resource.files || !Object.hasOwn(resource.files, values.file))
         throw new Error(`资源 ${key} 不包含文件 ${values.file}。`)
@@ -74,8 +71,7 @@ export async function handleOverviewCommand(
         })
       return print(decoded ?? '此文件为二进制内容，无法以文本查看。')
     }
-    if (values.json)
-      return print({ ...resource, revision: overview.resourceRevisions[key] })
+    if (values.json) return print({ ...resource, revision })
     const lines = [`${resource.kind}:${resource.id}  ${resource.name}`]
     if (resource.tags?.length) lines.push(`标签  ${resource.tags.join('、')}`)
     if (resource.format) lines.push(`格式  ${resource.format}`)

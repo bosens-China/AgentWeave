@@ -21,7 +21,6 @@ import {
   syncHash,
 } from '../adapters/sync/ledger/sync-baseline.js'
 import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp/mcp-format.js'
-import { newResource } from '../central/create.js'
 import { createRepository } from '../central/index.js'
 import { matching, resolveCandidateById } from '../central/resource.js'
 import { compareLocalSnapshot } from '../local-snapshot.js'
@@ -43,6 +42,7 @@ import {
 import { createScanHelpers } from './scan.js'
 import { createScanActions } from './scan-actions.js'
 import { createSourceActions } from './source-actions.js'
+import { createResourceActions, slimOverviewResource } from './payload-slim.js'
 import { watchRepository } from './watch.js'
 import { capabilities, checkUpdate } from './update.js'
 
@@ -146,7 +146,7 @@ export function createService({
         profiles: settings.profiles,
         workspacePath,
         ...snapshot,
-        resources,
+        resources: resources.map(slimOverviewResource),
         resourceUpdatedAt,
         targets: targets.filter((t) => t.detected),
         ...(adapterLoad.diagnostics.length && {
@@ -182,6 +182,7 @@ export function createService({
       scanSource,
       mutate,
     }),
+    ...createResourceActions({ repository, mutate }),
     import: (body) =>
       mutate(async () => {
         const targetIds = stringList(body.targetIds, 'Agent', true)
@@ -260,24 +261,6 @@ export function createService({
           localSnapshot: snapshot,
         })
         return result
-      }),
-    'save-resource': (body) =>
-      mutate(() =>
-        repository.save(body.resource, {
-          replace: body.replace === true,
-          fromFile: body.fromFile === true,
-          revision:
-            body.revision === undefined && body.replace !== true
-              ? undefined
-              : requiredString(body.revision, '资源版本'),
-        }),
-      ),
-    'create-resource': (body) =>
-      mutate(() => repository.save(newResource(body))),
-    'delete-resource': (body) =>
-      mutate(async () => {
-        await repository.remove(requiredString(body.key, '资源标识'))
-        return { removed: true as const }
       }),
     'set-profile': (body) =>
       mutate(async () => {

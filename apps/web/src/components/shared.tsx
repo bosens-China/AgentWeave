@@ -243,13 +243,15 @@ export function CandidateSelection({
 }
 
 function CandidateContent({ resource }: { resource: Resource }) {
-  const files = Object.keys(resource.files ?? {})
+  const files = resource.filePaths ?? Object.keys(resource.files ?? {})
   const manifest = files.find((file) => /(^|\/)plugin\.json$/.test(file))
   const mainFile = files.includes('SKILL.md') ? 'SKILL.md' : manifest
   const content =
     resource.text ??
     (resource.config && JSON.stringify(resource.config, null, 2)) ??
-    (mainFile && resource.files && decodeFile(resource.files[mainFile])) ??
+    (mainFile &&
+      resource.files?.[mainFile] !== undefined &&
+      decodeFile(resource.files[mainFile])) ??
     files.join('\n')
 
   return (

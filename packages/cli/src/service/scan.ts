@@ -25,6 +25,7 @@ import {
   stringList,
   type Settings,
 } from './helpers.js'
+import { slimCandidateResource } from './payload-slim.js'
 
 export function createScanHelpers({
   home,
@@ -158,6 +159,10 @@ export function createScanHelpers({
       )
     return {
       ...compared,
+      candidates: compared.candidates.map((candidate) => ({
+        ...candidate,
+        resource: slimCandidateResource(candidate.resource),
+      })),
       missing,
       localChanges: { removed: localRemovals },
       targets: targets.map(({ id, name }) => ({ id, name })),

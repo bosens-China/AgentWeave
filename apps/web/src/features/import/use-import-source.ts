@@ -132,7 +132,8 @@ export function useImportSource({
       setSource(null)
       setPluginFiles(
         pluginFiles && updated
-          ? Object.keys(updated.resource.files ?? {}).sort()
+          ? (updated.resource.filePaths ??
+              Object.keys(updated.resource.files ?? {}).sort())
           : null,
       )
       setActivePath(null)

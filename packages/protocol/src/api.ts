@@ -60,6 +60,18 @@ export interface Api {
     }
     response: Resource
   }
+  'read-resource': {
+    request: { key: string }
+    response: { resource: Resource; revision?: string }
+  }
+  'read-resource-file': {
+    request: { key: string; path: string }
+    response: { path: string; binary: boolean; content: string | null }
+  }
+  'save-resource-file': {
+    request: { key: string; path: string; content: string; revision: string }
+    response: Resource
+  }
   'create-resource': { request: NewResource; response: Resource }
   'delete-resource': { request: { key: string }; response: { removed: true } }
   'set-profile': { request: Profile; response: Profile[] }

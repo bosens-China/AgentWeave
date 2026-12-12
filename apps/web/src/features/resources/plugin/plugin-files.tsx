@@ -1,4 +1,4 @@
-import { Alert, Button, Empty } from 'antd'
+import { Alert, Button, Empty, Spin } from 'antd'
 import { CopyOutlined } from '@ant-design/icons'
 import { PluginFileTree } from '../../../components/plugin-file-tree'
 
@@ -6,6 +6,7 @@ export function PluginFiles({
   filePaths,
   selectedFile,
   selectedText,
+  loadingFile,
   lineCount,
   setSelectedFile,
   copyContent,
@@ -13,6 +14,7 @@ export function PluginFiles({
   filePaths: string[]
   selectedFile: string | null
   selectedText: string | null
+  loadingFile?: boolean
   lineCount: number
   setSelectedFile: (file: string) => void
   copyContent: () => Promise<void>
@@ -69,11 +71,15 @@ export function PluginFiles({
                   </div>
                 </div>
                 <div className="flex-1 min-h-0 overflow-auto p-4">
-                  {selectedText === null ? (
+                  {loadingFile ? (
+                    <div className="py-12 flex justify-center">
+                      <Spin />
+                    </div>
+                  ) : selectedText === null ? (
                     <Alert
                       type="info"
                       showIcon
-                      title="此文件为二进制格式，暂不支持文本预览"
+                      title="此文件为二进制格式，暂不支持文本预览（导入与分发时会完整保留）"
                     />
                   ) : (
                     <pre className="m-0 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-[var(--aw-text)]">

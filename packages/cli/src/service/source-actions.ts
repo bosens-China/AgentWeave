@@ -25,6 +25,7 @@ import { readInstructions } from '../adapters/instructions/instructions.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import type { createRepository } from '../central/index.js'
 import { requiredString, selectionsOf } from './helpers.js'
+import { slimCandidateResource } from './payload-slim.js'
 
 type ActionName =
   | 'preview-github'
@@ -101,11 +102,19 @@ export function createSourceActions({
   mutate: <T>(fn: () => Promise<T>) => Promise<T>
 }) {
   return {
-    'preview-github': (body) =>
-      repository.previewGithub(
+    'preview-github': async (body) => {
+      const preview = await repository.previewGithub(
         requiredString(body.url, 'GitHub 地址'),
         githubOptionsFrom(body),
-      ),
+      )
+      return {
+        ...preview,
+        candidates: preview.candidates.map((candidate) => ({
+          ...candidate,
+          resource: slimCandidateResource(candidate.resource),
+        })),
+      }
+    },
     'add-github': (body) =>
       mutate(() =>
         repository.addGithub(

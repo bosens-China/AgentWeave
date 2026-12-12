@@ -58,6 +58,10 @@ export type Resource = {
   name: string
   tags?: string[]
   files?: Record<string, string>
+  fileCount?: number
+  filePaths?: string[]
+  binaryFiles?: string[]
+  omittedFiles?: string[]
   modes?: Record<string, number>
   config?: Record<string, unknown>
   text?: string

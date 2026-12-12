@@ -24,6 +24,8 @@ function formatConflictDetail(item: {
   resource: {
     kind: string
     files?: Record<string, string>
+    filePaths?: string[]
+    fileCount?: number
     unsupported?: string[]
   }
 }): string {
@@ -45,7 +47,8 @@ function formatConflictDetail(item: {
   }
   if (item.status === 'conflict') {
     if (item.resource.kind === 'plugin') {
-      const fileKeys = Object.keys(item.resource.files ?? {})
+      const fileKeys =
+        item.resource.filePaths ?? Object.keys(item.resource.files ?? {})
       const meta: string[] = []
       if (item.version) meta.push(`v${item.version}`)
       if (fileKeys.length) meta.push(`${fileKeys.length}文件`)
@@ -58,7 +61,10 @@ function formatConflictDetail(item: {
       const meta = [item.mcpTransport, item.mcpEndpoint].filter(Boolean)
       if (meta.length) parts.push(`配置不同（${meta.join(' · ')}）`)
     } else if (item.resource.kind === 'skill') {
-      const count = Object.keys(item.resource.files ?? {}).length
+      const count =
+        item.resource.fileCount ??
+        item.resource.filePaths?.length ??
+        Object.keys(item.resource.files ?? {}).length
       if (count) parts.push(`多版本差异（${count}文件）`)
     }
   } else if (
