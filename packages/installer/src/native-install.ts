@@ -1,7 +1,9 @@
-import { execFile } from 'node:child_process'
+import {
+  execFileCrossPlatform,
+  formatExecErrorDetail,
+} from '@agentweave/protocol/node'
 import { readdir, readFile, rm, rmdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import {
   findExecutable,
   resolveBuiltinTargetRoot,
@@ -10,8 +12,6 @@ import {
 } from './detect.js'
 import { isRecord, readJsonObjectOrEmpty } from './json.js'
 import { hashSnapshot, readLocalTreeSafe, writeTreeFiles } from './snapshot.js'
-
-const exec = promisify(execFile)
 
 const CODEX_PROTECTED_MARKETS = new Set([
   'openai-bundled',
@@ -193,60 +193,82 @@ export async function executeNativeCliStep(options: {
   }
 
   const nativeId = `${pluginName}@${market}`
-  const previousInstalls = (
-    await listExistingNativePlugins(cli, targetRoot, pluginName)
-  ).filter((item) => item.nativeId !== nativeId)
+  const allExisting = await listExistingNativePlugins(
+    cli,
+    targetRoot,
+    pluginName,
+  )
+  const alreadyInstalled = allExisting.some(
+    (item) => item.nativeId === nativeId,
+  )
+  const previousInstalls = allExisting.filter(
+    (item) => item.nativeId !== nativeId,
+  )
   const createdNewMarket = !(await stat(marketRoot)
     .then(() => true)
     .catch(() => false))
+  const cacheExists = await stat(
+    join(targetRoot, 'plugins/cache', market, pluginName),
+  )
+    .then((info) => info.isDirectory())
+    .catch(() => false)
 
-  const pluginRel = `plugins/${pluginName}`
-  const bundleFiles: Record<string, Buffer> = {}
-  const bundleModes: Record<string, number> = {}
-  for (const [rel, data] of Object.entries(snapshot.files)) {
-    bundleFiles[`${pluginRel}/${rel}`] = data
-  }
-  for (const [rel, mode] of Object.entries(snapshot.modes)) {
-    bundleModes[`${pluginRel}/${rel}`] = mode
-  }
-  if (cli === 'codex') {
-    bundleFiles['.agents/plugins/marketplace.json'] = Buffer.from(
-      `${JSON.stringify(
-        {
-          name: market,
-          interface: { displayName: `AgentWeave · ${pluginName}` },
-          plugins: [
-            {
-              name: pluginName,
-              source: { source: 'local', path: `./${pluginRel}` },
-              policy: {
-                installation: 'AVAILABLE',
-                authentication: 'ON_INSTALL',
+  if (!alreadyInstalled || createdNewMarket || !cacheExists) {
+    const pluginRel = `plugins/${pluginName}`
+    const bundleFiles: Record<string, Buffer> = {}
+    const bundleModes: Record<string, number> = {}
+    for (const [rel, data] of Object.entries(snapshot.files)) {
+      bundleFiles[`${pluginRel}/${rel}`] = data
+    }
+    for (const [rel, mode] of Object.entries(snapshot.modes)) {
+      bundleModes[`${pluginRel}/${rel}`] = mode
+    }
+    if (cli === 'codex') {
+      if (
+        Object.hasOwn(snapshot.files, 'plugin.json') &&
+        !Object.hasOwn(snapshot.files, '.codex-plugin/plugin.json')
+      ) {
+        bundleFiles[`${pluginRel}/.codex-plugin/plugin.json`] =
+          snapshot.files['plugin.json']
+      }
+      bundleFiles['.agents/plugins/marketplace.json'] = Buffer.from(
+        `${JSON.stringify(
+          {
+            name: market,
+            interface: { displayName: `AgentWeave · ${pluginName}` },
+            plugins: [
+              {
+                name: pluginName,
+                source: { source: 'local', path: `./${pluginRel}` },
+                policy: {
+                  installation: 'AVAILABLE',
+                  authentication: 'ON_INSTALL',
+                },
               },
-            },
-          ],
-        },
-        null,
-        2,
-      )}\n`,
-      'utf8',
-    )
-  } else {
-    bundleFiles['.claude-plugin/marketplace.json'] = Buffer.from(
-      `${JSON.stringify(
-        {
-          name: market,
-          owner: { name: 'AgentWeave' },
-          plugins: [{ name: pluginName, source: `./${pluginRel}` }],
-        },
-        null,
-        2,
-      )}\n`,
-      'utf8',
-    )
-  }
+            ],
+          },
+          null,
+          2,
+        )}\n`,
+        'utf8',
+      )
+    } else {
+      bundleFiles['.claude-plugin/marketplace.json'] = Buffer.from(
+        `${JSON.stringify(
+          {
+            name: market,
+            owner: { name: 'AgentWeave' },
+            plugins: [{ name: pluginName, source: `./${pluginRel}` }],
+          },
+          null,
+          2,
+        )}\n`,
+        'utf8',
+      )
+    }
 
-  await writeTreeFiles(marketRoot, { files: bundleFiles, modes: bundleModes })
+    await writeTreeFiles(marketRoot, { files: bundleFiles, modes: bundleModes })
+  }
 
   const envKey = cli === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'
   const env = {
@@ -258,14 +280,23 @@ export async function executeNativeCliStep(options: {
     DISABLE_TELEMETRY: '1',
     CI: '1',
   }
-  const run = (args: string[]) =>
-    exec(binary, ['plugin', ...args], {
-      cwd: home,
-      env,
-      timeout: 45_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-    })
+  const run = async (args: string[]) => {
+    try {
+      return await execFileCrossPlatform(binary, ['plugin', ...args], {
+        cwd: home,
+        env,
+        timeout: 45_000,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+      })
+    } catch (error) {
+      const detail = formatExecErrorDetail(error)
+      throw new Error(
+        `${targetName} 原生插件命令执行失败（${cli} plugin ${args.slice(0, 2).join(' ')}）：${detail}`,
+        { cause: error },
+      )
+    }
+  }
   const uninstall = (id: string) =>
     run(
       cli === 'codex'
@@ -275,33 +306,35 @@ export async function executeNativeCliStep(options: {
   const removeMarketplace = (name: string) =>
     run(['marketplace', 'remove', name, ...(cli === 'codex' ? ['--json'] : [])])
 
-  let registered = false
-  let installed = false
-  try {
-    await run([
-      'marketplace',
-      'add',
-      marketRoot,
-      ...(cli === 'codex' ? ['--json'] : []),
-    ])
-    registered = true
-    await run(
-      cli === 'codex'
-        ? ['add', nativeId, '--json']
-        : ['install', nativeId, '--scope', 'user'],
-    )
-    installed = true
-  } catch (error) {
-    if (installed) {
-      await uninstall(nativeId).catch(() => {})
+  if (!alreadyInstalled || createdNewMarket || !cacheExists) {
+    let registered = false
+    let installed = false
+    try {
+      await run([
+        'marketplace',
+        'add',
+        marketRoot,
+        ...(cli === 'codex' ? ['--json'] : []),
+      ])
+      registered = true
+      await run(
+        cli === 'codex'
+          ? ['add', nativeId, '--json']
+          : ['install', nativeId, '--scope', 'user'],
+      )
+      installed = true
+    } catch (error) {
+      if (installed) {
+        await uninstall(nativeId).catch(() => {})
+      }
+      if (registered && createdNewMarket) {
+        await removeMarketplace(market).catch(() => {})
+      }
+      if (createdNewMarket) {
+        await rm(marketRoot, { recursive: true, force: true }).catch(() => {})
+      }
+      throw error
     }
-    if (registered && createdNewMarket) {
-      await removeMarketplace(market).catch(() => {})
-    }
-    if (createdNewMarket) {
-      await rm(marketRoot, { recursive: true, force: true }).catch(() => {})
-    }
-    throw error
   }
 
   // Upgrade cleanup: remove previous installations of the same plugin and stale AgentWeave marketplaces.

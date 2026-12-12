@@ -33,6 +33,22 @@ async function installFakeNativeClis(home: string): Promise<void> {
   const binDir = join(home, 'bin')
   await mkdir(binDir, { recursive: true })
 
+  const writeShim = async (name: string, script: string) => {
+    if (process.platform === 'win32') {
+      const jsPath = join(binDir, `${name}-fake.cjs`)
+      await writeFile(jsPath, script.replace(/^#![^\n]*\n/, ''), 'utf8')
+      await writeFile(
+        join(binDir, `${name}.cmd`),
+        `@echo off\r\n"${process.execPath}" "%~dp0${name}-fake.cjs" %*\r\n`,
+        'utf8',
+      )
+      return
+    }
+    const binPath = join(binDir, name)
+    await writeFile(binPath, script, 'utf8')
+    await chmod(binPath, 0o755)
+  }
+
   // Fake codex CLI that manages config.toml [plugins."<id>"] sections
   const codexScript = `#!/usr/bin/env node
 const fs = require('node:fs')
@@ -62,9 +78,7 @@ if (args[0] === 'plugin' && args[1] === 'add') {
   fs.writeFileSync(cfgPath, removeSection(readCfg(), '[plugins."' + id + '"]'))
 }
 `
-  const codexBin = join(binDir, 'codex')
-  await writeFile(codexBin, codexScript, 'utf8')
-  await chmod(codexBin, 0o755)
+  await writeShim('codex', codexScript)
 
   // Fake claude CLI that manages plugins/installed_plugins.json
   const claudeScript = `#!/usr/bin/env node
@@ -90,9 +104,7 @@ if (args[0] === 'plugin' && args[1] === 'install') {
   fs.writeFileSync(regPath, JSON.stringify(reg, null, 2) + '\\n')
 }
 `
-  const claudeBin = join(binDir, 'claude')
-  await writeFile(claudeBin, claudeScript, 'utf8')
-  await chmod(claudeBin, 0o755)
+  await writeShim('claude', claudeScript)
 }
 
 describe('@agentweave/install rules fallback blocks, upgrade cleanup, and adapter-driven uninstall', () => {

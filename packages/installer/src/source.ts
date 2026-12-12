@@ -6,11 +6,10 @@ import {
   SUPPORTED_INSTALL_API_VERSIONS,
   type BuildManifest,
 } from '@agentweave/protocol'
-import { execFile } from 'node:child_process'
+import { execFileCrossPlatform } from '@agentweave/protocol/node'
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import { extractTarGzFile } from './archive.js'
 import {
   acquireArchiveUrlSource,
@@ -19,8 +18,6 @@ import {
   isArchiveUrl,
   parseGitHubRepo,
 } from './release.js'
-
-const exec = promisify(execFile)
 
 const GITHUB_SHORTHAND = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
 const REMOTE_URL_PATTERN = /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/iu
@@ -198,14 +195,14 @@ export async function acquireInstallSource(
     await rm(tempRoot, { recursive: true, force: true })
   }
 
-  const gitArgs = ['clone', '--depth', '1']
+  const gitArgs = ['-c', 'core.autocrlf=false', 'clone', '--depth', '1']
   if (options.ref?.trim()) {
     gitArgs.push('--branch', options.ref.trim())
   }
   gitArgs.push('--', repoUrl, cloneDir)
 
   try {
-    await exec('git', gitArgs, {
+    await execFileCrossPlatform('git', gitArgs, {
       timeout: 120_000,
       maxBuffer: 4 * 1024 * 1024,
       windowsHide: true,

@@ -7,7 +7,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { BuildManifest } from '@agentweave/protocol'
 import { installFromBuildManifest } from '../execute.js'
@@ -23,7 +23,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     ...fs,
     rename: async (from: string, to: string) => {
       if (to === failure.destination && from.includes('.agentweave-install-')) {
-        if (!from.endsWith('/backup') || failure.restore)
+        if (basename(from) !== 'backup' || failure.restore)
           throw new Error('simulated rename failure')
       }
       return fs.rename(from, to)

@@ -48,7 +48,6 @@ async function pathExists(path: string) {
 export async function agentExecutable(
   id: string,
   home: string,
-  nativeOnly = false,
   extraCommands?: string[],
 ) {
   const currentUser = home === resolve(homedir())
@@ -59,7 +58,10 @@ export async function agentExecutable(
   )
   for (const bin of ['.local/bin', 'bin', '.bun/bin'])
     paths.add(join(home, bin))
-  if (process.platform === 'win32') paths.add(join(home, 'AppData/Roaming/npm'))
+  if (process.platform === 'win32') {
+    paths.add(join(home, 'AppData/Roaming/npm'))
+    paths.add(join(home, 'AppData/Local/pnpm'))
+  }
   if (process.platform === 'darwin' && id === 'codex') {
     paths.add(join(home, 'Applications/Codex.app/Contents/Resources'))
     if (currentUser) {
@@ -69,13 +71,9 @@ export async function agentExecutable(
       )
     }
   }
-  // Windows command shims are enough for discovery. Native invocation needs an executable.
+  // Windows command shims (.cmd/.bat) are executed safely via execFileCrossPlatform.
   const extensions =
-    process.platform === 'win32'
-      ? nativeOnly
-        ? ['.exe']
-        : ['.exe', '.cmd', '.bat']
-      : ['']
+    process.platform === 'win32' ? ['.exe', '.cmd', '.bat'] : ['']
   const names = extraCommands?.length ? extraCommands : (commands[id] ?? [id])
   for (const path of paths) {
     for (const cmd of names) {
@@ -98,8 +96,7 @@ export async function installedTarget(
 ) {
   if (external && !external.builtinAppLookup) {
     if (external.detectCommands?.length) {
-      if (await agentExecutable(id, home, false, external.detectCommands))
-        return true
+      if (await agentExecutable(id, home, external.detectCommands)) return true
     }
     if (external.detectPaths?.length) {
       for (const candidate of external.detectPaths) {
@@ -110,8 +107,7 @@ export async function installedTarget(
     if (external.detectCommands?.length) return false
     return pathExists(external.root)
   }
-  if (await agentExecutable(id, home, false, external?.detectCommands))
-    return true
+  if (await agentExecutable(id, home, external?.detectCommands)) return true
   const currentUser = home === resolve(homedir())
   const app = apps[id]
   if (app && process.platform === 'darwin') {

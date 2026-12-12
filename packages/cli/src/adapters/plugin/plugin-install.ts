@@ -1,10 +1,9 @@
+import { execFileCrossPlatform } from '@agentweave/protocol/node'
 import { agentExecutable } from '../installed.js'
 import { errorMessage } from '../../errors.js'
 import type { NativeTarget, PluginOperation, Tree } from '../types.js'
-import { execFile } from 'node:child_process'
 import { lstat, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import {
   applyFileOperations,
   assertParents,
@@ -16,7 +15,6 @@ import {
   readTree,
 } from '../files.js'
 
-const exec = promisify(execFile)
 const jsonFile = (value: unknown) =>
   Buffer.from(`${JSON.stringify(value, null, 2)}\n`).toString('base64')
 export const marketPath = {
@@ -43,9 +41,7 @@ export function safeNativeId(value: string) {
 }
 
 export async function executable(target: NativeTarget) {
-  return target.plugin
-    ? agentExecutable(target.plugin.kind, target.home, true)
-    : null
+  return target.plugin ? agentExecutable(target.plugin.kind, target.home) : null
 }
 
 export async function runNative(
@@ -68,7 +64,7 @@ export async function runNative(
   }
   try {
     return (
-      await exec(binary, ['plugin', ...args], {
+      await execFileCrossPlatform(binary, ['plugin', ...args], {
         cwd,
         env,
         timeout: 45000,
@@ -133,6 +129,14 @@ function marketplaceFiles(
       value,
     ]),
   )
+  if (
+    kind === 'codex' &&
+    Object.hasOwn(payload.files, 'plugin.json') &&
+    !Object.hasOwn(payload.files, '.codex-plugin/plugin.json')
+  ) {
+    files[`plugins/${id}/.codex-plugin/plugin.json`] =
+      payload.files['plugin.json']
+  }
   files[marketPath[kind]] = jsonFile(manifest)
   return { files, modes }
 }

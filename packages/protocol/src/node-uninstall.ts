@@ -15,6 +15,16 @@ import {
 } from './instruction-block.js'
 import type { AdapterUninstallResult } from './adapter.js'
 
+export {
+  buildWindowsBatchExecSpec,
+  escapeWindowsCmdArg,
+  execFileCrossPlatform,
+  formatExecErrorDetail,
+  isWindowsBatchFile,
+  type CrossPlatformExecOptions,
+  type CrossPlatformExecResult,
+  type WindowsBatchExecSpec,
+} from './node-exec.js'
 export { uninstallNativeCliPlugin } from './node-native-uninstall.js'
 
 export function assertSafePluginName(pluginName: string): string {
@@ -75,6 +85,7 @@ export async function findExecutableInPath(
   }
   if (process.platform === 'win32') {
     searchDirs.add(join(resolvedHome, 'AppData/Roaming/npm'))
+    searchDirs.add(join(resolvedHome, 'AppData/Local/pnpm'))
   }
   if (process.platform === 'darwin' && commands.includes('codex')) {
     searchDirs.add(
@@ -88,11 +99,7 @@ export async function findExecutableInPath(
     }
   }
   const extensions =
-    process.platform === 'win32'
-      ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM')
-          .split(';')
-          .filter(Boolean)
-      : ['']
+    process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.com'] : ['']
 
   for (const dir of searchDirs) {
     for (const command of commands) {

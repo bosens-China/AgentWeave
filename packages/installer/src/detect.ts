@@ -23,7 +23,10 @@ async function pathExists(targetPath: string): Promise<boolean> {
 
 async function isExecutableFile(filePath: string): Promise<boolean> {
   try {
-    await access(filePath, constants.X_OK)
+    await access(
+      filePath,
+      process.platform === 'win32' ? constants.F_OK : constants.X_OK,
+    )
     return (await stat(filePath)).isFile()
   } catch {
     return false
@@ -45,6 +48,7 @@ export async function findExecutable(
   }
   if (process.platform === 'win32') {
     searchDirs.add(join(home, 'AppData/Roaming/npm'))
+    searchDirs.add(join(home, 'AppData/Local/pnpm'))
   }
   if (process.platform === 'darwin' && commands.includes('codex')) {
     searchDirs.add(join(home, 'Applications/Codex.app/Contents/Resources'))

@@ -1,15 +1,12 @@
-import { execFile } from 'node:child_process'
 import { readdir, readFile, rm, rmdir } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
-import { promisify } from 'node:util'
 import type { AdapterUninstallResult } from './adapter.js'
+import { execFileCrossPlatform, formatExecErrorDetail } from './node-exec.js'
 import {
   assertSafePluginName,
   findExecutableInPath,
   removeInstructionBlockFromFiles,
 } from './node-uninstall.js'
-
-const exec = promisify(execFile)
 
 const CODEX_PROTECTED_MARKETS = new Set([
   'openai-bundled',
@@ -224,17 +221,23 @@ export async function uninstallNativeCliPlugin(options: {
     DISABLE_TELEMETRY: '1',
     CI: '1',
   }
-  const useShell =
-    process.platform === 'win32' && /\.(cmd|bat)$/iu.test(binary ?? '')
-  const run = (args: string[]) =>
-    exec(binary!, ['plugin', ...args], {
-      cwd: resolve(home),
-      env,
-      timeout: 45_000,
-      maxBuffer: 1024 * 1024,
-      windowsHide: true,
-      ...(useShell ? { shell: true } : {}),
-    })
+  const run = async (args: string[]) => {
+    try {
+      return await execFileCrossPlatform(binary!, ['plugin', ...args], {
+        cwd: resolve(home),
+        env,
+        timeout: 45_000,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+      })
+    } catch (error) {
+      const detail = formatExecErrorDetail(error)
+      throw new Error(
+        `${targetName} 原生插件卸载命令执行失败（${cli} plugin ${args.slice(0, 2).join(' ')}）：${detail}`,
+        { cause: error },
+      )
+    }
+  }
 
   const marketsToClean = new Set<string>(staleMarkets)
   for (const item of existing) {
