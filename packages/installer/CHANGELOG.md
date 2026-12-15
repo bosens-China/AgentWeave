@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.4.1...install-v0.5.0) (2026-12-15)
+
+
+### Features
+
+* **installer:** 支持原地增量升级回退、逐目标可读报错与 cleanup 子命令 ([361c00d](https://github.com/bosens-China/AgentWeave/commit/361c00d9080391a723a9d1c710e09f7fe6986047))
+
+
+### Bug Fixes
+
+* **pi:** 为独立安装器写入归属标记并在管理端接管后自动清理旧目录 ([42c070a](https://github.com/bosens-China/AgentWeave/commit/42c070a0e15faf3273534848235210c2e04ae5fa))
+
 ## [0.4.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.4.0...install-v0.4.1) (2026-12-15)
 
 
