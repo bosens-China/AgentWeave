@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.6.0...plugin-v0.7.0) (2026-12-15)
+
+
+### Features
+
+* **plugin:** 同步插件原地更新、残留清理与未核验入口说明 ([9dea9d9](https://github.com/bosens-China/AgentWeave/commit/9dea9d9a1d96060bdfdd7c28c017cc9568569763))
+
+
+### Bug Fixes
+
+* **plugin:** 精简 agentweave-cli skill description 至 1024 字符以内 ([48e8437](https://github.com/bosens-China/AgentWeave/commit/48e8437dcc4f4461ac04d18f67b7936b0297ea30))
+
 ## [0.6.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.5.1...plugin-v0.6.0) (2026-12-11)
 
 

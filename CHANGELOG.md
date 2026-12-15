@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.9.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.8.0...cli-v0.9.0) (2026-12-15)
+
+
+### Features
+
+* **cli:** 支持管理端原地增量同步、双端保护、未核验链接识别与插件残留清理 ([dbd6326](https://github.com/bosens-China/AgentWeave/commit/dbd6326e19df1511e5c785e4f3206d2f78004c5c))
+* **protocol:** 新增跨进程写入锁、原地增量同步与插件残留清理 ([08b6848](https://github.com/bosens-China/AgentWeave/commit/08b6848d0b0cfb06037b31e1073e1da09b316ae3))
+
+
+### Bug Fixes
+
+* **pi:** 为独立安装器写入归属标记并在管理端接管后自动清理旧目录 ([42c070a](https://github.com/bosens-China/AgentWeave/commit/42c070a0e15faf3273534848235210c2e04ae5fa))
+
 ## [0.8.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.7.0...cli-v0.8.0) (2026-12-15)
 
 
