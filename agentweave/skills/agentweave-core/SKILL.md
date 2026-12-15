@@ -19,7 +19,7 @@ description: Author, configure, build, extend, and globally install cross-platfo
 
 > **技能边界与核心契约（动手前必读）**：
 >
-> 1. **职责划分**：本 Skill（`agentweave-core`）负责**插件源码编写、适配器开发、Core 构建与独立安装**；日常管理本机中央仓库、扫描导入、Web UI 对标操作与跨平台同步请使用 `agentweave-cli` Skill。
+> 1. **职责划分与双入口边界**：本 Skill（`agentweave-core`）负责**插件源码编写、适配器开发、Core 构建与单插件零门槛直装（`@agentweave/install`）**——适合插件作者写进 README 给不建中央仓库的终端用户一键安装/卸载；日常管理本机中央仓库、扫描导入、Web UI 对标操作与多平台统一同步请使用 `agentweave-cli` Skill（已纳入中央仓库的插件统一由管理端更新与卸载，避免与 `@agentweave/install` 双端维护同一插件）。
 > 2. **`@agentweave/install` 的明确边界**：仅安装具备独立/部分插件包机制的平台（`pluginSupport: 'full' | 'partial'`，如 Codex / Claude Code / Cursor / Antigravity / Pi），确保覆盖升级零残留。不支持独立插件包的平台（`pluginSupport: 'none'`，如 OpenCode）构建清单会显式标记 `method: "unsupported"` / `supported: false`，统一交由 `@agentweave/cli` 管理端（Web/CLI）按需同步分发。
 > 3. **严格消费构建产物与协议校验**：`@agentweave/install` 零运行时依赖，**只认 `agentweave-build.json`**，并在执行前校验 `version`、`installApiVersion` 与每个步骤类型；遇到不兼容的新版清单时直接报错并提示升级 `npx @agentweave/install@latest`。
 > 4. **社区适配器版本契约 & TS/JS 双支持**：社区适配器可通过纯 TS（`jiti` 加载）或预编译 `.js`/`.mjs` npm 包分发，推荐在 `defineAdapter({ apiVersion: ADAPTER_API_VERSION, ... })` 及 `package.json`（`peerDependencies["@agentweave/core"]` + `agentweave.adapterApi`）声明兼容版本。
@@ -40,15 +40,17 @@ my-plugin-repo/
     │       ├── SKILL.md
     │       └── scripts/check.sh  # 可执行权限无损保留
     ├── mcp.json                  # 中立标准 MCP 定义（见下方规范）
-    ├── agents/                   # 子智能体定义（*.md，自动转换到支持平台）
+    ├── agents/                   # 子智能体定义（*.md，支持 model 档位与 readonly 跨平台翻译）
     │   └── reviewer.md
-    ├── rules/                    # 单层常驻规则（仅 *.md；支持 <!-- agentweave:cursor ... --> 注释指令；不支持原生规则的平台默认降级写入全局规则区块）
+    ├── rules/                    # 单层规则（仅 *.md；支持通用 YAML frontmatter description/globs/alwaysApply 及 <!-- agentweave:cursor ... -->；不支持原生规则的平台默认降级写入全局规则区块）
     │   └── style.md
-    ├── .claude/                  # Claude Code 专属私货（Hooks 等，编译时原样叠加到根目录）
+    ├── hooks.json                # 标准运行期生命周期钩子（SessionStart / UserPromptSubmit / PreToolUse / PostToolUse / Stop，自动编译到 Codex / Claude / Cursor / Antigravity）
+    ├── .claude/                  # Claude Code 专属私货（如独有 Hooks，编译时覆盖或叠加到根目录）
     │   └── hooks/hooks.json
     ├── .codex/                   # Codex 专属私货
     ├── .cursor/                  # Cursor 专属私货
     ├── .antigravity/             # Antigravity 专属私货
+    ├── .pi/                      # Pi 专属私货（extensions/、prompts/、themes/、package.json）
     └── .<customTarget>/          # 任意外部平台适配器声明的私货目录
 ```
 
@@ -95,32 +97,63 @@ my-plugin-repo/
 }
 ```
 
-- 插件内部脚本路径统一用 `${PLUGIN_ROOT}/...`，敏感密钥统一用 `${ENV_NAME}` + `envVars`，严禁硬编码明文密钥。
+- 插件内部脚本路径统一用 `${PLUGIN_ROOT}/...`（构建时自动映射为 Claude `${CLAUDE_PLUGIN_ROOT}`、Cursor `${CURSOR_PLUGIN_ROOT}`、Codex/Antigravity `${PLUGIN_ROOT}`），持久化数据目录可用 `${PLUGIN_DATA}`（不会被误转为环境变量语法）；敏感密钥统一用 `${ENV_NAME}` + `envVars`，严禁硬编码明文密钥。
+- 把 `${PLUGIN_ROOT}` 当作只读目录。升级时插件代码可能被替换。缓存、索引和用户状态放进宿主提供的 `${PLUGIN_DATA}`，AgentWeave 不创建或清理该目录。目标未声明支持时，构建和同步会提醒你在脚本中准备备用路径，示例见 [场景手册](references/scenarios.md)。[Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference) 使用 `${CLAUDE_PLUGIN_DATA}`，可在脚本中读取。
 
 ### 编写 `agentweave/rules/*.md`
 
-- 约定目录严格守门：`rules/` 仅认**单层 `*.md`**（`agents/` 仅认单层 `*.md`，`skills/` 仅认含 `SKILL.md` 的技能目录）；目录内混入子目录、`.mdc` 或其他非规范文件时，扫描阶段输出警告并忽略，不会写入 `assets` 或平台产物。
-- 如需为 **Cursor** 声明 `.mdc` 专属元数据（`description`、`globs`、`alwaysApply`），在标准 `.md` 中写入平台注释指令即可，其他平台会自动剥离该注释：
+- 若多个 Skills 和 MCP 需要按顺序配合，在常驻规则（如 `rules/workflow.md`）里写明触发条件、调用顺序和停止条件。
+
+- 约定目录严格守门：`rules/` 仅认**单层 `*.md`**（`agents/` 仅认单层 `*.md`，`skills/` 仅认含 `SKILL.md` 的技能目录）；目录内混入子目录、`.mdc`、无效 `alwaysApply` 或其他非规范文件时，扫描阶段输出警告并忽略，不会写入 `assets` 或平台产物。
+- 推荐使用**跨平台 YAML frontmatter** 声明条件规则元数据（`description`、`globs`、`alwaysApply`），Cursor 与 Antigravity 均可原生消费（同时向下兼容旧版 Cursor 专属 `<!-- agentweave:cursor ... -->` 注释指令）：
 
 ```markdown
-<!-- agentweave:cursor
+---
 description: TypeScript 编码规范
-globs: "**/*.ts"
+globs: '**/*.ts, **/*.tsx'
 alwaysApply: false
--->
+---
 
 正文规则内容……
 ```
 
-- 构建到 **Cursor** 时：`rules/<name>.md` 自动转为 `rules/<name>.mdc`（未声明 `alwaysApply` 时默认补 `alwaysApply: true`），反向提取也能无损还原回标准 `rules/<name>.md`。
-- 构建到 **Antigravity** 时：`rules/*.md` 剥离注释与 frontmatter 后合并为 `rules/AGENTS.md`。
+- 构建到 **Cursor** 时：`rules/<name>.md` 自动转为 `rules/<name>.mdc`（未声明 `alwaysApply` 且无 `globs` 时默认补 `alwaysApply: true`）。
+- 构建到 **Antigravity** 时：常驻规则合并为 `rules/AGENTS.md`；含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`（`trigger: glob | model_decision | manual`），并支持与 Cursor 双向无损还原。
 - 构建到不支持原生插件规则的平台（**Codex / Claude Code / Pi**）：
-  - 当插件同时包含 `skills/`、`mcp.json` 等宿主组件且 `rules` 降级开启（默认开启）时，插件包本体不含 `rules/`，构建清单自动追加 `upsert-instruction-block` 步骤，安装时以 `<!-- agentweave:<pluginName>:start --> ... <!-- agentweave:<pluginName>:end -->` 写入目标全局规则文件（单文件直接写正文，多文件按 `## 文件名.md` 拼接）。
+  - 当插件同时包含 `skills/`、`mcp.json` 等宿主组件且 `rules` 降级开启（默认开启）时，插件包本体不含 `rules/`，独立安装器（`upsert-instruction-block`）与管理端 CLI/Web 同步均会自动以 `<!-- agentweave:<pluginName>:start --> ... <!-- agentweave:<pluginName>:end -->` 写入目标全局规则文件（含 `globs` 范围标注；单文件直接写正文，多文件按 `## 文件名.md` 拼接），规则移除或卸载时自动清理。
   - 仅含 `rules/` 的纯规则插件在不支持空包的平台上直接跳过不报错，不单独写入规则区块。
+  - 如需关闭全局规则写入，请在配置对象中直接写 `rules: false` 或 `rules: { fallbackToInstructions: false }`。管理端导入源码时不会执行配置脚本。规则正文中不要嵌入个人或插件的受管区块标记。
+
+### 编写 `agentweave/agents/*.md` 与 `agentweave/hooks.json`
+
+- **子智能体（`agents/*.md`）**：frontmatter 支持通用字段 `name`、`description`、`model`（`inherit` / `fast` / `balanced` / `powerful`）与 `readonly: true`，构建时自动翻译为 Claude（`haiku`/`sonnet`/`opus`、`disallowedTools`）、Antigravity（`flash_lite`/`flash`/`pro`、`commandExecutionPolicy: off`、`tools`）及 Cursor/Codex 对应格式。
+- **标准运行期生命周期钩子（`hooks.json`）**：对齐 Agent Plugins 1.1.0 的 5 个通用事件（`SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`）：
+
+```json
+{
+  "description": "团队安全护栏",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "@shell|@file",
+        "command": "node",
+        "args": ["${PLUGIN_ROOT}/scripts/guard.mjs"],
+        "timeout": 15
+      }
+    ],
+    "Stop": [{ "command": "${PLUGIN_ROOT}/scripts/verify.sh" }]
+  }
+}
+```
+
+- 构建时自动编译为 Codex / Claude Code（`hooks/hooks.json`）、Cursor（`hooks/hooks.json`，事件名转为 `sessionStart`/`beforeSubmitPrompt`/`preToolUse`/`postToolUse`/`stop` 并替换为 `${CURSOR_PLUGIN_ROOT}`）与 Antigravity（`hooks.json`，路径转为 `./` 相对路径）；若平台私货目录（如 `.claude/hooks/hooks.json`）存在同名文件，则私货优先覆盖。Pi 保持有限支持，不强行合成声明式 `hooks.json`（如需拦截请放入 `.pi/extensions/`）。
+- 工具事件可用 `@shell`（命令）、`@file`（修改文件）、`@read`（读取）、`@mcp`（MCP 调用）和 `@web`（网络工具）。别名单独占一个顶层分支，如 `@shell|MyCustomTool`。普通正则如 `Bash|Write` 保持原样。只有宿主实际发送的事件才会触发脚本，例如 [Codex 托管的网页搜索](https://learn.chatgpt.com/docs/hooks) 不发送本地工具事件。映射由适配器提供。缺少任一映射或目标格式不支持 `matcher` 时，整个处理器对所有工具触发，请按警告在脚本中检查 `tool_name`。
 
 ---
 
 ## 2. 配置与构建（`@agentweave/core`）
+
+跨平台迁移时，子智能体的多行描述可用 YAML 的 `|` 或 `>`。无法转换的复杂结构保留原文。需要共享的钩子脚本请使用 `${PLUGIN_ROOT}/scripts/...` 并保留执行权限。平台专有的匹配条件应放在对应的平台目录中。
 
 ### `agentweave.config.ts`
 
@@ -207,6 +240,7 @@ export default defineAdapter({
     mcpVariant: 'standard',
     supportsAgents: true,
     rulesFormat: 'antigravity',
+    hooksFormat: 'portable', // 'none' | 'codex' | 'claude' | 'cursor' | 'antigravity' | 'portable'
   },
   detectCommands: ['myagent'],
   detectPaths: ['~/.myagent'],

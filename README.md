@@ -9,7 +9,7 @@
   </p>
 </div>
 
-AgentWeave 面向多 Agent 日常协作场景，集中管理 **Skills、MCP、全局规则和插件**。内置支持 Codex、Claude Code、Cursor、Antigravity 和 Pi，并可通过外部适配器扩展更多平台。
+AgentWeave 面向多 Agent 日常协作场景，集中管理 **Skills、MCP、全局规则和跨平台插件（Skills / MCP / Rules / Agents / 标准 Hooks + 平台私货叠加）**。内置支持 Codex、Claude Code、Cursor、Antigravity 和 Pi（有限支持），并可通过外部适配器扩展更多平台。
 
 ```mermaid
 flowchart LR
@@ -21,6 +21,21 @@ flowchart LR
   Core --> T4["Antigravity"]
   Core --> T5["Pi / 外部适配器"]
 ```
+
+## 两种使用方式（按场景选择）
+
+| 使用场景                                                                | 推荐入口                                            | 特点与边界                                                                                               |
+| :---------------------------------------------------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| **只想一键安装/卸载某个插件**（适合贴在插件仓库 README 给终端用户）     | `npx @agentweave/install`                           | 零运行时依赖、装完即走；不建立中央仓库，直接消费 `agentweave-build.json` 写入各平台全局目录              |
+| **统一管理本机所有 Agent 的全局配置**（Skills / MCP / 全局规则 / 插件） | `@agentweave/cli`（`agentweave ui` / `agentweave`） | 维护统一中央仓库 `~/AgentWeave/store/`，支持本机导入、规则检查、漂移对比、批量同步与无插件包平台拆包分发 |
+
+> **边界提示**：已由中央仓库（Web UI / `agentweave`）纳管的插件，请统一在管理端更新与卸载，避免与 `npx @agentweave/install` 同时维护同一个插件；未纳管的独立安装插件在同步时默认受保护，不会被误删。
+
+导入插件时，AgentWeave 会检查转换后的文件和权限。无法无损转换的插件保留原格式。同步插件规则时，个人原文会保留，即使它和插件规则完全相同。
+
+编写跨平台插件时，脚本放在 `${PLUGIN_ROOT}`，缓存和索引放在宿主提供的 `${PLUGIN_DATA}`。AgentWeave 保留数据目录占位符，不创建或清理目录。构建或同步提示目标不支持时，请在脚本里准备用户缓存目录作为备用路径。
+
+在 `agentweave/hooks.json` 的 `PreToolUse` 或 `PostToolUse` 中，可用 `"matcher": "@shell|@file|@mcp"` 匹配命令、文件修改和 MCP 调用。普通正则仍可用。若目标缺少任一别名映射，或格式不支持筛选，该处理器会对所有工具触发，构建和同步时会提醒你在脚本里检查 `tool_name`。
 
 ## 接入 AI 协作
 

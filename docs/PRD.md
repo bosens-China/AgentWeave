@@ -4,8 +4,13 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 
 1. **统一标准协议（`@agentweave/protocol`）**：定义中立插件目录规范、标准 MCP 模型、统一纯 TypeScript 平台插件协议（`defineAdapter`）与自描述构建安装清单（`agentweave-build.json`）。
 2. **Core 构建核心（`@agentweave/core`）**：类 Vite 工程体验（`agentweave/` + `agentweave.config.ts`），本地 / CI 阶段一次性编译多平台成品包并产出含声明式安装步骤的 `agentweave-build.json`。
-3. **独立安装器 CLI（`@agentweave/install`）**：零运行时依赖的极简 `npx` 包，拉取远程 Git 仓库（克隆到临时目录并自动清理）或本地构建目录，严格消费 `agentweave-build.json` 安装到 1 个或多个本机全局平台。
-4. **中央仓库、Web 界面与管理型 CLI（`@agentweave/cli`，内置 `apps/web`）**：中立存储本机资源，提供简洁流畅的本地 Web 界面（`agentweave ui`）与 1:1 对标的管理型 CLI（含非交互与 `--json` 输出）。
+3. **独立安装器 CLI（`@agentweave/install`）**：面向**单插件终端消费者**（适合贴在插件作者 README 中一键分发）的零运行时依赖极简 `npx` 包；无状态、不建立中央仓库，拉取远程 Git 仓库 / Release 归档或本地构建目录，严格消费 `agentweave-build.json` 直接安装或卸载到 1 个或多个本机全局平台。
+4. **中央仓库、Web 界面与管理型 CLI（`@agentweave/cli`，内置 `apps/web`）**：面向**长期管理本机全部 Agent 全局配置的个人用户**；在 `~/AgentWeave/store/` 中立存储本机资源，提供简洁流畅的本地 Web 界面（`agentweave ui`）与 1:1 对标的管理型 CLI（含非交互与 `--json` 输出）。
+
+### 双入口定位与共存边界
+
+- **按人群分轨**：只想一键安装单个插件而不建中央仓库的用户走 `@agentweave/install`；需要集中维护多 Agent 个人规则、Skills、MCP、插件版本漂移与拆包分发（如 OpenCode）的用户走 `@agentweave/cli` / Web UI。
+- **共存安全**：由 `@agentweave/install` 独立安装、未纳管进中央仓库的插件，在 `@agentweave/cli` 同步时默认受保护不被误删，且其写入的规则区块可被 `/instructions-inspect` 正常识别；已纳入中央仓库管理的插件应统一在管理端更新与卸载，避免双端同时覆写同一插件。
 
 ## 使用范围与非目标
 
@@ -22,17 +27,17 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
   - 全局规则：`store/AGENTS.md`（纯 Markdown 正文，不含注释标记）
   - Skills：`store/skills/<id>/SKILL.md` 及附属文件与可执行权限
   - MCP：`store/mcp.json`（独立中立 JSON 标准格式，基于 MCP `2026-07-28` 的 `stdio` 与 `streamable-http` 并兼容旧版 `sse`，统一 `${VAR}` / `${PLUGIN_ROOT}` / `enabled` / `options.<targetId>`）
-  - 插件：`store/plugins/<id>/`（保留原始标准或平台结构，不强行注入 `.codex-plugin/plugin.json`）
+  - 插件：`store/plugins/<id>/`（导入常规内置平台插件时自动无感归一化为标准协议，并将平台专有 MCP 扩展字段保入 `options.<targetId>`；无法无损还原的特殊结构与双清单仓库自动保留原样；同步与扫描比对在文件语法合法前提下忽略无意义的 JSON 缩进/键序与文本换行差异，损坏的 JSON 绝不忽略）
   - 外部平台插件：`adapters/<id>/`（纯 TypeScript 模块，不再支持 `.json` / `adapter.json` 适配器）
 
 ## 内置平台与纯 TypeScript 外部平台插件
 
-- **官方内置平台（统一收口于 `adapters/`）**：Codex、Claude Code、Cursor、Antigravity 与 Pi 统一放在根级私有 workspace 包 `adapters/`（`@agentweave/adapters`，零第三方依赖），每个平台以 4 阶段纯 TypeScript 能力对象（`paths` / `resolvePaths`、`build`、`installer`、`manage`）声明能力，由 `adapters/index.ts` 集中注册。`@agentweave/core`、`@agentweave/install` 与 `@agentweave/cli` 三端按需消费并在 `tsdown` 构建时内联打包，不单独向 npm 发布适配器包：
+- **官方适配器（统一收口于 `adapters/`）**：在根级私有 workspace 包 `adapters/`（`@agentweave/adapters`，零第三方依赖）内分为两个目录——**核心内置 4 平台 `adapters/builtin/`**（Codex、Claude Code、Cursor、Antigravity，默认构建目标、完整插件支持）与**官方外展平台 `adapters/extended/`**（Pi 及后续按需收录的外展平台，有限支持），每个平台以 4 阶段纯 TypeScript 能力对象（`paths` / `resolvePaths`、`build`、`installer`、`manage`）声明能力，由 `adapters/index.ts` 集中注册。`@agentweave/core`、`@agentweave/install` 与 `@agentweave/cli` 三端按需消费并在 `tsdown` 构建时内联打包，不单独向 npm 发布适配器包：
   - **Codex**（`codex`）：共享技能池 `~/.agents/skills`、`~/.codex/config.toml`、`~/.codex/AGENTS.md`（含 `AGENTS.override.md`）、原生 CLI 插件。
   - **Claude Code**（`claude`）：`~/.claude/skills`、`~/.claude.json`、`~/.claude/CLAUDE.md`、原生 CLI 插件。
   - **Cursor**（`cursor`）：共享技能池 `~/.agents/skills`、`~/.cursor/mcp.json`、`~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true` 头与区块）、本地目录插件 `~/.cursor/plugins/local/`。
   - **Antigravity**（`antigravity`）：`~/.gemini/config/skills`、`~/.gemini/config/mcp_config.json`、`~/.gemini/GEMINI.md`、目录插件 `~/.gemini/config/plugins/`。
-  - **Pi**（`pi`）：共享技能池 `~/.agents/skills`、`~/.pi/agent/mcp.json`、`~/.pi/agent/AGENTS.md`、部分插件（本地包交付 Skills，MCP 自动拆包补发）。
+  - **Pi**（`pi`）：有限支持（`partial`）；共享技能池 `~/.agents/skills`、`~/.pi/agent/mcp.json`、`~/.pi/agent/AGENTS.md`，本地包交付 Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes`（自动写入 `package.json` 的 `pi` 字段并支持深度合并），MCP 自动拆包补发，不强行合成声明式 `hooks.json` 或子智能体。
 - **纯 TypeScript 外部平台插件扩展**：
   - Core 与 Web / CLI 共用适配器协议，支持通过 `defineAdapter` 扩展私有或自定义平台，运行时通过 `jiti` 直接加载 TypeScript 入口。
   - 按插件能力分为三档：`full`（完整目录插件，声明 `pluginSpec` 或提供自定义驱动）、`partial`（部分插件，如本地包交付 Skills、MCP 自动拆包补发）、`none`（自动拆包分发 Skills 与 MCP，按 `parent` 追踪归属）。
@@ -53,12 +58,22 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
   - 同步预览表隐藏所有「保留」项与平台内置项，且内置项不参与同步；「注意」仅保留真正需人工留意的风险（如超字符上限、缺环境变量、新增 MCP、不支持 hooks 等）。
 - **共享技能池（`~/.agents/skills`）**：后台自动通过引用账本（`~/.agentweave/distribution/shared-skills.json`）维护跨平台共享引用，避免单平台移除误删其他平台正在使用的 Skill。
 
+### 同步与导入保护
+
+- 旧版插件记录与待恢复记录在原始指纹匹配后升级，保留首次覆盖前的备份。导入原生插件时，对序列化、重新读取和编译后的文件树进行比对，检查配置、规则、钩子、子智能体、脚本和执行权限。
+- 插件规则正文不得嵌入个人或其他插件的区块标记。管理端记录每个规则区块的归属。卸载拆包插件时仅清理该插件的受管区块，组件冲突未解决时保留原规则。
+- 管理端静态读取源码配置中的规则开关，优先使用插件目录和所属包的设置，再读取仓库根配置。无法静态判断时提示并跳过全局规则写入，不执行导入的配置脚本。
+- Pi 管理端同步和独立构建共用扩展注册与清单合并逻辑，支持只含 Pi 扩展的插件，保留扩展依赖的共享文件及执行权限。
+
 ## Core 构建与独立安装器（`@agentweave/core` + `@agentweave/install`）
 
 - `@agentweave/core` 提供 `defineConfig`、`defineAdapter` 与 `agentweave-core build`：
-  - **约定目录守门**：`agentweave/` 下的 `rules/`（仅单层 `*.md`）、`agents/`（仅单层 `*.md`）与 `skills/`（含 `SKILL.md` 的技能目录）严格按约定扫描，不合规文件仅输出警告不报错，且不会归入 `assets` 或平台产物。
-  - **Cursor 注释指令与双向还原**：标准 `rules/*.md` 可通过 `<!-- agentweave:cursor ... -->` 声明 `.mdc` 元数据（`description`、`globs`、`alwaysApply`），构建到 Cursor 时转为 `.mdc` frontmatter，其他平台自动剥离注释；从 Cursor / Antigravity 产物反向还原回标准源码后重新扫描零警告。
-  - **全局规则区块降级**：`agentweave.config.ts` 新增 `rules?: boolean | { fallbackToInstructions?: boolean }`（默认开启）。混合插件在不支持原生插件规则的平台（Codex / Claude Code / Pi）上自动产出 `upsert-instruction-block` 步骤，以 `<!-- agentweave:<pluginName>:start/end -->` 写入目标全局规则文件（单文件直接写正文，多文件按 `## 文件名.md` 拼接，不设硬字符上限）。纯 `rules` 插件在不支持空包的平台上直接跳过不报错，不单独写入规则区块。
+  - **约定目录守门**：`agentweave/` 下的 `rules/`（仅单层 `*.md`）、`agents/`（仅单层 `*.md`）、`skills/`（含 `SKILL.md` 的技能目录）与 `hooks.json` 严格按约定扫描，不合规文件仅输出警告不报错，且不会归入 `assets` 或平台产物。
+  - **跨平台条件规则与双向还原**：标准 `rules/*.md` 支持通用 YAML frontmatter（`description`、`globs`、`alwaysApply`）并兼容旧版 `<!-- agentweave:cursor ... -->` 注释指令；构建到 Cursor 转为 `.mdc`，构建到 Antigravity 时常驻规则合并为 `rules/AGENTS.md`、条件规则输出为 `rules/<name>.md`（`trigger: glob | model_decision | manual`），并支持 Cursor / Antigravity 产物无损还原回标准源码。
+  - **子智能体与标准运行期 Hooks**：`agents/*.md` 支持跨平台 frontmatter 翻译（如 `model: fast|balanced|powerful|inherit` 与 `readonly: true` 自动映射 Claude / Antigravity / Cursor / Codex 字段）；`hooks.json` 对齐 Agent Plugins 1.1.0 最小公约数（`SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`），自动编译为 Codex / Claude Code / Cursor / Antigravity 原生钩子配置（各平台 `.target/` 私货目录仍可覆盖），Pi 等异构平台保持有限支持并输出提示；MCP 与 Hooks 统一支持 `${PLUGIN_ROOT}`（自动映射 `${CLAUDE_PLUGIN_ROOT}` / `${CURSOR_PLUGIN_ROOT}` / Antigravity 相对路径）与 `${PLUGIN_DATA}`。
+  - **插件数据目录**。插件升级可以替换 `${PLUGIN_ROOT}` 中的代码。MCP 与 Hooks 中的 `${PLUGIN_DATA}` 按原样保留，目录的创建、保留和清理由宿主决定。目标未声明 `pluginSpec.supportsPluginData: true`（如 Cursor 和 Claude Code）或 MCP 拆包分发时，若产物引用该变量，构建与管理端同步提示作者准备备用缓存路径。
+  - **Hooks 工具别名**。`PreToolUse` 和 `PostToolUse` 的 `matcher` 按顶层 `|` 分支识别完整别名，按目标适配器的 `pluginSpec.hookToolAliases` 替换。普通正则分支不变。任一别名未映射，或便携格式无法表达筛选条件时，该处理器对所有工具触发，并提示在脚本中检查 `tool_name`。原生文件覆盖标准配置时，以实际分发的文件为准。
+  - **全局规则区块降级（安装器与管理端一致）**：`agentweave.config.ts` 的 `rules?: boolean | { fallbackToInstructions?: boolean }` 默认开启。混合插件在不支持原生插件规则的平台（Codex / Claude Code / Pi）上，无论通过 `@agentweave/install` 安装还是通过 `@agentweave/cli` / Web 中央仓库同步，均会自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入目标全局规则文件（含 `globs` 范围标注，单文件直接写正文，多文件按 `## 文件名.md` 拼接），并在规则移除或插件卸载时自动清理残留区块。纯 `rules` 插件在不支持空包的平台上直接跳过不报错，不单独写入规则区块。
   - 输出多平台成品包、可选 `marketplace.json` 及含声明式安装步骤（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）的 `agentweave-build.json`。
 - `@agentweave/install`（`npx @agentweave/install <repo|dir> [-t AGENT ...] [--all] [--dry-run] [--yes] [--json]` 与 `npx @agentweave/install uninstall <pluginName> [-t AGENT ...] [--all] [--dry-run] [--yes] [--json]`）零运行时依赖，支持安装、升级自动清理过期规则区块，以及按插件名和平台调用对应适配器执行卸载。
 

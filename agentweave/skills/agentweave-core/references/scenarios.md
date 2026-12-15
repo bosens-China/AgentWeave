@@ -24,6 +24,7 @@ my-team-kit/
     │   └── security-auditor.md
     ├── rules/
     │   └── coding-style.md
+    ├── hooks.json
     └── .claude/
         └── hooks/
             └── hooks.json
@@ -56,13 +57,37 @@ description: Review pull requests for correctness, edge cases, and test coverage
 2. Verify unit tests cover the changed paths.
 ```
 
-`agentweave/rules/coding-style.md`：
+`agentweave/rules/coding-style.md`（支持常驻规则，或通过 YAML frontmatter 声明 `globs` / `alwaysApply` 跨 Cursor 与 Antigravity 条件触发）：
 
 ```markdown
+---
+description: 团队代码风格
+alwaysApply: true
+---
+
 # 团队代码风格
 
 - 优先复用现有模块，保持改动最小化。
 - 提交前完成类型检查与单元测试。
+```
+
+`agentweave/hooks.json`（可选，对齐 Agent Plugins 1.1.0 的 5 个通用运行期事件，自动编译到 Codex / Claude / Cursor / Antigravity；平台专属事件可放 `.claude/` 等私货目录覆盖）：
+
+此例在命令执行和文件修改前运行。可加 `|@mcp` 监听 MCP 调用，也可加 `|MyCustomTool` 保留自定义工具。遇到未映射的别名或便携格式不支持筛选时，脚本会收到所有工具的事件。请检查 `tool_name` 再处理。
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "@shell|@file",
+        "command": "node",
+        "args": ["${PLUGIN_ROOT}/scripts/guard.mjs"],
+        "timeout": 15
+      }
+    ]
+  }
+}
 ```
 
 `agentweave.config.ts`：
@@ -95,11 +120,13 @@ npx @agentweave/install ./dist -t cursor -t antigravity -y
 
 - **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包；插件含 `rules/*.md` 且开启降级（默认开启）时，自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入 `~/.codex/AGENTS.md`（或 `AGENTS.override.md`）。
 - **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包；插件含 `rules/*.md` 时默认降级写入 `~/.claude/CLAUDE.md` 规则区块。
-- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为 `.mdc`，支持 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`）。
-- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；`rules/*.md` 已合并为 `rules/AGENTS.md`）。
-- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：Skills 打包复制到 `~/.pi/agent/agentweave-packages/<pluginName>` 并登记 `settings.json`，MCP 自动拆包合并到 `~/.pi/agent/mcp.json`，`rules/*.md` 默认降级写入 `~/.pi/agent/AGENTS.md` 规则区块。
+- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为 `.mdc`，支持通用 YAML frontmatter 及旧版 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`；`hooks.json` 自动编译为 `hooks/hooks.json` 并替换为 `${CURSOR_PLUGIN_ROOT}`）。
+- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；常驻规则合并为 `rules/AGENTS.md`，含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`；`hooks.json` 自动转为分组格式并使用相对 `./` 路径）。
+- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：有限支持——Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes` 自动登记进 `package.json` 的 `pi` 字段并打包复制到 `~/.pi/agent/agentweave-packages/<pluginName>`、注册 `settings.json`，MCP 自动拆包合并到 `~/.pi/agent/mcp.json`，`rules/*.md` 默认降级写入 `~/.pi/agent/AGENTS.md` 规则区块；不强行合成声明式 `hooks.json` 或子智能体。
 
 ---
+
+使用管理端同步到 Pi 时，即使插件没有 Skill，也可以只提供 `.pi/extensions/`。扩展若引用 `../scripts/helper.js`，请将依赖放在 `agentweave/scripts/helper.js`。同步后检查本地包中的脚本和 `package.json` 的 `pi.extensions`，再次预览应无变更。
 
 ## 场景 2：Monorepo 多插件仓库与按需安装
 
@@ -231,8 +258,13 @@ export default defineAdapter({
     manifestPath: '.myagent-plugin/plugin.json',
     mcpPath: 'mcp.json',
     mcpVariant: 'standard',
+    rootVariable: '${PLUGIN_ROOT}',
+    supportsPluginData: true, // 仅在宿主提供数据目录时开启
     supportsAgents: true,
     rulesFormat: 'antigravity',
+    hooksFormat: 'portable', // 'none' | 'codex' | 'claude' | 'cursor' | 'antigravity' | 'portable'
+    hooksPath: 'hooks.json',
+    // 支持 matcher 的格式可声明 hookToolAliases，如 { shell: 'Run', file: 'Write|Edit' }。
   },
   detectCommands: ['myagent'],
   detectPaths: ['~/.myagent'],
@@ -285,7 +317,7 @@ export default defineAdapter({
 
   compile(source) {
     // 返回编译后的 { tree: { files, modes }, warnings }
-    // 完整参考仓库内 adapters/pi/index.ts
+    // 完整参考仓库内 adapters/extended/pi/index.ts
     return {
       tree: {
         files: {
@@ -458,5 +490,17 @@ jobs:
    - `npx @agentweave/install` 读取 `HOME` 环境变量，临时验证可直接指定：
      `HOME=/tmp/test-home npx @agentweave/install ./dist -t cursor -y`。
 6. **MCP 中的插件路径和环境变量怎么写最通用？**
-   - 插件内脚本路径统一写 `${PLUGIN_ROOT}/...`，构建时自动按平台转换（如 Claude 转为 `${CLAUDE_PLUGIN_ROOT}`）。
-   - 密钥统一写 `${ENV_NAME}` 并在 `envVars` 中声明，不要硬编码明文。
+   - 插件内脚本路径统一写 `${PLUGIN_ROOT}/...`，构建时自动按平台转换（Claude 转为 `${CLAUDE_PLUGIN_ROOT}`、Cursor 转为 `${CURSOR_PLUGIN_ROOT}`、Codex/Antigravity 保持 `${PLUGIN_ROOT}`）；插件持久数据目录可写 `${PLUGIN_DATA}`（不会被误转为环境变量语法）。
+   - 把 `${PLUGIN_ROOT}` 视为只读目录。宿主负责创建和清理数据目录。遇到 `${PLUGIN_DATA}` 兼容提醒时，可在 Node.js 脚本中选择备用路径。请把 `my-plugin` 换成实际插件名。
+
+     ```js
+     import { homedir } from 'node:os'
+     import { join } from 'node:path'
+
+     const dataDir =
+       process.env.PLUGIN_DATA ||
+       process.env.CLAUDE_PLUGIN_DATA ||
+       join(homedir(), '.cache', 'my-plugin')
+     ```
+
+   - 密钥统一写 `${ENV_NAME}` 并在 `envVars` 中声明，不要硬编码明文；平台专有字段（如 Antigravity 的 `oauth`、`variables`）可放进 `options.<targetId>` 透传。
