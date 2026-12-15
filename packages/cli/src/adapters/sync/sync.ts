@@ -1,6 +1,7 @@
 import type { SyncChange, SyncPlan } from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { cleanupVerifiedResidualsQuietly } from '@agentweave/protocol/node'
 import { applyFileOperations, fingerprint, underSyncLock } from '../files.js'
 import { readMcp } from '../mcp/mcp.js'
 import { applyPluginOperations } from '../plugin/plugins.js'
@@ -68,11 +69,21 @@ export async function applySync({
         )
       }
     }
-    await applyFileOperations(home, operations)
+    await applyFileOperations(home, operations, {
+      warnings: plan.output.warnings,
+      targetId: plan.target.id,
+      targetName: plan.target.name,
+    })
     if (plan.pluginOperations.length) {
       await applyFileOperations(home, [await plan.ledger.clearPending()])
     }
     recordBaselines?.(plan.updates)
+    const quiet = await cleanupVerifiedResidualsQuietly(home)
+    if (quiet && quiet.busyCount > 0) {
+      plan.output.warnings.push(
+        `仍有 ${quiet.busyCount} 项旧插件或临时目录暂被占用，稍后可运行 agentweave plugin cleanup 清理。`,
+      )
+    }
     return plan.output
   })
 }

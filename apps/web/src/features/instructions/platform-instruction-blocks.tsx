@@ -17,6 +17,7 @@ const STATUS_META: Record<
   installed: { label: '生效中', color: 'green' },
   disabled: { label: '插件已停用', color: 'gold' },
   orphaned: { label: '已卸载·残留', color: 'red' },
+  unverified: { label: '入口未核验', color: 'gold' },
 }
 
 export function PlatformInstructionBlocksCard({
@@ -84,7 +85,10 @@ export function PlatformInstructionBlocksCard({
                 icon={<DeleteOutlined />}
                 className="shrink-0"
                 loading={previewingKey === rowKey}
-                disabled={previewingKey !== null && previewingKey !== rowKey}
+                disabled={
+                  block.status === 'unverified' ||
+                  (previewingKey !== null && previewingKey !== rowKey)
+                }
                 onClick={() =>
                   onPreviewClean(
                     [

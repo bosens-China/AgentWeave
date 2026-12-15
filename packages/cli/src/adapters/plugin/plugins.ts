@@ -162,7 +162,17 @@ async function readInventory(target: NativeTarget) {
       root,
     )
     for (const entry of directory ?? []) {
-      if (!entry.name.startsWith('.') && entry.isDirectory())
+      if (entry.name.startsWith('.')) continue
+      if (entry.isSymbolicLink()) {
+        warnings.push(
+          target.name +
+            ' 的插件入口 ' +
+            entry.name +
+            ' 是未核验的链接，已跳过。请检查链接目标。',
+        )
+        continue
+      }
+      if (entry.isDirectory())
         records.push({ path: join(root, entry.name), enabled: true })
     }
   }

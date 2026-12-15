@@ -22,7 +22,14 @@ import {
   relative,
   sep,
 } from 'node:path'
-import lockfile from 'proper-lockfile'
+import {
+  describeBusyFsError,
+  isBusyFsError,
+  recordPendingCleanup,
+  syncDirectoryInPlace,
+  underSyncLock,
+} from '@agentweave/protocol/node'
+export { underSyncLock }
 
 export const keyOf = (value: Pick<Resource, 'kind' | 'id'>) =>
   `${value.kind}:${value.id}`
@@ -222,6 +229,11 @@ export async function actualPath(path: string) {
 export async function applyFileOperations(
   home: string,
   operations: FileOperation[],
+  options?: {
+    warnings?: string[]
+    targetId?: string
+    targetName?: string
+  },
 ) {
   const stages: (FileOperation & {
     directory: string
@@ -229,6 +241,8 @@ export async function applyFileOperations(
     after: string
     saved?: boolean
     moved?: boolean
+    rollbackInPlace?: () => Promise<void>
+    cleanupInPlace?: () => Promise<void>
   })[] = []
   let preserveRecovery = false
   try {
@@ -263,19 +277,82 @@ export async function applyFileOperations(
         if (fingerprint({ files, modes }) !== stage.beforeFingerprint)
           throw new Error(`同步目标内容已变化，请重新预览：${stage.path}`)
       }
+      let inPlaceDone = false
       if (stage.expected) {
-        await rename(stage.path, stage.before)
-        stage.saved = true
+        try {
+          await rename(stage.path, stage.before)
+          stage.saved = true
+        } catch (error) {
+          const isDir = (await optional(lstat, stage.path))?.isDirectory() === true
+          if (stage.files && isDir && isBusyFsError(error)) {
+            const targetMap = new Map(
+              Object.entries(stage.files).map(([rel, base64]) => [
+                rel,
+                {
+                  content: Buffer.from(base64, 'base64'),
+                  mode: stage.modes?.[rel],
+                },
+              ]),
+            )
+            const inPlace = await syncDirectoryInPlace(stage.path, targetMap, {
+              preserveRollback: true,
+            })
+            stage.rollbackInPlace = inPlace.rollback
+            stage.cleanupInPlace = inPlace.cleanupRollback
+            options?.warnings?.push(
+              ...inPlace.warnings,
+              '插件目录正被占用，已原地增量更新文件；当前会话可能需要重新加载。',
+            )
+            if (inPlace.busyEmptyDirs.length && options?.targetId) {
+              await recordPendingCleanup(
+                home,
+                inPlace.busyEmptyDirs.map((dir) => ({
+                  targetId: options.targetId!,
+                  targetName: options.targetName ?? options.targetId!,
+                  pluginName: basename(stage.path),
+                  path: dir,
+                  reason: 'occupied-empty-dir',
+                })),
+              )
+            }
+            inPlaceDone = true
+          } else if (
+            !stage.files &&
+            stage.text === undefined &&
+            stage.deferBusyDelete &&
+            isBusyFsError(error)
+          ) {
+            await recordPendingCleanup(home, [
+              { ...stage.deferBusyDelete, path: stage.path },
+            ])
+            options?.warnings?.push(
+              `旧版本目录暂被占用，新版本已生效；稍后可运行 agentweave plugin cleanup 清理：${stage.path}`,
+            )
+            inPlaceDone = true
+          } else if (isBusyFsError(error)) {
+            throw describeBusyFsError('替换同步目标', stage.path, error)
+          } else {
+            throw error
+          }
+        }
       }
-      if (stage.files || typeof stage.text === 'string') {
-        await rename(stage.after, stage.path)
-        stage.moved = true
+      if (!inPlaceDone && (stage.files || typeof stage.text === 'string')) {
+        try {
+          await rename(stage.after, stage.path)
+          stage.moved = true
+        } catch (error) {
+          if (isBusyFsError(error)) {
+            throw describeBusyFsError('写入同步目标', stage.path, error)
+          }
+          throw error
+        }
       }
     }
   } catch (error) {
     const errors = []
     for (const stage of [...stages].reverse()) {
       try {
+        if (stage.rollbackInPlace) await stage.rollbackInPlace()
         if (stage.moved)
           await rm(stage.path, { recursive: Boolean(stage.files), force: true })
         if (stage.saved) await rename(stage.before, stage.path)
@@ -292,28 +369,14 @@ export async function applyFileOperations(
     }
     throw error
   } finally {
+    await Promise.all(
+      stages.map((stage) => stage.cleanupInPlace?.().catch(() => {})),
+    )
     if (!preserveRecovery)
       await Promise.all(
         stages.map((stage) =>
-          rm(stage.directory, { recursive: true, force: true }),
+          rm(stage.directory, { recursive: true, force: true }).catch(() => {}),
         ),
       )
-  }
-}
-
-export async function underSyncLock<T>(
-  home: string,
-  callback: () => Promise<T>,
-) {
-  const lock = join(home, '.agentweave-sync.lock')
-  const release = await lockfile.lock(home, {
-    lockfilePath: lock,
-    realpath: false,
-    stale: 120000,
-  })
-  try {
-    return await callback()
-  } finally {
-    await release()
   }
 }

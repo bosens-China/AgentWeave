@@ -129,6 +129,7 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
       installed: '生效中',
       disabled: '插件已停用',
       orphaned: '已卸载·残留',
+      unverified: '入口未核验',
     } as const
     const lines: string[] = []
     for (const file of result.files) {

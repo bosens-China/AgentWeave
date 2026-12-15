@@ -5,6 +5,7 @@ import { createService } from './service/index.js'
 import { createCliContext, help, openBrowser, parseCliArgs } from './cli-io.js'
 import { handleAdapterCommand } from './commands/adapters.js'
 import { handleBuildCommand, handlePackCommand } from './commands/build.js'
+import { handlePluginCommand } from './commands/cleanup.js'
 import { handleRulesCommand } from './commands/rules.js'
 import { handleOverviewCommand } from './commands/status.js'
 import {
@@ -71,6 +72,7 @@ async function main() {
   if (command === 'pack') return handlePackCommand(args, ctx)
   if (command === 'rules' || command === 'instructions')
     return handleRulesCommand(args, ctx)
+  if (command === 'plugin') return handlePluginCommand(args, ctx)
   if (command === 'adapter') return handleAdapterCommand(args, ctx)
   if (command === 'profile') return handleProfileCommand(args, ctx)
   if (command === 'sync') return handleSyncCommand(args, ctx)

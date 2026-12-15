@@ -156,6 +156,12 @@ export async function planPlugins({
         files: entry.resource.files,
         modes: entry.resource.modes ?? {},
       }),
+      deferBusyDelete: {
+        targetId: 'pi',
+        targetName: 'Pi',
+        pluginName: entry.resource.id,
+        reason: 'pi-old-package',
+      },
     })
   }
 

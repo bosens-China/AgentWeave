@@ -16,10 +16,8 @@ export const help = `AgentWeave
   agentweave                           首次导入或查看状态
   agentweave ui [--no-open]             打开本地网页
   agentweave capabilities --json        查询 CLI 兼容版本和接入能力
-  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]]
-                                        将跨平台插件源码构建为各平台静态产物（--pack 同步打包 Release .tar.gz）
-  agentweave pack [BUILD_DIR] [--out FILE]
-                                        将已构建产物目录打包为 Release 分发归档（默认 ./agentweave-dist.tar.gz）
+  agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]]  构建静态产物
+  agentweave pack [BUILD_DIR] [--out FILE]  打包 Release 分发归档（默认 ./agentweave-dist.tar.gz）
   agentweave distribute --from DIR --target AGENT [--apply]
   agentweave init [--skip]              扫描并选择导入资源（--skip 跳过首次导入）
   agentweave scan [AGENT ...] [--kind KIND ...] [--all]
@@ -40,6 +38,7 @@ export const help = `AgentWeave
                                          查看各平台当前全局规则文件及插件规则区块状态
   agentweave rules clean [AGENT ...] [--target AGENT ...] [--plugin NAME ...] [--apply] [--yes]
                                          预览或清理全局规则文件中的插件规则区块（默认仅清理残留）
+  agentweave plugin cleanup [--target AGENT ...] [--plugin NAME ...] [--dry-run] [--yes] [--json]  预览或清理各平台已核实的旧插件残留目录
   agentweave create skill ID --description TEXT --file FILE [--tag TAG ...]
   agentweave create mcp ID --command PROGRAM [--arg ARG ...] [--env KEY=VALUE ...] [--tag TAG ...]
   agentweave create mcp ID --url URL [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag TAG ...]
@@ -81,6 +80,7 @@ export function parseCliArgs() {
       json: { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
       apply: { type: 'boolean' },
+      'dry-run': { type: 'boolean' },
       all: { type: 'boolean' },
       skip: { type: 'boolean' },
       resource: { type: 'string', multiple: true },

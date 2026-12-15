@@ -178,7 +178,10 @@ async function installedPiKit() {
     true,
   )!
   const onlyMcp = pluginFromFiles(files, {}, 'codex', true)!
-  async function distribute(plugin: typeof withSkill) {
+  async function distribute(
+    plugin: typeof withSkill,
+    preferComponents: string[] = [],
+  ) {
     const options = {
       home,
       repositoryRoot,
@@ -186,6 +189,7 @@ async function installedPiKit() {
       kinds: [plugin.kind],
       keys: ['plugin:kit'],
       resources: [plugin],
+      preferComponents,
     }
     const plan = await previewSync(options)
     return applySync({ ...options, revision: plan.revision })
@@ -211,7 +215,10 @@ it('repairs a modified package in place and retains its declaration', async () =
     await installedPiKit()
   const file = join(installed, 'skills/review/SKILL.md')
   await writeFile(file, 'edited locally')
-  const repair = await distribute(withSkill)
+  const protectedPlan = await distribute(withSkill)
+  expect(protectedPlan.choices).toContain('plugin:kit')
+  expect(await readFile(file, 'utf8')).toBe('edited locally')
+  const repair = await distribute(withSkill, ['plugin:kit'])
   expect(repair.changes).toContainEqual(
     expect.objectContaining({ action: 'overwrite', path: installed }),
   )
@@ -348,7 +355,7 @@ it('expands ~/ paths in Pi settings.json and uninstalls deleted Pi plugins durin
     await readFile(join(home, '.pi/agent/settings.json'), 'utf8'),
   )
   const managedPath = settingsInstalled.packages.find((p: string) =>
-    p.includes('agentweave-packages/kit-'),
+    p.includes(join('agentweave-packages', 'kit-')),
   )
   expect(managedPath).toBeDefined()
 

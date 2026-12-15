@@ -1,4 +1,8 @@
 import type { Api, ApiAction, Resource } from '@agentweave/protocol'
+import {
+  applyPluginCleanup,
+  inspectPluginCleanup,
+} from '@agentweave/protocol/node'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -355,6 +359,19 @@ export function createService({
         return plan.result
       }),
     ...createSourceActions({ home, repositoryRoot, repository, mutate }),
+    'inspect-plugin-cleanup': (body) =>
+      inspectPluginCleanup({
+        home,
+        targetIds: Array.isArray(body.targetIds) ? (body.targetIds as string[]) : undefined,
+        plugins: Array.isArray(body.plugins) ? (body.plugins as string[]) : undefined,
+      }),
+    'apply-plugin-cleanup': (body) =>
+      applyPluginCleanup({
+        home,
+        targetIds: Array.isArray(body.targetIds) ? (body.targetIds as string[]) : undefined,
+        plugins: Array.isArray(body.plugins) ? (body.plugins as string[]) : undefined,
+        dryRun: body.dryRun === true,
+      }),
   } satisfies {
     [A in ApiAction]: (
       body: Record<string, unknown>,

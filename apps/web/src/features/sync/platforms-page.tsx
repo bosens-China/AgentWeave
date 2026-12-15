@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { isPendingStatus } from '@agentweave/protocol'
 import type {
   Overview,
+  PluginCleanupResult,
   ResourceKind,
   Target,
   TargetSyncStatus,
@@ -18,6 +19,7 @@ import { PageFailure } from '../../components/shared'
 import { errorMessage, request, resourceKey } from '../../lib/api'
 import type { SyncRequest } from './sync-shared'
 import { AddNpmPluginModal } from './add-npm-plugin-modal'
+import { PluginCleanupModal } from './plugin-cleanup-modal'
 
 const KIND_LABELS: Record<ResourceKind, string> = {
   plugin: '插件',
@@ -60,10 +62,47 @@ export function PlatformsPage({
 }) {
   const { message } = App.useApp()
   const [addOpen, setAddOpen] = useState(false)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [cleanupPreview, setCleanupPreview] =
+    useState<PluginCleanupResult | null>(null)
   const [removingId, setRemovingId] = useState<string | null>(null)
+
+  const loadCleanup = useCallback(async () => {
+    try {
+      setCleanupPreview(await request('inspect-plugin-cleanup', {}))
+    } catch {
+      setCleanupPreview(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    request('inspect-plugin-cleanup', {})
+      .then((res) => {
+        if (!cancelled) setCleanupPreview(res)
+      })
+      .catch(() => {
+        if (!cancelled) setCleanupPreview(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [data.targets.length, syncStatuses])
+  const cleanupCountByTarget = new Map<string, number>()
+  for (const item of cleanupPreview?.items ?? []) {
+    cleanupCountByTarget.set(
+      item.targetId,
+      (cleanupCountByTarget.get(item.targetId) ?? 0) + 1,
+    )
+  }
   const syncByTarget = new Map(
     syncStatuses.map((item) => [item.targetId, item]),
   )
+
+  function openCleanupModal() {
+    setCleanupOpen(true)
+    void loadCleanup()
+  }
 
   async function handleRemove(target: Target) {
     setRemovingId(target.id)
@@ -102,6 +141,26 @@ export function PlatformsPage({
                 </div>
               ))}
             </div>
+          }
+        />
+      )}
+
+      {((cleanupPreview?.items.length ?? 0) > 0 ||
+        (cleanupPreview?.warnings?.length ?? 0) > 0) && (
+        <Alert
+          type={cleanupPreview?.warnings?.length ? 'warning' : 'info'}
+          showIcon
+          title={
+            (cleanupPreview?.items.length ?? 0) > 0
+              ? `检测到 ${cleanupPreview?.items.length} 项已核实的旧插件或临时目录残留`
+              : cleanupPreview?.warnings?.[0]
+          }
+          action={
+            (cleanupPreview?.items.length ?? 0) > 0 ? (
+              <Button size="small" onClick={openCleanupModal}>
+                预览并清理
+              </Button>
+            ) : undefined
           }
         />
       )}
@@ -159,6 +218,7 @@ export function PlatformsPage({
           const protectedCount = statuses.filter(
             ({ key, status }) => status === 'error' && isProtectedKey(key),
           ).length
+          const targetCleanupCount = cleanupCountByTarget.get(target.id) ?? 0
           const needsAction = pendingCount + extrasCount > 0
 
           return (
@@ -199,6 +259,16 @@ export function PlatformsPage({
                           className="m-0! text-[11px]"
                         >
                           {PLUGIN_SUPPORT_META[target.pluginSupport].label}
+                        </Tag>
+                      )}
+                      {targetCleanupCount > 0 && (
+                        <Tag
+                          variant="filled"
+                          color="orange"
+                          className="m-0! text-[11px] cursor-pointer"
+                          onClick={openCleanupModal}
+                        >
+                          待清理 {targetCleanupCount}
                         </Tag>
                       )}
                     </div>
@@ -301,6 +371,16 @@ export function PlatformsPage({
         open={addOpen}
         onClose={() => setAddOpen(false)}
         onInstalled={onChanged}
+      />
+
+      <PluginCleanupModal
+        open={cleanupOpen}
+        preview={cleanupPreview}
+        onClose={() => setCleanupOpen(false)}
+        onCleaned={async () => {
+          await loadCleanup()
+          await onChanged()
+        }}
       />
     </div>
   )

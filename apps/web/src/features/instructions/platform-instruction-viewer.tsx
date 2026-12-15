@@ -35,7 +35,7 @@ function lineHighlightClass(
       if (block.status === 'orphaned') {
         return 'bg-red-500/10 text-[var(--aw-text)]'
       }
-      if (block.status === 'disabled') {
+      if (block.status === 'disabled' || block.status === 'unverified') {
         return 'bg-amber-500/10 text-[var(--aw-text)]'
       }
       return 'bg-emerald-500/8 text-[var(--aw-text)]'

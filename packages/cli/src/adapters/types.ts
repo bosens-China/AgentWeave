@@ -14,6 +14,7 @@ import type {
 import type {
   ExternalAdapterConfig,
   ExternalPluginSpec,
+  PluginCleanupReason,
   PluginSupport,
   Resource,
   SyncRequest,
@@ -128,6 +129,12 @@ export type FileOperation = Partial<Tree> & {
   mode?: number
   verifyTree?: boolean
   beforeFingerprint?: string
+  deferBusyDelete?: {
+    targetId: string
+    targetName: string
+    pluginName: string
+    reason: PluginCleanupReason
+  }
 }
 export type ResourceEntry = {
   path: string

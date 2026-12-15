@@ -57,16 +57,75 @@ export async function planNativeDelivery({
   const snapshot = await readPlugins(target)
   warnings.push(...snapshot.warnings)
   if (hasRuntimePluginDriver(target.pluginDriver)) {
-    const section = await target.pluginDriver.planPlugins({
-      target,
-      home: target.home,
-      snapshot,
-      desired,
-      selective,
-      deletedPluginIds,
-      warnings,
-      helpers: { pathState, fingerprint, readTree, readPluginSource },
+    const samePath = (a?: string, b?: string) =>
+      a !== undefined &&
+      b !== undefined &&
+      (process.platform === 'win32'
+        ? a.toLowerCase() === b.toLowerCase()
+        : a === b)
+    // Pi 的旧注册可能已被独立安装器替换，不能自动恢复到旧的配置路径。
+    let entries = snapshot.entries.filter((entry) => {
+      if (target.id !== 'pi') return true
+      const id = entry.resource.id
+      const key = keyOf(entry.resource)
+      const old = ledger.records.get(key)
+      if (
+        !old ||
+        (selective &&
+          !desired.has(id) &&
+          !deletedPluginIds?.has(id.toLowerCase()))
+      )
+        return true
+      const current = fingerprint({
+        files: entry.resource.files,
+        modes: entry.resource.modes ?? {},
+      })
+      if (old.hash === current && samePath(old.path, entry.path)) return true
+      choices.add(key)
+      if (preferred.has(key)) return true
+      skipped[key] =
+        id + ' 已在 Pi 上变更，默认保留。可重新导入资源库，或明确选择覆盖。'
+      warnings.push(skipped[key])
+      desired.delete(id)
+      protectedPlugins.add(id)
+      return false
     })
+    const planExternal = () =>
+      target.pluginDriver!.planPlugins!({
+        target,
+        home: target.home,
+        snapshot: { ...snapshot, entries },
+        desired,
+        selective,
+        deletedPluginIds,
+        warnings,
+        helpers: { pathState, fingerprint, readTree, readPluginSource },
+      })
+    let section = await planExternal()
+    if (target.id === 'pi') {
+      const untrackedOverwrites = new Set<string>()
+      for (const change of section.changes) {
+        if (change.action !== 'overwrite') continue
+        const old = ledger.records.get(change.key)
+        if (old && old.origin !== 'reused') continue
+        choices.add(change.key)
+        if (preferred.has(change.key)) continue
+        const reason =
+          change.name + '：已安装不同版本，保留原版；可明确选择覆盖并保存旧版'
+        warnings.push(reason)
+        skipped[change.key] = reason
+        const pluginId = change.key.slice('plugin:'.length)
+        untrackedOverwrites.add(pluginId.toLowerCase())
+        desired.delete(pluginId)
+        protectedPlugins.add(pluginId)
+      }
+      if (untrackedOverwrites.size) {
+        entries = entries.filter(
+          (entry) => !untrackedOverwrites.has(entry.resource.id.toLowerCase()),
+        )
+        section = await planExternal()
+      }
+    }
     for (const item of section.changes) {
       if (item.action === 'delete') retiring.add(item.key)
       else packaged.add(item.key.slice('plugin:'.length))
@@ -192,11 +251,15 @@ export async function planNativeDelivery({
   for (const change of [...section.changes]) {
     if (change.action !== 'overwrite' || retiring.has(change.key)) continue
     const old = ledger.records.get(change.key)
-    if (old && old.origin !== 'reused') continue
+    if (old && old.origin !== 'reused' && old.hash === change.beforeHash)
+      continue
     choices.add(change.key)
     if (preferred.has(change.key)) continue
     const reason =
-      change.name + '：已安装不同版本，保留原版；可明确选择覆盖并保存旧版'
+      old && old.origin !== 'reused'
+        ? change.name +
+          ' 已在平台上变更，默认保留。可重新导入资源库，或明确选择覆盖。'
+        : change.name + '：已安装不同版本，保留原版；可明确选择覆盖并保存旧版'
     warnings.push(reason)
     skipped[change.key] = reason
     const pluginId = change.key.slice('plugin:'.length)
