@@ -1,6 +1,6 @@
 ---
 name: agentweave-cli
-description: Use the AgentWeave management CLI (`@agentweave/cli` / `agentweave`) with 1:1 parity to the built-in local Web UI (`agentweave ui`) to inspect, import, create, edit, distribute, and sync global user-level Skills, MCP servers, global rules (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / Cursor `.mdc`, including read-only inspection and orphaned plugin rule block cleanup), plugins, profiles, GitHub sources, and external platform adapters across local AI coding agents (Codex, Claude Code, Cursor, Antigravity, Pi, and installed external adapters). Trigger whenever the user or an agent wants to manage central AgentWeave configs, launch the Web UI (`agentweave ui`), operate `agentweave` from the terminal, inspect or clean orphaned plugin rule blocks (`rules inspect` / `rules clean`), configure sync profiles, sync global rules or skills/MCP/plugins between local agents, distribute npm bundles, or manage GitHub sources and platform adapters.
+description: Use the AgentWeave management CLI (`@agentweave/cli` / `agentweave`) with 1:1 parity to the built-in local Web UI (`agentweave ui`) to inspect, import, create, edit, distribute, and sync global user-level Skills, MCP servers, global rules (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / Cursor `.mdc`, including read-only inspection and orphaned plugin rule block cleanup), plugins, profiles, GitHub sources, verified plugin residual cleanup (`plugin cleanup`), and external platform adapters across local AI coding agents (Codex, Claude Code, Cursor, Antigravity, Pi, and installed external adapters). Trigger whenever the user or an agent wants to manage central AgentWeave configs, launch the Web UI (`agentweave ui`), operate `agentweave` from the terminal, inspect or clean orphaned plugin rule blocks (`rules inspect` / `rules clean`), clean verified old plugin or temp directory residuals (`plugin cleanup`), configure sync profiles, sync global rules or skills/MCP/plugins between local agents, distribute npm bundles, or manage GitHub sources and platform adapters.
 ---
 
 # AgentWeave 管理端 CLI（与 Web UI 1:1 对标）
@@ -25,13 +25,15 @@ description: Use the AgentWeave management CLI (`@agentweave/cli` / `agentweave`
 | `/instructions-inspect` 平台规则检查 | 只读查看各平台真实全局规则文件、扫描插件规则区块状态并 Diff 预览清理  | `agentweave rules inspect` / `rules clean [--plugin NAME ...] [--apply]`            |
 | `/local` 本机发现                    | 扫描新项/冲突/异常/重复副本、编辑原文件、导入                         | `agentweave init` / `scan` / `source` / `import`                                    |
 | `/github` GitHub 来源                | 预览与导入（支持 `owner/repo`、分支、Releases、子目录）、检查与更新   | `agentweave github list\|preview\|add\|check\|sync`                                 |
-| `/agents` 平台与适配器               | 检测平台能力档位（原生/部分/拆包复用）、同步关注配置、管理外部适配器  | `agentweave targets` / `profile` / `sync` / `adapter`                               |
+| `/agents` 平台、适配器与残留清理     | 检测平台能力档位、同步关注配置、管理外部适配器、预览并清理已核实残留  | `agentweave targets` / `profile` / `sync` / `adapter` / `plugin cleanup`            |
 | `/settings` 设置                     | 指定仓库根目录、查看能力版本、检查更新                                | `--root PATH` / `AGENTWEAVE_HOME` / `capabilities` / `check-update`                 |
 | 跨平台插件构建与 Release 打包        | 合并本机外部适配器构建插件并打包标准 `.tar.gz`                        | `agentweave build [DIR] [--pack]` / `agentweave pack [BUILD_DIR]`                   |
 
 ---
 
 ## 核心原则（Agent 调用必读）
+
+如果用户通过独立安装器更新过已同步的插件，先查看同步预览中的冲突。默认保留平台版本。需要保留平台改动时先从「本机发现」重新导入，只有用户明确选择覆盖后才用中央版本替换。规则检查显示「入口未核验」时，先检查插件链接，不能将该区块视为卸载残留。
 
 1. **仅管全局，不管项目级**：所有命令均操作本机用户级全局配置（`~/.codex`、`~/.claude`、`~/.cursor`、`~/.gemini`、`~/.agents/skills` 等），不会修改业务代码仓库。
 2. **中立中央仓库**：默认位于 `~/AgentWeave/store/`（可通过 `--root PATH` 或 `AGENTWEAVE_HOME` 覆盖）：
@@ -121,7 +123,7 @@ agentweave distribute --from <DIR> --target <AGENT> [--apply --yes] [--json]
 ### 4. 全局规则管理与平台规则检查（对应 `/instructions` 与 `/instructions-inspect`，别名 `instructions`）
 
 - **个人规则**：仅读写各平台规则文件中的 `<!-- agentweave:start --> ... <!-- agentweave:end -->` 受管区块，区块外原有内容完整保留；从未托管文件导入原文时自动过滤插件规则区块。已安装但尚未建规则文件的平台会在分发时自动创建目录与文件（Cursor 自动维护 `alwaysApply: true` 头）；未安装平台自动跳过。
-- **平台规则检查与残留清理**：只读检查本机所有已安装平台的真实全局规则文件，自动扫描 `<!-- agentweave:<pluginName>:start/end -->` 插件规则区块并与各平台实时插件列表比对（标出「生效中」「插件已停用」「已卸载·残留」）。`rules clean` 默认仅清理已卸载插件的残留区块，也可通过 `--plugin <NAME>` 精准清理指定插件的区块（包括已停用或生效中）；执行清理前先预览，不破坏区块外内容，文件清空时自动删除空文件。
+- **平台规则检查与残留清理**：只读检查本机所有已安装平台的真实全局规则文件，自动扫描 `<!-- agentweave:<pluginName>:start/end -->` 插件规则区块并与各平台实时插件列表比对（标出「生效中」「插件已停用」「已卸载·残留」「入口未核验」）。未核验的符号链接或断链入口标为「入口未核验」，禁止作为残留清理。`rules clean` 默认仅清理已卸载插件的残留区块，也可通过 `--plugin <NAME>` 精准清理指定插件的区块（包括已停用或生效中）；执行清理前先预览，不破坏区块外内容，文件清空时自动删除空文件。
 
 ```sh
 agentweave rules show --json                                       # 查看中央 store/AGENTS.md 正文
@@ -138,7 +140,7 @@ agentweave rules clean [AGENT ...] [--target <AGENT> ...] [--plugin <NAME> ...] 
 
 ### 5. 平台关注配置与跨平台同步（对应 `/agents`）
 
-同步预览自动保护跨平台内置项（含 Codex/Cursor 内置 MCP），忽略平台专属元数据噪音（如 Codex `agents/openai.yaml`），并维护共享技能池 `~/.agents/skills` 引用计数。
+同步预览自动保护跨平台内置项（含 Codex/Cursor 内置 MCP），忽略平台专属元数据噪音（如 Codex `agents/openai.yaml`），并维护共享技能池 `~/.agents/skills` 引用计数。Windows 下若宿主持有插件子目录句柄导致整目录替换报 `EPERM`/`EBUSY`，管理端会自动回退为可回滚的原地增量文件同步（Pi 升级遇旧摘要目录占用时保留新版本并将旧目录延后清理），无需关闭 Agent；同步完成后还会顺手静默清理已核实的旧版本、临时目录与已释放的空目录残留，也可通过 `agentweave plugin cleanup` 手动预览与确认清理。
 
 ```sh
 # 平台关注类型配置（对应 Web /agents 详情页勾选「同步类别」）
@@ -167,6 +169,10 @@ agentweave sync --all --target codex --target cursor --apply --yes --json
 #   --prefer-component-on <AGENT>=<KEY>         (多平台)
 #   --clean-shared / --clean-shared-on <AGENT>  (允许清理其他平台仍在引用的共享技能)
 #   --clean-duplicates / --clean-duplicates-on <AGENT>  (清理平台私有目录与 ~/.agents/skills 的重复副本)
+
+# 预览或清理已核实的旧插件、临时目录与遗留空目录残留（支持逗号分隔多平台/多插件）
+agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] --dry-run --json
+agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] --yes --json
 ```
 
 ### 6. 外部平台适配器管理（对应 `/agents` → 平台适配器）
@@ -275,4 +281,13 @@ agentweave github preview owner/my-skills --ref dist --json
 # 取 preview 返回的候选 ID 与 revision 导入中央仓库，再分发到各平台（原生平台装包，无插件平台自动拆包复用）
 agentweave github add owner/my-skills <CANDIDATE_ID> --revision <REV> --release --ref v1.0.0 --json
 agentweave sync --all plugin --apply --yes --json
+```
+
+### 配方 8：预览并清理各平台已核实的旧插件或临时目录残留
+
+```sh
+agentweave plugin cleanup --dry-run --json
+agentweave plugin cleanup --yes --json
+# 仅针对指定平台或插件清理：
+agentweave plugin cleanup --target antigravity,pi --plugin my-plugin --yes --json
 ```

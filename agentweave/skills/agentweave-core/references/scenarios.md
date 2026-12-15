@@ -474,6 +474,8 @@ jobs:
 
 ## 场景 6：常见报错与边界排查
 
+Windows 更新时若遇到 `EPERM` / `EBUSY`，安装器与管理端会先自动尝试可回滚的原地增量文件同步以绕开宿主的子目录句柄占用（无需关闭 Agent），并在成功后提示当前会话可能需要重新加载；Pi 管理端升级若遇旧摘要目录被占用，会先切换新版本并将旧目录延后清理；原地更新遗留的被占用空目录也会记入待清理清单并在 `--json` 中标出 `cleanupPending: true`。仅当目标文件本身被锁死或权限不足时才会回滚保留旧目录并输出可读报错，退出占用程序或检查权限后只需用 `-t antigravity` 等参数重试失败平台即可。对于已完成切换但遗留的旧摘要、临时目录或已释放空目录，写操作结束会自动顺手清理，也可运行 `npx @agentweave/install cleanup --all --dry-run` / `-y` 或 `agentweave plugin cleanup --dry-run` / `--yes` 手动清理。多目标安装即使返回非零退出码，其他平台也可能已经成功。
+
 1. **报错「未找到构建清单 agentweave-build.json」**
    - 原因：目标仓库尚未运行 `@agentweave/core build`，或产物位于非默认子目录。
    - 解决：先执行 `npx @agentweave/core build .`，或安装时传 `--dir <子目录>`。`@agentweave/install` 有意不做源码编译。

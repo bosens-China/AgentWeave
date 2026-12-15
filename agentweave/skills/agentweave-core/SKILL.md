@@ -256,11 +256,14 @@ export default defineAdapter({
 
 ## 4. 独立安装器 CLI（`npx @agentweave/install`）
 
+多目标安装结束后，先检查退出码和 `--json` 返回的 `results`、`failures` 与 `cleanupPending`。失败时逐项报告平台、插件和原因，仅重试失败的目标。重复安装会比较目录文件和执行位（忽略未随产物交付的 `.DS_Store`、`__pycache__`），版本号相同也可能需要更新；Windows 下若目录正被宿主监听占用（`EPERM`/`EBUSY`），安装器会自动回退为可回滚的原地增量文件同步（无需关闭 Agent），并提示当前会话可能需要重新加载；若遗留被占用的旧目录或空目录，会在 `cleanupPending: true` 中标出，可稍后运行 `cleanup` 清理。
+
 用户或 AI 在任意终端无需安装 `@agentweave/core` 或第三方适配器，即可消费构建产物完成全局安装。支持**主分支 / 指定分支 / GitHub Releases** 三种分发模式：
 
 ```sh
 npx @agentweave/install <仓库地址、构建目录或 .tar.gz 归档> [选项]
 npx @agentweave/install uninstall <插件名> [-t AGENT ...] [--all] [--dry-run] [-y] [--json]
+npx @agentweave/install cleanup [-t AGENT ...] [-p NAME ...] [--all] [--dry-run] [-y] [--json]
 ```
 
 | 参数                   | 说明                                                                                                                |
@@ -290,6 +293,10 @@ npx @agentweave/install owner/my-plugin --release --ref v1.0.0 --all -y
 
 # 本地验证刚构建好的目录或归档（不污染真实 HOME 可加 HOME=/tmp/test-home）
 npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run --json
+
+# 清理已核实的旧版本或临时插件目录残留
+npx @agentweave/install cleanup --all --dry-run --json
+npx @agentweave/install cleanup --all -y --json
 ```
 
 ---
