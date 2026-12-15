@@ -11,10 +11,22 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
+import {
+  describeBusyFsError,
+  isBusyFsError,
+  syncDirectoryInPlace,
+} from '@agentweave/protocol/node'
 
 type FileSnapshot = {
   files: Record<string, Buffer>
   modes: Record<string, number>
+}
+
+export type WriteTreeOutcome = {
+  written: number
+  usedInPlace: boolean
+  warnings: string[]
+  busyEmptyDirs: string[]
 }
 
 export async function readLocalTreeSafe(root: string): Promise<FileSnapshot> {
@@ -48,12 +60,40 @@ export async function readLocalTreeSafe(root: string): Promise<FileSnapshot> {
   return { files, modes }
 }
 
-export async function writeTreeFiles(
+export async function assertDestinationNotSymlink(
+  destDir: string,
+): Promise<void> {
+  const existing = await lstat(destDir).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    },
+  )
+  if (existing?.isSymbolicLink()) {
+    throw new Error(
+      `插件入口为未核验的符号链接，已保留原目录。请检查：${destDir}`,
+    )
+  }
+}
+
+export async function writeTreeFilesDetailed(
   destDir: string,
   snapshot: FileSnapshot,
-): Promise<number> {
+): Promise<WriteTreeOutcome> {
   const entries = Object.entries(snapshot.files)
   await mkdir(dirname(destDir), { recursive: true })
+  const existing = await lstat(destDir).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error
+    },
+  )
+  if (existing?.isSymbolicLink()) {
+    throw new Error(
+      `插件入口为未核验的符号链接，已保留原目录。请检查：${destDir}`,
+    )
+  }
+  if (existing?.isDirectory() && (await sameFiles(destDir, snapshot))) {
+    return { written: 0, usedInPlace: false, warnings: [], busyEmptyDirs: [] }
+  }
   const stage = await mkdtemp(join(dirname(destDir), '.agentweave-install-'))
   const stagedDir = join(stage, 'new')
   const backup = join(stage, 'backup')
@@ -72,26 +112,116 @@ export async function writeTreeFiles(
       await rename(destDir, backup)
       movedOld = true
     } catch (error) {
+      if (isBusyFsError(error) && existing?.isDirectory()) {
+        const targetMap = new Map(
+          entries.map(([rel, content]) => [
+            rel,
+            { content, mode: snapshot.modes[rel] },
+          ]),
+        )
+        const inPlace = await syncDirectoryInPlace(destDir, targetMap)
+        return {
+          written: inPlace.written,
+          usedInPlace: true,
+          warnings: inPlace.warnings,
+          busyEmptyDirs: inPlace.busyEmptyDirs,
+        }
+      }
+      if (isBusyFsError(error)) {
+        throw describeBusyFsError(
+          '无法替换插件目录（原目录已保留）',
+          destDir,
+          error,
+        )
+      }
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    await rename(stagedDir, destDir)
+    try {
+      await rename(stagedDir, destDir)
+    } catch (error) {
+      if (isBusyFsError(error)) {
+        throw describeBusyFsError('写入新插件目录', destDir, error)
+      }
+      throw error
+    }
   } catch (error) {
     if (movedOld) {
       try {
         await rename(backup, destDir)
       } catch {
         preserveBackup = true
-        throw new Error(`安装回滚未完成，备份保留在 ${backup}`, {
+        throw new Error(`安装回滚未完成，原插件备份保留在：${backup}`, {
           cause: error,
         })
       }
     }
     throw error
   } finally {
-    if (!preserveBackup)
+    if (!preserveBackup) {
       await rm(stage, { recursive: true, force: true }).catch(() => {})
+    }
   }
-  return entries.length
+  return {
+    written: entries.length,
+    usedInPlace: false,
+    warnings: [],
+    busyEmptyDirs: [],
+  }
+}
+
+export async function writeTreeFiles(
+  destDir: string,
+  snapshot: FileSnapshot,
+): Promise<number> {
+  return (await writeTreeFilesDetailed(destDir, snapshot)).written
+}
+
+function isIgnoredByproduct(
+  rel: string,
+  isDir: boolean,
+  snapshot: FileSnapshot,
+): boolean {
+  const parts = rel.split('/')
+  const name = parts[parts.length - 1]
+  if (isDir && name === '__pycache__') {
+    const prefix = `${rel}/`
+    return !Object.keys(snapshot.files).some((k) => k.startsWith(prefix))
+  }
+  if (!isDir && name === '.DS_Store') {
+    return !Object.hasOwn(snapshot.files, rel)
+  }
+  return false
+}
+
+// 逐个比对，避免为检查是否重复安装而载入整个旧目录。
+async function sameFiles(root: string, snapshot: FileSnapshot) {
+  let count = 0
+  async function visit(dir: string): Promise<boolean> {
+    for (const item of await readdir(dir, { withFileTypes: true })) {
+      const p = join(dir, item.name)
+      const key = relative(root, p).split(sep).join('/')
+      if (item.isSymbolicLink()) {
+        throw new Error(`插件目录内存在未核验的符号链接：${p}`)
+      }
+      if (item.isDirectory()) {
+        if (isIgnoredByproduct(key, true, snapshot)) continue
+        if (!(await visit(p))) return false
+        continue
+      }
+      if (item.isFile() && isIgnoredByproduct(key, false, snapshot)) continue
+      if (!item.isFile() || !Object.hasOwn(snapshot.files, key)) return false
+      const info = await lstat(p)
+      const modeSame =
+        process.platform === 'win32' ||
+        (info.mode & 0o111) === ((snapshot.modes[key] ?? 0) & 0o111)
+      if (!info.isFile() || info.size !== snapshot.files[key].length || !modeSame)
+        return false
+      if (!(await readFile(p)).equals(snapshot.files[key])) return false
+      count++
+    }
+    return true
+  }
+  return (await visit(root)) && count === Object.keys(snapshot.files).length
 }
 
 export function hashSnapshot(snapshot: FileSnapshot): string {

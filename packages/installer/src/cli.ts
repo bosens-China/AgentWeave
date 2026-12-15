@@ -1,3 +1,4 @@
+import { InstallFailed, logInstallSummary } from './install-outcome.js'
 import type {
   BuildInstallMethod,
   BuildTargetSummary,
@@ -13,15 +14,17 @@ import {
   type InstallFromManifestResult,
 } from './execute.js'
 import { acquireInstallSource, loadBuildArtifacts } from './source.js'
+import { runCleanupCli } from './cleanup-cli.js'
 import { runUninstallCli } from './uninstall-cli.js'
 
-export { runUninstallCli }
+export { runCleanupCli, runUninstallCli }
 
 export const CLI_HELP = `agentweave-install — AgentWeave 成品包全局安装与卸载器
 
 用法：
   npx @agentweave/install <仓库地址、构建目录或 .tar.gz 归档> [选项]
   npx @agentweave/install uninstall <插件名> [选项]
+  npx @agentweave/install cleanup [选项]
 
 示例：
   npx @agentweave/install owner/my-agent-plugin --all -y
@@ -30,6 +33,8 @@ export const CLI_HELP = `agentweave-install — AgentWeave 成品包全局安装
   npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run
   npx @agentweave/install uninstall my-agent-plugin --all -y
   npx @agentweave/install uninstall my-agent-plugin -t codex,claude --dry-run
+  npx @agentweave/install cleanup --all --dry-run
+  npx @agentweave/install cleanup --all -y
 
 选项：
   -t, --target AGENT   指定要安装/卸载的平台（可重复传入或用逗号分隔）
@@ -123,6 +128,10 @@ export async function runInstallerCli(
 
   if (positionals[0] === 'uninstall') {
     await runUninstallCli(options)
+    return null
+  }
+  if (positionals[0] === 'cleanup') {
+    await runCleanupCli(options)
     return null
   }
 
@@ -282,20 +291,16 @@ export async function runInstallerCli(
       plugins: values.plugin,
       home,
       dryRun: true,
+      collectFailures: true,
     })
 
-    if (dryRun) {
+    if (dryRun || !preview.results.length) {
       if (values.json) {
         log(JSON.stringify(preview, null, 2))
       } else {
-        log('预览模式（未写入文件）：')
-        for (const item of preview.results) {
-          log(
-            `  ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${METHOD_LABEL[item.method]} · ${item.filesWritten} 个文件 → ${item.paths.join(', ')}`,
-          )
-          for (const w of item.warnings) log(`    提示  ${w}`)
-        }
+        logInstallSummary(preview, { dryRun, methodLabel: METHOD_LABEL, log })
       }
+      if (preview.failures) throw new InstallFailed(preview)
       return preview
     }
 
@@ -311,6 +316,10 @@ export async function runInstallerCli(
         )
         for (const w of item.warnings) log(`    提示  ${w}`)
       }
+      for (const failure of preview.failures ?? [])
+        log(
+          `  跳过 ${failure.targetId} · ${failure.pluginName} ${failure.message}`,
+        )
       const ok = await ask(
         `确认写入以上 ${preview.results.length} 项全局安装？[y/N] `,
       )
@@ -320,27 +329,38 @@ export async function runInstallerCli(
       }
     }
 
+    // 只执行预览成功的目标，避免确认后重新尝试被跳过的步骤。
+    const allowed = manifest.targets.filter(
+      (t) =>
+        !preview.failures?.some(
+          (f) =>
+            f.targetId === t.targetId &&
+            f.pluginName === (t.pluginName ?? manifest.pluginName),
+        ),
+    )
     const applied = await installFromBuildManifest({
       buildDir,
-      manifest,
-      targets: chosenTargets,
+      manifest: { ...manifest, targets: allowed },
+      targets: preview.results.map((r) => r.targetId),
       plugins: values.plugin,
       home,
       dryRun: false,
+      collectFailures: true,
     })
 
+    if (preview.failures)
+      applied.failures = [...preview.failures, ...(applied.failures ?? [])]
     if (values.json) {
       log(JSON.stringify(applied, null, 2))
     } else {
-      log(`已完成全局安装（${applied.plugins.join('、')}）：`)
-      for (const item of applied.results) {
-        log(
-          `  ✓ ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${item.filesWritten} 个文件 → ${item.paths.join(', ')}`,
-        )
-        for (const w of item.warnings) log(`    提示  ${w}`)
-      }
+      logInstallSummary(applied, {
+        dryRun: false,
+        methodLabel: METHOD_LABEL,
+        log,
+      })
     }
 
+    if (applied.failures) throw new InstallFailed(applied)
     return applied
   } finally {
     await acquired.cleanup()

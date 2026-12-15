@@ -1,5 +1,9 @@
 import { INSTALLER_ADAPTERS, resolveInstallerAdapter } from './adapters.js'
-import { assertSafePluginName } from '@agentweave/protocol/node'
+import {
+  assertSafePluginName,
+  cleanupVerifiedResidualsQuietly,
+  underSyncLock,
+} from '@agentweave/protocol/node'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 
@@ -77,45 +81,52 @@ export async function uninstallPlugin(
   const home = resolve(options.home ?? homedir())
   const dryRun = options.dryRun === true
 
-  const targetIds = options.targets?.length
-    ? [...new Set(options.targets.map((t) => t.trim()).filter(Boolean))]
-    : (
-        await inspectInstalledPluginTargets({
-          pluginName: safeName,
-          home,
-        })
-      )
-        .filter((item) => item.found)
-        .map((item) => item.targetId)
+  const run = async () => {
+    const targetIds = options.targets?.length
+      ? [...new Set(options.targets.map((t) => t.trim()).filter(Boolean))]
+      : (
+          await inspectInstalledPluginTargets({
+            pluginName: safeName,
+            home,
+          })
+        )
+          .filter((item) => item.found)
+          .map((item) => item.targetId)
 
-  const results: UninstalledTargetOutcome[] = []
-  for (const id of targetIds) {
-    const adapter = resolveInstallerAdapter(id)
-    if (!adapter) {
-      const available = INSTALLER_ADAPTERS.map((item) => item.id).join('、')
-      throw new Error(
-        `未知或不支持卸载的目标平台「${id}」（支持：${available}）`,
-      )
+    const results: UninstalledTargetOutcome[] = []
+    for (const id of targetIds) {
+      const adapter = resolveInstallerAdapter(id)
+      if (!adapter) {
+        const available = INSTALLER_ADAPTERS.map((item) => item.id).join('、')
+        throw new Error(
+          `未知或不支持卸载的目标平台「${id}」（支持：${available}）`,
+        )
+      }
+      const outcome = await adapter.uninstall({
+        pluginName: safeName,
+        home,
+        dryRun,
+      })
+      results.push({
+        targetId: adapter.id,
+        targetName: adapter.name,
+        pluginName: safeName,
+        found: outcome.found,
+        paths: outcome.paths,
+        removedItems: outcome.removedItems,
+        warnings: outcome.warnings,
+      })
     }
-    const outcome = await adapter.uninstall({
-      pluginName: safeName,
-      home,
-      dryRun,
-    })
-    results.push({
-      targetId: adapter.id,
-      targetName: adapter.name,
-      pluginName: safeName,
-      found: outcome.found,
-      paths: outcome.paths,
-      removedItems: outcome.removedItems,
-      warnings: outcome.warnings,
-    })
-  }
 
-  return {
-    pluginName: safeName,
-    dryRun,
-    results,
+    if (!dryRun) {
+      await cleanupVerifiedResidualsQuietly(home)
+    }
+
+    return {
+      pluginName: safeName,
+      dryRun,
+      results,
+    }
   }
+  return dryRun ? run() : underSyncLock(home, run)
 }
