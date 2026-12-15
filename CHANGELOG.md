@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.7.0...cli-v0.8.0) (2026-12-15)
+
+
+### Features
+
+* **cli:** 支持插件无损导入、语义比较和规则区块同步 ([9e5bc1d](https://github.com/bosens-China/AgentWeave/commit/9e5bc1d9743196dc65d030ed5744f72e23bedae7))
+* **core,adapters:** 支持跨平台规则、子智能体、Hooks 工具别名和插件数据目录提示 ([b03ec54](https://github.com/bosens-China/AgentWeave/commit/b03ec54acc9a015a3e66af4890e3986d9e449756))
+
+
+### Bug Fixes
+
+* **protocol,install,cli:** 修复 Windows 跨平台原生 CLI 执行与 Codex 插件安装兼容 ([113b2c5](https://github.com/bosens-China/AgentWeave/commit/113b2c55e37c993dfa26846fe634d8f4479a8eb6))
+
+
+### Performance Improvements
+
+* **protocol,cli,web:** 瘦身扫描与总览大载荷并支持插件文件按需加载 ([908783c](https://github.com/bosens-China/AgentWeave/commit/908783c7e6afe819d31a85e64c96afd354fe7227))
+
 ## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.6.0...cli-v0.7.0) (2026-12-11)
 
 

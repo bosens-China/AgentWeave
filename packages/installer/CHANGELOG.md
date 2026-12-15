@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.4.0...install-v0.4.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **protocol,install,cli:** 修复 Windows 跨平台原生 CLI 执行与 Codex 插件安装兼容 ([113b2c5](https://github.com/bosens-China/AgentWeave/commit/113b2c55e37c993dfa26846fe634d8f4479a8eb6))
+
 ## [0.4.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.3.0...install-v0.4.0) (2026-12-11)
 
 
