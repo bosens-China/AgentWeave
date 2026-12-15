@@ -1,4 +1,4 @@
-import { syncHash } from './sync-baseline.js'
+import { matchesSyncHash, syncHash } from './sync-baseline.js'
 import type { Resource } from '@agentweave/protocol'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -18,6 +18,7 @@ export type ComponentRecord = {
   path: string
   hash: string
   origin: 'created' | 'reused' | 'replaced'
+  detached?: boolean
   backup?: Resource
   nativeMcp?: Record<string, unknown>
 }
@@ -94,11 +95,13 @@ export function isManagedComponent(
   owners?: string[],
 ) {
   const record = ledger.records.get(keyOf(entry.resource))
-  return Boolean(
-    isPluginOwned(ledger, entry, plugins, owners) &&
-    record &&
-    record.hash === (entry.physicalHash ?? syncHash(entry.resource)),
-  )
+  if (!isPluginOwned(ledger, entry, plugins, owners) || !record) return false
+  if (entry.physicalHash) return record.hash === entry.physicalHash
+  if (matchesSyncHash(record.hash, entry.resource)) {
+    record.hash = syncHash(entry.resource)
+    return true
+  }
+  return false
 }
 
 export function retireComponents({
@@ -218,7 +221,8 @@ export async function recordChanges({
       old.origin !== 'reused' &&
       previous &&
       (kind === 'plugin'
-        ? old.hash === change.beforeHash
+        ? old.hash === change.beforeHash ||
+          matchesSyncHash(old.hash, previous.resource)
         : isManagedComponent(ledger, previous))
         ? old
         : undefined

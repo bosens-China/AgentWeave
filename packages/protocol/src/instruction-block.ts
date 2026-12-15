@@ -5,6 +5,10 @@ export const INSTRUCTION_BLOCK_END = '<!-- agentweave:end -->'
 const BLOCK_ID_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,127}$/
 const PLUGIN_BLOCK_NAME_SOURCE = '[a-z0-9][a-z0-9._-]{0,63}'
 const PLUGIN_BLOCK_NAME_PATTERN = new RegExp(`^${PLUGIN_BLOCK_NAME_SOURCE}$`)
+const ANY_MANAGED_MARKER_LINE = new RegExp(
+  `^[ \\t]*<!--\\s*${DEFAULT_INSTRUCTION_BLOCK_ID}(?::${PLUGIN_BLOCK_NAME_SOURCE})?:(?:start|end)\\s*-->[ \\t]*$`,
+  'gm',
+)
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -111,7 +115,11 @@ export function formatManagedBlock(
 ): string {
   const { start, end, startLine, endLine } = blockMarkers(blockId)
   const body = normalizeInstructionText(content)
-  if (body.search(startLine) !== -1 || body.search(endLine) !== -1) {
+  if (
+    body.search(startLine) !== -1 ||
+    body.search(endLine) !== -1 ||
+    body.search(ANY_MANAGED_MARKER_LINE) !== -1
+  ) {
     throw new Error(`全局规则正文不能包含保留标记行 ${start} 或 ${end}`)
   }
   return body ? `${start}\n${body}\n${end}` : `${start}\n${end}`
@@ -135,7 +143,10 @@ export function upsertManagedBlock(
     const after = existingRaw.slice(match.endIndex)
     return { text: before + block + after, mode: 'update' }
   }
-  if (instructionsMatch(existingRaw, content)) {
+  if (
+    blockId === DEFAULT_INSTRUCTION_BLOCK_ID &&
+    instructionsMatch(existingRaw, content)
+  ) {
     return { text: block + eol, mode: 'wrap' }
   }
   const separator = existingRaw.endsWith('\n') ? '' : eol

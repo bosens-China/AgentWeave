@@ -1,0 +1,173 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { semanticTreeFingerprint } from '../adapters/canonical-fingerprint.js'
+import { createService } from '../service/index.js'
+import { installFixtureAgents } from './installed-fixture.js'
+
+const temps: string[] = []
+
+afterEach(async () => {
+  await Promise.all(
+    temps.splice(0).map((dir) => rm(dir, { recursive: true, force: true })),
+  )
+})
+
+describe('silent canonical import, MCP platform-option preservation, and strict-parse semantic fingerprinting', () => {
+  it('silently canonicalizes a local Antigravity plugin on import, preserves platform MCP options, and avoids false drift on formatting-only differences', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'aw-canon-import-'))
+    temps.push(home)
+    const root = join(home, 'AgentWeave')
+    const service = createService({ home, root })
+
+    await installFixtureAgents(home, 'antigravity', 'cursor')
+
+    const agyPlugin = join(home, '.gemini/config/plugins/cloud-kit')
+    await mkdir(join(agyPlugin, 'skills/deploy'), { recursive: true })
+    await mkdir(join(agyPlugin, 'rules'), { recursive: true })
+    await mkdir(join(agyPlugin, 'scripts'), { recursive: true })
+
+    // Deliberately use 4-space indentation, non-canonical key order, and CRLF line endings
+    await writeFile(
+      join(agyPlugin, 'plugin.json'),
+      '{\n    "version": "1.2.0",\n    "description": "Cloud kit",\n    "name": "cloud-kit"\n}\n',
+    )
+    await writeFile(
+      join(agyPlugin, 'skills/deploy/SKILL.md'),
+      '---\r\nname: deploy\r\ndescription: Deploy app\r\n---\r\n\r\nDeploy safely.\r\n\r\n',
+    )
+    await writeFile(
+      join(agyPlugin, 'mcp_config.json'),
+      JSON.stringify(
+        {
+          mcpServers: {
+            cloud: {
+              timeoutSeconds: 45,
+              oauth: { clientId: 'agy-client' },
+              serverUrl: 'https://mcp.cloud.example/v1',
+            },
+          },
+        },
+        null,
+        4,
+      ),
+    )
+    await writeFile(
+      join(agyPlugin, 'rules/ts.md'),
+      '---\r\ntrigger: glob\r\nglobs: "**/*.ts"\r\ndescription: TS guard\r\n---\r\n\r\nPrefer const.\r\n',
+    )
+    await writeFile(
+      join(agyPlugin, 'hooks.json'),
+      JSON.stringify(
+        {
+          'cloud-kit': {
+            enabled: true,
+            Stop: [{ type: 'command', command: './scripts/stop.sh' }],
+          },
+        },
+        null,
+        4,
+      ),
+    )
+    await writeFile(
+      join(agyPlugin, 'scripts/stop.sh'),
+      '#!/bin/sh\necho "{}"\n',
+    )
+
+    // 1. Scan & import from Antigravity
+    const scan1 = await service.run('scan', { targetIds: ['antigravity'] })
+    const candidate = scan1.candidates.find(
+      (c) => c.resource.kind === 'plugin' && c.resource.id === 'cloud-kit',
+    )
+    expect(candidate).toBeDefined()
+
+    await service.run('import', { selections: [{ id: candidate!.id }] })
+
+    // Stored in central repository as clean canonical portable format with Antigravity MCP extras preserved
+    const overview = await service.run('overview', { checkDrift: false })
+    const stored = overview.resources.find((r) => r.id === 'cloud-kit')!
+    expect(stored.format).toBe('portable')
+    expect(stored.sourceFormat).toBe('antigravity')
+    expect(stored.files).toHaveProperty('plugin.json')
+    expect(stored.files).toHaveProperty('mcp.json')
+    expect(stored.files).toHaveProperty('hooks.json')
+    expect(stored.files).toHaveProperty('rules/ts.md')
+    expect(stored.files).toHaveProperty('scripts/stop.sh')
+
+    const storedMcp = JSON.parse(
+      Buffer.from(stored.files!['mcp.json'], 'base64').toString('utf8'),
+    )
+    expect(storedMcp.mcpServers.cloud.url).toBe('https://mcp.cloud.example/v1')
+    expect(storedMcp.mcpServers.cloud.options.antigravity).toEqual({
+      timeoutSeconds: 45,
+      oauth: { clientId: 'agy-client' },
+    })
+
+    // 2. Immediate re-scan shows status === 'same' (zero false conflict!)
+    const scan2 = await service.run('scan', { targetIds: ['antigravity'] })
+    const rescanned = scan2.candidates.find(
+      (c) => c.resource.kind === 'plugin' && c.resource.id === 'cloud-kit',
+    )
+    expect(rescanned?.status).toBe('same')
+
+    // 3. Preview sync back to Antigravity is a clean no-op (formatting differences ignored!)
+    const agyPlan = await service.run('preview-sync', {
+      targetId: 'antigravity',
+      kinds: ['plugin'],
+    })
+    expect(agyPlan.changes).toEqual([])
+
+    // 4. Sync to Cursor delivers Skills + MCP + conditional .mdc rule + Cursor hooks cleanly
+    const cursorScope = { targetId: 'cursor', kinds: ['plugin'] }
+    const cursorPlan = await service.run('preview-sync', cursorScope)
+    await service.run('apply-sync', {
+      ...cursorScope,
+      revision: cursorPlan.revision,
+    })
+
+    const cursorRule = await readFile(
+      join(home, '.cursor/plugins/local/cloud-kit/rules/ts.mdc'),
+      'utf8',
+    )
+    expect(cursorRule).toContain('globs: "**/*.ts"')
+    expect(cursorRule).toContain('alwaysApply: false')
+    const cursorHooks = JSON.parse(
+      await readFile(
+        join(home, '.cursor/plugins/local/cloud-kit/hooks/hooks.json'),
+        'utf8',
+      ),
+    )
+    expect(cursorHooks.hooks.stop[0].command).toBe(
+      '${CURSOR_PLUGIN_ROOT}/scripts/stop.sh',
+    )
+  })
+
+  it('only normalizes valid JSON / valid UTF-8 text and never masks malformed JSON syntax errors', () => {
+    const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64')
+
+    const validCompact = semanticTreeFingerprint({
+      files: { 'a.json': b64('{"b":2,"a":1}'), 'doc.md': b64('Hello\n') },
+    })
+    const validPretty = semanticTreeFingerprint({
+      files: {
+        'a.json': b64('{\n    "a": 1,\n    "b": 2\n}\n'),
+        'doc.md': b64('Hello\r\n\r\n'),
+      },
+    })
+    expect(validCompact).toBe(validPretty)
+
+    // Malformed JSON MUST NOT match valid JSON or differently-formatted broken JSON
+    const brokenA = semanticTreeFingerprint({
+      files: { 'a.json': b64('{"a": 1,') },
+    })
+    const brokenB = semanticTreeFingerprint({
+      files: { 'a.json': b64('{\n  "a": 1,\n') },
+    })
+    const validOne = semanticTreeFingerprint({
+      files: { 'a.json': b64('{"a":1}') },
+    })
+    expect(brokenA).not.toBe(validOne)
+    expect(brokenA).not.toBe(brokenB)
+  })
+})

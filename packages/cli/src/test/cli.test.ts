@@ -510,7 +510,9 @@ describe('cli coverage commands', () => {
     const updatedPlugin = JSON.parse(
       runCli(['show', 'plugin:diff-kit', '--json']),
     )
-    expect(Object.keys(updatedPlugin.files)).toContain('hooks/hooks.json')
+    expect(Object.keys(updatedPlugin.files)).toContain(
+      '.cursor/hooks/hooks.json',
+    )
 
     // Now make a core difference (modify SKILL.md): direct import without --replace must fail
     await writeFile(

@@ -1,3 +1,4 @@
+import { readPluginSource } from '@agentweave/core'
 import type { Resource } from '@agentweave/protocol'
 import {
   pluginFromFiles,
@@ -7,7 +8,7 @@ import type { openComponentLedger } from '../sync/ledger/component-ledger.js'
 import { hasRuntimePluginDriver } from '../external/external.js'
 import { fingerprint, keyOf, pathState, readTree } from '../files.js'
 import { convertPlugin, planPlugins, readPlugins } from './plugins.js'
-import { syncHash } from '../sync/ledger/sync-baseline.js'
+import { legacyPluginHash, syncHash } from '../sync/ledger/sync-baseline.js'
 import type { NativeTarget } from '../types.js'
 
 function projectPackage(resource: Resource, target: NativeTarget) {
@@ -64,7 +65,7 @@ export async function planNativeDelivery({
       selective,
       deletedPluginIds,
       warnings,
-      helpers: { pathState, fingerprint, readTree },
+      helpers: { pathState, fingerprint, readTree, readPluginSource },
     })
     for (const item of section.changes) {
       if (item.action === 'delete') retiring.add(item.key)
@@ -86,9 +87,16 @@ export async function planNativeDelivery({
   for (const entry of snapshot.entries) {
     const key = keyOf(entry.resource)
     const hash = syncHash(entry.resource)
+    const legacy = legacyPluginHash(entry.resource)
     const pending = ledger.pending.get(key)
-    if (pending?.hash === hash) ledger.records.set(key, pending)
+    if (pending && (pending.hash === hash || pending.hash === legacy)) {
+      pending.hash = hash
+      ledger.records.set(key, { ...pending })
+    }
     const record = ledger.records.get(key)
+    if (record && record.hash === legacy) {
+      record.hash = hash
+    }
     if (
       desired.has(entry.resource.id) ||
       selective ||

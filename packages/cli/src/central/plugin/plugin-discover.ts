@@ -4,6 +4,7 @@ import {
   extractSkillEntries,
 } from '@agentweave/core'
 import type { PluginFormat, Resource, ResourceKind } from '@agentweave/protocol'
+import { inheritRulesConfig } from './rules-config.js'
 import { posix } from 'node:path'
 import { errorMessage } from '../../errors.js'
 import type { Tree } from '../../adapters/types.js'
@@ -78,7 +79,12 @@ export function discoverResources(
       if (insideAnyFolder(directory, pluginFolders)) continue
       const plugin = inspect(path, () =>
         pluginFromFiles(
-          subtree(files, directory),
+          inheritRulesConfig(
+            files,
+            directory,
+            subtree(files, directory),
+            warnings,
+          ),
           subtree(modes, directory),
           'portable',
           !!warnings,

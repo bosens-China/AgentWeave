@@ -2,6 +2,7 @@ import {
   AGENTWEAVE_CONFIG_FILES,
   BUILTIN_COMPILE_SPECS,
   RESERVED_DOT_DIRS,
+  checkPluginData,
   compilePlugin,
   compileSpecFromExternal,
   extractPluginSource,
@@ -10,6 +11,7 @@ import {
 } from '@agentweave/core'
 import type { ExternalPluginSpec, Resource } from '@agentweave/protocol'
 import { errorMessage } from '../../errors.js'
+import { rulesFallbackEnabled } from '../../central/plugin/rules-config.js'
 import { pluginFromFiles } from '../../central/plugin/plugin.js'
 import { checkName } from '../files.js'
 import { relocateServer, runtimeTree } from './plugin-runtime.js'
@@ -32,7 +34,7 @@ function isCoreMultiPlatformSource(
   if (AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file)))
     return true
   return Object.keys(files).some((path) => {
-    if (path.startsWith('rules/')) return true
+    if (path.startsWith('rules/') || path === 'hooks.json') return true
     const top = path.split('/')[0]
     if (privateDir && path.includes('/') && top === privateDir) return true
     return (
@@ -118,11 +120,32 @@ export function convertPlugin(
     resource.files,
     targetPrivateDir,
   )
+  const hasPortableAgentPluginSchema = (() => {
+    const raw = resource.files?.['plugin.json']
+    if (!raw) return false
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(raw, 'base64')
+          .toString('utf8')
+          .replace(/^\uFEFF/, ''),
+      ) as { $schema?: unknown }
+      return (
+        typeof parsed.$schema === 'string' &&
+        /^https:\/\/agent-plugins\.org\/schemas\/[^/]+\/plugin\.schema\.json$/.test(
+          parsed.$schema,
+        )
+      )
+    } catch {
+      return false
+    }
+  })()
   if (
     format !== 'custom' &&
-    !multiPlatformSource &&
     (resource.format === format ||
-      (format === 'codex' && resource.format === 'portable'))
+      (!multiPlatformSource &&
+        format === 'codex' &&
+        resource.format === 'portable' &&
+        hasPortableAgentPluginSchema))
   ) {
     if (
       !resource.files ||
@@ -144,7 +167,16 @@ export function convertPlugin(
       warnings.push(
         `${resource.name} 含有原生 hooks，启用后会由 ${target.name} 执行`,
       )
-    if (!missing) return packagePayload(resource)
+    if (!missing) {
+      const payload = packagePayload(resource)
+      checkPluginData(
+        payload,
+        BUILTIN_COMPILE_SPECS[format],
+        resource.name,
+        warnings,
+      )
+      return payload
+    }
   }
 
   const targetSpec = targetCompileSpecFor({
@@ -169,6 +201,11 @@ export function convertPlugin(
         undefined,
         privateDirMap ? { privateDirMap } : undefined,
       )
+      if (source.rules.length) {
+        source.config.rules.fallbackToInstructions = rulesFallbackEnabled(
+          resource.files,
+        )
+      }
       source.meta.id = checkName(resource.id)
       source.meta.name = checkName(resource.id)
     } catch {
@@ -197,10 +234,13 @@ export function convertPlugin(
   if (source.rules.length && targetSpec.rulesFormat !== 'none')
     unsupported.delete('rules')
   const hasTargetHooks = Boolean(
-    source.platforms[targetSpec.id] &&
-    Object.keys(source.platforms[targetSpec.id].files).some(
-      (p) => p === 'hooks.json' || p.startsWith('hooks/'),
-    ),
+    (source.hooks &&
+      Object.keys(source.hooks.hooks).length &&
+      targetSpec.hooksFormat !== 'none') ||
+    (source.platforms[targetSpec.id] &&
+      Object.keys(source.platforms[targetSpec.id].files).some(
+        (p) => p === 'hooks.json' || p.startsWith('hooks/'),
+      )),
   )
   if (hasTargetHooks) unsupported.delete('hooks')
   for (const item of resource.components ?? []) {
@@ -232,6 +272,7 @@ export function convertPlugin(
         { id: target.id, name: target.name, mcp: { variant } },
         {},
         compileWarnings,
+        { rootVariable: spec.rootVariable },
       )
       if (spec.portableMcpTypes) {
         if (item.config?.type === 'sse')

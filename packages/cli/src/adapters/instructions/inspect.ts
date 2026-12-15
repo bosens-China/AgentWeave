@@ -16,6 +16,7 @@ import { parse as parseToml } from 'smol-toml'
 import { utf8Text } from '../../central/validation.js'
 import { hasRuntimePluginDriver } from '../external/external.js'
 import { optional, underSyncLock } from '../files.js'
+import { openComponentLedger } from '../sync/ledger/component-ledger.js'
 import { readPlugins } from '../plugin/plugins.js'
 import { resolveTargets, targetFor } from '../targets.js'
 import type { NativeTarget } from '../types.js'
@@ -151,6 +152,16 @@ export async function inspectTargetInstructions(options: {
   const files: TargetInstructionFileSnapshot[] = []
   for (const target of targets) {
     const pluginStatus = await readInstalledPluginStatusMap(target)
+    // 拆包插件没有原生安装目录，不能把仍在使用的规则列为可清理残留。
+    if (!target.plugin) {
+      const { records } = await openComponentLedger(home, target.id)
+      for (const [key, entry] of records) {
+        if (entry.detached && key.startsWith('instructions:plugin:')) {
+          const id = key.slice('instructions:plugin:'.length).toLowerCase()
+          if (!pluginStatus.has(id)) pluginStatus.set(id, 'installed')
+        }
+      }
+    }
     const primaryPath = target.instructions
     const paths = target.instructionsPaths ?? []
 

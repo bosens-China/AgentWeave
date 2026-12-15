@@ -188,9 +188,16 @@ function readManifest(
       path === 'mcp.json' ||
       path.startsWith('agents/') ||
       (path.startsWith('rules/') && path !== 'rules/AGENTS.md') ||
-      /^\.(codex|claude|cursor|antigravity)\//.test(path)
+      /^\.(codex|claude|cursor|antigravity|pi)\//.test(path)
     ) {
       return true
+    }
+    if (path === 'hooks.json') {
+      try {
+        return objectRecord(jsonAt(files, path)?.hooks)
+      } catch {
+        return false
+      }
     }
     if (extraPrivateDirs?.size && path.includes('/')) {
       return extraPrivateDirs.has(path.split('/')[0])

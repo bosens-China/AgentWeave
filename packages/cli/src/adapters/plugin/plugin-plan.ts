@@ -5,6 +5,7 @@ import {
   pluginFromFiles,
   pluginFromFilesWithSpec,
 } from '../../central/plugin/plugin.js'
+import { semanticTreeFingerprint } from '../canonical-fingerprint.js'
 import { checkName, fingerprint, keyOf, pathState } from '../files.js'
 import { executable, nativeName } from './plugin-install.js'
 import { convertPlugin, packagePayload } from './plugin-convert.js'
@@ -84,6 +85,10 @@ export async function planPlugins(
       const beforeFingerprint = fingerprint(
         current ? packagePayload(current.resource) : null,
       )
+      const semanticBefore = current
+        ? semanticTreeFingerprint(packagePayload(current.resource))
+        : null
+      const semanticAfter = semanticTreeFingerprint(payload)
       const delivered =
         target.plugin.kind === 'custom'
           ? pluginFromFilesWithSpec(
@@ -93,11 +98,11 @@ export async function planPlugins(
             )
           : pluginFromFiles(payload.files, payload.modes, target.plugin.kind)
       const components = delivered?.components ?? []
-      if (current && beforeFingerprint === fingerprint(payload)) {
+      if (current && semanticBefore === semanticAfter) {
         aligned.push({
           id: resource.id,
           path: current.path,
-          local: beforeFingerprint,
+          local: semanticBefore,
         })
         continue
       }
@@ -107,8 +112,8 @@ export async function planPlugins(
       if (!native && !current && (await pathState(path)))
         throw new Error(`目标已有无法识别的内容：${path}`)
       const change: SectionPlan['changes'][number] = {
-        ...(current && { beforeHash: beforeFingerprint }),
-        afterHash: fingerprint(payload),
+        ...(semanticBefore && { beforeHash: semanticBefore }),
+        afterHash: semanticAfter,
         contentHash: fingerprint([
           current?.nativeId,
           current?.enabled,
@@ -163,8 +168,11 @@ export async function planPlugins(
           continue
         }
         const beforeFingerprint = fingerprint(packagePayload(current.resource))
+        const semanticBefore = semanticTreeFingerprint(
+          packagePayload(current.resource),
+        )
         const change: SectionPlan['changes'][number] = {
-          beforeHash: beforeFingerprint,
+          beforeHash: semanticBefore,
           contentHash: fingerprint([
             current.nativeId,
             current.enabled,

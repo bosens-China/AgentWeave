@@ -19,6 +19,19 @@ import {
 import { planComponents } from './sync-components.js'
 import type { SectionPlan } from '../../types.js'
 
+export function collectActiveRuntime(
+  desired: Map<string, Resource>,
+  section: SectionPlan,
+  runtimeOf: Map<Resource, string>,
+  activeRuntime: Set<string>,
+) {
+  for (const item of desired.values()) {
+    if (section.skipped?.[keyOf(item)]) continue
+    const root = runtimeOf.get(item)
+    if (root) activeRuntime.add(root)
+  }
+}
+
 export function planSyncComponents({
   local,
   shared,

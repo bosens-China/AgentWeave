@@ -97,6 +97,7 @@ export function planMcp(
   allowDelete: (entry: Pick<ResourceEntry, 'path' | 'resource'>) => boolean,
   warnings: string[],
   restore = new Map<string, Record<string, unknown>>(),
+  owners?: Map<string, string[]>,
 ): SectionPlan {
   if (!target.mcp) throw new Error(`${target.name} 不支持 MCP 配置`)
   const {
@@ -128,9 +129,16 @@ export function planMcp(
       continue
     }
     try {
+      const detachedOwners = owners?.get(keyOf(resource))
       const value =
         restore.get(resource.id) ??
-        encodeServer(resource, nativeTarget, previous, warnings)
+        encodeServer(
+          resource,
+          nativeTarget,
+          previous,
+          warnings,
+          detachedOwners ? { detachedOwners } : undefined,
+        )
       const normalized = decodeServer(value, nativeTarget)
       const nativeVariant = nativeTarget.mcp.variant
       const legacyKimiSse =

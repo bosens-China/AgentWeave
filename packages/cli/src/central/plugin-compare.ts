@@ -1,4 +1,9 @@
-import type { RepositoryComparison, Resource } from '@agentweave/protocol'
+import {
+  compareVersions,
+  type RepositoryComparison,
+  type Resource,
+} from '@agentweave/protocol'
+import { resourceMetadata } from './resource-description.js'
 
 function stripPlatformOnlySkillFiles(resource: Resource): Resource {
   if (resource.kind !== 'skill' || !resource.files) return resource
@@ -110,5 +115,76 @@ export function comparePluginsForRepository(
   return {
     nonCoreOnly: coreAreas.size === 0,
     areas: areas.length ? areas : ['插件文件'],
+  }
+}
+
+function mcpEnvRecord(resource: Resource): Record<string, string> {
+  if (resource.kind !== 'mcp' || !resource.config) return {}
+  const env = resource.config.env
+  if (!env || typeof env !== 'object' || Array.isArray(env)) return {}
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
+    if (typeof v === 'string') out[k] = v
+  }
+  return out
+}
+
+export function buildRepositoryComparison(
+  localResource: Resource,
+  localVersion: string | undefined,
+  repoResource: Resource,
+  sameContent: (left: Resource, right: Resource) => boolean,
+  resourceKey: (resource: Pick<Resource, 'kind' | 'id'>) => string,
+): RepositoryComparison {
+  const repoMeta = resourceMetadata(repoResource)
+  const repoVersion = repoMeta.version
+  let versionRelation: RepositoryComparison['versionRelation'] = 'unknown'
+  const directCmp = compareVersions(localVersion, repoVersion)
+  if (directCmp !== null) {
+    versionRelation =
+      directCmp > 0 ? 'local-newer' : directCmp < 0 ? 'repo-newer' : 'same'
+  }
+
+  let envVersionDifferences: RepositoryComparison['envVersionDifferences']
+  if (localResource.kind === 'mcp' && repoResource.kind === 'mcp') {
+    const localEnv = mcpEnvRecord(localResource)
+    const repoEnv = mcpEnvRecord(repoResource)
+    const keys = [
+      ...new Set([...Object.keys(localEnv), ...Object.keys(repoEnv)]),
+    ].filter((key) => /version/i.test(key) && localEnv[key] !== repoEnv[key])
+    if (keys.length) {
+      envVersionDifferences = keys.map((key) => ({
+        key,
+        ...(localEnv[key] !== undefined && { local: localEnv[key] }),
+        ...(repoEnv[key] !== undefined && { repository: repoEnv[key] }),
+      }))
+      if (versionRelation === 'unknown') {
+        const cmps = envVersionDifferences
+          .map((diff) => compareVersions(diff.local, diff.repository))
+          .filter((cmp): cmp is -1 | 0 | 1 => cmp !== null && cmp !== 0)
+        if (cmps.length > 0 && cmps.every((cmp) => cmp > 0)) {
+          versionRelation = 'local-newer'
+        } else if (cmps.length > 0 && cmps.every((cmp) => cmp < 0)) {
+          versionRelation = 'repo-newer'
+        }
+      }
+    }
+  }
+
+  const pluginDifference =
+    localResource.kind === 'plugin' && repoResource.kind === 'plugin'
+      ? comparePluginsForRepository(
+          localResource,
+          repoResource,
+          sameContent,
+          resourceKey,
+        )
+      : undefined
+
+  return {
+    ...(repoVersion && { version: repoVersion }),
+    versionRelation,
+    ...(envVersionDifferences && { envVersionDifferences }),
+    ...(pluginDifference && { pluginDifference }),
   }
 }

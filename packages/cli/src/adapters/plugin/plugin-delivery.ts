@@ -1,3 +1,4 @@
+import { extractNativeHooksToStandard } from '@agentweave/core'
 import type {
   PluginDelivery,
   Resource,
@@ -22,6 +23,7 @@ export function describeDelivery(
     skipped,
     shared,
     warnings,
+    rulesFallbackPaths,
   }: {
     intactPackages: Set<string>
     owners: Map<string, string[]>
@@ -33,6 +35,7 @@ export function describeDelivery(
     skipped: Record<string, string>
     shared: Record<string, string>
     warnings: string[]
+    rulesFallbackPaths?: Map<string, string>
   },
 ): PluginDelivery {
   const unsupportedReason = '目标缺少对应的组件适配'
@@ -128,11 +131,61 @@ export function describeDelivery(
     target.plugin?.kind === 'antigravity' ||
     (target.plugin?.kind === 'custom' &&
       target.plugin.spec.supportsAgents !== false)
+  const targetSupportsHooks =
+    target.plugin?.kind === 'codex' ||
+    target.plugin?.kind === 'claude' ||
+    target.plugin?.kind === 'cursor' ||
+    target.plugin?.kind === 'antigravity' ||
+    (target.plugin?.kind === 'custom' &&
+      Boolean(target.plugin.spec.hooksFormat) &&
+      target.plugin.spec.hooksFormat !== 'none')
+  const hasPortableHooks = (() => {
+    const sourcePlatform =
+      plugin.format && plugin.format !== 'portable' ? plugin.format : 'codex'
+    for (const candidate of ['hooks.json', 'hooks/hooks.json']) {
+      const raw = plugin.files?.[candidate]
+      if (!raw) continue
+      try {
+        const parsed = JSON.parse(
+          Buffer.from(raw, 'base64')
+            .toString('utf8')
+            .replace(/^\uFEFF/, ''),
+        ) as unknown
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          continue
+        }
+        if (
+          extractNativeHooksToStandard(
+            parsed as Record<string, unknown>,
+            candidate === 'hooks.json' &&
+              typeof (parsed as { hooks?: unknown }).hooks === 'object'
+              ? 'codex'
+              : sourcePlatform,
+          )
+        ) {
+          return true
+        }
+      } catch {
+        continue
+      }
+    }
+    return false
+  })()
+  const rulesFallbackPath = rulesFallbackPaths?.get(plugin.id)
   for (const kind of plugin.unsupported ?? []) {
+    if (kind === 'rules' && !targetSupportsRules && rulesFallbackPath) {
+      items.push({
+        key: kind,
+        result: 'write',
+        path: rulesFallbackPath,
+      })
+      continue
+    }
     const adapted =
       method === 'package' &&
       ((kind === 'rules' && targetSupportsRules) ||
-        (kind === 'agents' && targetSupportsAgents))
+        (kind === 'agents' && targetSupportsAgents) ||
+        (kind === 'hooks' && targetSupportsHooks && hasPortableHooks))
     const deliveredAsPackage = intact || adapted
     items.push({
       key: kind,
@@ -149,6 +202,7 @@ export function describeDelivery(
   const planned = changes.filter(
     (c) =>
       c.key === key ||
+      c.key === `instructions:plugin:${plugin.id}` ||
       items.some((i) => i.result === 'write' && i.key === c.key),
   )
   const unavailable =

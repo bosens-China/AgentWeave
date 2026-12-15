@@ -1,7 +1,12 @@
-import { assertAdapterApiVersion, blockMarkers } from '@agentweave/core'
+import {
+  assertAdapterApiVersion,
+  blockMarkers,
+  pluginRuntimeSpec,
+} from '@agentweave/core'
 import type {
   ExternalAdapterConfig,
   ExternalMcpVariant,
+  ExternalPluginHooksFormat,
   ExternalPluginRulesFormat,
   ExternalPluginSpec,
   PluginSupport,
@@ -34,6 +39,15 @@ const VALID_RULES_FORMATS = new Set<ExternalPluginRulesFormat>([
   'none',
   'antigravity',
   'cursor-mdc',
+])
+
+const VALID_HOOKS_FORMATS = new Set<ExternalPluginHooksFormat>([
+  'none',
+  'codex',
+  'claude',
+  'cursor',
+  'antigravity',
+  'portable',
 ])
 
 const ADAPTER_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/
@@ -206,6 +220,27 @@ export function validateExternalAdapter(input: unknown): ExternalAdapterConfig {
       }
       rulesFormat = candidate
     }
+    let hooksFormat: ExternalPluginHooksFormat | undefined
+    if (
+      input.pluginSpec.hooksFormat !== undefined &&
+      input.pluginSpec.hooksFormat !== null
+    ) {
+      const candidate = input.pluginSpec
+        .hooksFormat as ExternalPluginHooksFormat
+      if (!VALID_HOOKS_FORMATS.has(candidate)) {
+        throw new Error(
+          `pluginSpec.hooksFormat 仅支持 none、codex、claude、cursor、antigravity 或 portable`,
+        )
+      }
+      hooksFormat = candidate
+    }
+    const rawHooksPath = optionalString(
+      input.pluginSpec.hooksPath,
+      'pluginSpec.hooksPath',
+    )
+    if (rawHooksPath && !validFilePath(rawHooksPath.replace(/^\.\//u, ''))) {
+      throw new Error(`pluginSpec.hooksPath 必须是插件包内相对路径`)
+    }
     const allowedManifestFields = optionalStringList(
       input.pluginSpec.allowedManifestFields,
       'pluginSpec.allowedManifestFields',
@@ -234,8 +269,13 @@ export function validateExternalAdapter(input: unknown): ExternalAdapterConfig {
       ...(rawMcpPath && { mcpPath: rawMcpPath.replace(/^\.\//u, '') }),
       ...(mcpVariant && { mcpVariant }),
       ...(rootVariable && { rootVariable }),
+      ...pluginRuntimeSpec(input.pluginSpec),
       ...(supportsAgents !== undefined && { supportsAgents }),
       ...(rulesFormat && { rulesFormat }),
+      ...(hooksFormat && { hooksFormat }),
+      ...(rawHooksPath && {
+        hooksPath: rawHooksPath.replace(/^\.\//u, ''),
+      }),
       ...(allowedManifestFields && { allowedManifestFields }),
       ...(specPrivateDir && { privateDir: specPrivateDir }),
       ...(mergeManifest !== undefined && { mergeManifest }),

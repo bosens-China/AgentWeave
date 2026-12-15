@@ -192,6 +192,7 @@ test('ignores uninstalled agents and detects returning local edits, removals and
   const original = (await service.run('overview')).resources.find(
     (r) => r.id === 'native',
   )!
-  expect(original.format).toBe('cursor')
-  expect(original.files).toHaveProperty(['.cursor-plugin/plugin.json'])
+  expect(original.format).toBe('portable')
+  expect(original.sourceFormat).toBe('cursor')
+  expect(original.files).toHaveProperty(['plugin.json'])
 })

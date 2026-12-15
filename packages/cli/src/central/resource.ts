@@ -1,13 +1,12 @@
-import {
-  compareVersions,
-  type Candidate,
-  type ComparedCandidate,
-  type PluginFormat,
-  type RepositoryComparison,
-  type Resource,
-  type ResourceKind,
-  type Selection,
+import type {
+  Candidate,
+  ComparedCandidate,
+  PluginFormat,
+  Resource,
+  ResourceKind,
+  Selection,
 } from '@agentweave/protocol'
+import { semanticTreeFingerprint } from '../adapters/canonical-fingerprint.js'
 import {
   object,
   fingerprint,
@@ -19,7 +18,11 @@ import {
   comparableMcpConfig,
   normalizeMcpConfig,
 } from '../adapters/mcp/mcp-format.js'
-import { comparePluginsForRepository } from './plugin-compare.js'
+import {
+  canonicalizeImportedPlugin,
+  pluginsSemanticallyEqual,
+} from './plugin/canonicalize.js'
+import { buildRepositoryComparison } from './plugin-compare.js'
 import { resourceMetadata } from './resource-description.js'
 
 const kinds = ['skill', 'mcp', 'instructions', 'plugin']
@@ -189,6 +192,13 @@ function contentOf({ id, tags, components, ...value }: Resource): unknown {
 }
 
 export function sameContent(left: Resource, right: Resource) {
+  if (left.kind !== right.kind) return false
+  if (left.kind === 'plugin' && right.kind === 'plugin') {
+    return pluginsSemanticallyEqual(left, right)
+  }
+  if (left.kind === 'skill' && right.kind === 'skill') {
+    return semanticTreeFingerprint(left) === semanticTreeFingerprint(right)
+  }
   return JSON.stringify(contentOf(left)) === JSON.stringify(contentOf(right))
 }
 
@@ -225,75 +235,6 @@ export function normalizeCandidates(candidates: Candidate[]): Candidate[] {
   })
 }
 
-function mcpEnvRecord(resource: Resource): Record<string, string> {
-  if (resource.kind !== 'mcp' || !resource.config) return {}
-  const env = resource.config.env
-  if (!env || typeof env !== 'object' || Array.isArray(env)) return {}
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(env as Record<string, unknown>)) {
-    if (typeof v === 'string') out[k] = v
-  }
-  return out
-}
-
-function buildRepositoryComparison(
-  localResource: Resource,
-  localVersion: string | undefined,
-  repoResource: Resource,
-): RepositoryComparison {
-  const repoMeta = resourceMetadata(repoResource)
-  const repoVersion = repoMeta.version
-  let versionRelation: RepositoryComparison['versionRelation'] = 'unknown'
-  const directCmp = compareVersions(localVersion, repoVersion)
-  if (directCmp !== null) {
-    versionRelation =
-      directCmp > 0 ? 'local-newer' : directCmp < 0 ? 'repo-newer' : 'same'
-  }
-
-  let envVersionDifferences: RepositoryComparison['envVersionDifferences']
-  if (localResource.kind === 'mcp' && repoResource.kind === 'mcp') {
-    const localEnv = mcpEnvRecord(localResource)
-    const repoEnv = mcpEnvRecord(repoResource)
-    const keys = [
-      ...new Set([...Object.keys(localEnv), ...Object.keys(repoEnv)]),
-    ].filter((key) => /version/i.test(key) && localEnv[key] !== repoEnv[key])
-    if (keys.length) {
-      envVersionDifferences = keys.map((key) => ({
-        key,
-        ...(localEnv[key] !== undefined && { local: localEnv[key] }),
-        ...(repoEnv[key] !== undefined && { repository: repoEnv[key] }),
-      }))
-      if (versionRelation === 'unknown') {
-        const cmps = envVersionDifferences
-          .map((diff) => compareVersions(diff.local, diff.repository))
-          .filter((cmp): cmp is -1 | 0 | 1 => cmp !== null && cmp !== 0)
-        if (cmps.length > 0 && cmps.every((cmp) => cmp > 0)) {
-          versionRelation = 'local-newer'
-        } else if (cmps.length > 0 && cmps.every((cmp) => cmp < 0)) {
-          versionRelation = 'repo-newer'
-        }
-      }
-    }
-  }
-
-  const pluginDifference =
-    localResource.kind === 'plugin' && repoResource.kind === 'plugin'
-      ? comparePluginsForRepository(
-          localResource,
-          repoResource,
-          sameContent,
-          resourceKey,
-        )
-      : undefined
-
-  return {
-    ...(repoVersion && { version: repoVersion }),
-    versionRelation,
-    ...(envVersionDifferences && { envVersionDifferences }),
-    ...(pluginDifference && { pluginDifference }),
-  }
-}
-
 export function compared(
   candidates: Candidate[],
   resources: Resource[],
@@ -324,7 +265,13 @@ export function compared(
       const meta = resourceMetadata(candidate.resource)
       const repositoryComparison =
         already && status === 'conflict'
-          ? buildRepositoryComparison(candidate.resource, meta.version, already)
+          ? buildRepositoryComparison(
+              candidate.resource,
+              meta.version,
+              already,
+              sameContent,
+              resourceKey,
+            )
           : undefined
       return {
         ...candidate,
@@ -406,7 +353,7 @@ export function importSelected(
   const selected: { id: string; resource: Resource; replace: boolean }[] = []
   for (const choice of selections) {
     const item = resolveCandidateById(candidates, choice?.id)
-    const resource = { ...item.resource }
+    const resource = canonicalizeImportedPlugin({ ...item.resource })
     if (item.targetId)
       resource.tags = [
         ...new Set([...(resource.tags ?? []), item.targetId]),

@@ -1,6 +1,11 @@
 import type { Resource, SyncChange, SyncNotice } from '@agentweave/protocol'
-import { actualPath, fingerprint } from '../files.js'
-import { baselineSlot, localRisk, syncHash } from './ledger/sync-baseline.js'
+import { actualPath, fingerprint, keyOf } from '../files.js'
+import {
+  baselineSlot,
+  legacyPluginHash,
+  localRisk,
+  syncHash,
+} from './ledger/sync-baseline.js'
 import {
   recordChanges,
   type Entry,
@@ -85,7 +90,22 @@ export async function collectSectionChanges({
     const slot = baselineSlot(targetId, kind, id, change.path)
     const item = desired.get(id)
     const central = item ? syncHash(item) : undefined
-    const risk = localRisk(baselines[slot], beforeHash, central)
+    const previousEntry =
+      kind === 'plugin'
+        ? entries.find((e) => keyOf(e.resource) === change.key)
+        : undefined
+    const legacyBefore = previousEntry
+      ? legacyPluginHash(previousEntry.resource)
+      : undefined
+    const legacyCentral =
+      item && kind === 'plugin' ? legacyPluginHash(item) : undefined
+    const risk = localRisk(
+      baselines[slot],
+      beforeHash,
+      central,
+      legacyBefore,
+      legacyCentral,
+    )
     // Exact duplicates can be safely removed even without an earlier baseline.
     const duplicate = notices.find(
       (n) =>

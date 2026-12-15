@@ -1,3 +1,4 @@
+import { isPluginPathVariable, warnPluginData } from '@agentweave/core'
 import type { McpTransport, Resource } from '@agentweave/protocol'
 import { object } from '../files.js'
 import {
@@ -21,6 +22,7 @@ export function encodeServer(
   target: McpTarget,
   previous: unknown = {},
   warnings: string[] = [],
+  plugin?: { rootVariable?: string; detachedOwners?: string[] },
 ): Record<string, unknown> {
   const config = comparableMcpConfig(resource.config)
   const { variant } = target.mcp ?? {}
@@ -84,6 +86,15 @@ export function encodeServer(
       throw new Error('需要一条启动命令或一个服务 URL')
     const src = portableVariable(value)
     return src.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (reference, name) => {
+      if (plugin && isPluginPathVariable(name)) {
+        if (name === 'PLUGIN_DATA') {
+          for (const owner of plugin.detachedOwners ?? []) {
+            warnPluginData(owner, target.name, warnings)
+          }
+          return reference
+        }
+        return plugin.rootVariable ?? reference
+      }
       const format = envFormats[devin ? 'windsurf' : variant]
       if (!format) {
         problems.add(`字段 ${field} 无法转换环境变量引用 ${name}`)

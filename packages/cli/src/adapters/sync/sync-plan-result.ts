@@ -6,6 +6,7 @@ import type {
 } from '@agentweave/protocol'
 import { describeDelivery } from '../plugin/plugin-delivery.js'
 import { runtimeTree } from '../plugin/plugin-runtime.js'
+import { planPluginRulesFallback } from './plugin-rules-fallback.js'
 import { fingerprint, keyOf, pathState, readTree } from '../files.js'
 import type { openComponentLedger } from './ledger/component-ledger.js'
 import type { SharedSkillsLedger } from './ledger/shared-skills-ledger.js'
@@ -106,6 +107,21 @@ export async function finishSyncPlan({
       })
     }
   }
+  const rulesFallbackPaths = syncKinds.includes('plugin')
+    ? await planPluginRulesFallback({
+        target,
+        records: ledger.records,
+        selectedKeys: selective ? selectedKeys : undefined,
+        requestedPlugins,
+        packaged,
+        protectedPlugins,
+        skipped,
+        owners,
+        operations,
+        changes,
+        warnings,
+      })
+    : undefined
   const ledgerWrite = ledger.operation()
   if (ledgerWrite) operations.push(ledgerWrite)
   const sharedLedgerWrite = sharedLedger.operation()
@@ -139,6 +155,7 @@ export async function finishSyncPlan({
       skipped,
       shared: sharedPaths,
       warnings,
+      rulesFallbackPaths,
     }),
   )
   const messages = [...new Set(warnings)]

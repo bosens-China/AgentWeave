@@ -9,6 +9,7 @@ import type {
   createPortablePluginManifest,
   encodeJson,
   extractSkillEntries,
+  readPluginSource,
 } from '@agentweave/core'
 import type {
   ExternalAdapterConfig,
@@ -40,6 +41,7 @@ export type ExternalPluginSnapshot = {
   state?: unknown
 }
 export type ExternalPluginHelpers = {
+  readPluginSource?: typeof readPluginSource
   pathState: (path: string) => Promise<string | null>
   fingerprint: (value: unknown) => string
   readTree: (directory: string) => Promise<Tree>

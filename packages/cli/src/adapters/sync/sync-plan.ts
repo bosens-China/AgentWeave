@@ -6,6 +6,7 @@ import { planNativeDelivery } from '../plugin/native-delivery.js'
 import { openComponentLedger, type Entry } from './ledger/component-ledger.js'
 import { openSharedSkillsLedger } from './ledger/shared-skills-ledger.js'
 import {
+  collectActiveRuntime,
   planSyncComponents,
   installedProviders,
 } from './components/sync-component-plan.js'
@@ -292,12 +293,9 @@ export async function buildSyncPlan({
           allowDelete(entry),
         warnings,
         restore,
+        owners,
       )
-      for (const item of desired.values()) {
-        if (section.skipped?.[keyOf(item)]) continue
-        const root = runtimeOf.get(item)
-        if (root) activeRuntime.add(root)
-      }
+      collectActiveRuntime(desired, section, runtimeOf, activeRuntime)
     } else if (kind === 'instructions') {
       section = planInstructions(
         target,
