@@ -50,12 +50,18 @@ npx @agentweave/install bosens-China/AgentWeave -t codex
 npx @agentweave/install bosens-China/AgentWeave -t codex,cursor
 ```
 
-预览将变更的路径，或从本机卸载：
+预览将变更的路径，或从本机卸载/清理：
 
 ```sh
 npx @agentweave/install bosens-China/AgentWeave --all --dry-run
 npx @agentweave/install uninstall agentweave --all
+npx @agentweave/install cleanup --all --dry-run
+npx @agentweave/install cleanup --all -y
 ```
+
+重复安装时，内容和执行权限一致的插件目录会跳过写入，配置和规则仍会核对。多平台安装会继续处理其他独立目标。如有失败，命令返回非零退出码，`--json` 的 `results` 和 `failures` 分别列出成功与失败项。
+
+如果 Windows 提示无法替换插件目录，先检查写入权限和程序占用情况。原目录保留时，退出占用程序后只需重试失败的平台，例如 `npx @agentweave/install bosens-China/AgentWeave -t antigravity`。若提示回滚未完成，请先保留提示中的备份。
 
 ### 让 AI 接手工作
 

@@ -75,7 +75,11 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
   - **Hooks 工具别名**。`PreToolUse` 和 `PostToolUse` 的 `matcher` 按顶层 `|` 分支识别完整别名，按目标适配器的 `pluginSpec.hookToolAliases` 替换。普通正则分支不变。任一别名未映射，或便携格式无法表达筛选条件时，该处理器对所有工具触发，并提示在脚本中检查 `tool_name`。原生文件覆盖标准配置时，以实际分发的文件为准。
   - **全局规则区块降级（安装器与管理端一致）**：`agentweave.config.ts` 的 `rules?: boolean | { fallbackToInstructions?: boolean }` 默认开启。混合插件在不支持原生插件规则的平台（Codex / Claude Code / Pi）上，无论通过 `@agentweave/install` 安装还是通过 `@agentweave/cli` / Web 中央仓库同步，均会自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入目标全局规则文件（含 `globs` 范围标注，单文件直接写正文，多文件按 `## 文件名.md` 拼接），并在规则移除或插件卸载时自动清理残留区块。纯 `rules` 插件在不支持空包的平台上直接跳过不报错，不单独写入规则区块。
   - 输出多平台成品包、可选 `marketplace.json` 及含声明式安装步骤（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）的 `agentweave-build.json`。
-- `@agentweave/install`（`npx @agentweave/install <repo|dir> [-t AGENT ...] [--all] [--dry-run] [--yes] [--json]` 与 `npx @agentweave/install uninstall <pluginName> [-t AGENT ...] [--all] [--dry-run] [--yes] [--json]`）零运行时依赖，支持安装、升级自动清理过期规则区块，以及按插件名和平台调用对应适配器执行卸载。
+- `@agentweave/install`（`npx @agentweave/install <repo|dir> ...`、`uninstall` 与 `cleanup [-t AGENT ...] [--all] [--dry-run] [--yes] [--json]`）零运行时依赖，支持安装、升级自动清理过期规则区块、按插件名和平台调用对应适配器执行卸载，以及清理已核实的旧插件或临时目录残留。
+
+- 插件写入与卸载同管理端同步共用用户级写入锁。重复安装时，已有目录内的文件内容和执行位全部一致则跳过目录替换；普通目录整树替换遇到宿主子目录句柄占用（`EPERM` / `EBUSY`）时自动回退为可回滚的原地增量文件同步。独立目标安装失败不阻断其他目标，失败结果写入 `failures`，命令以非零状态退出。
+- 写操作完成后会顺手静默清理已核实的残留目录，同时提供 `npx @agentweave/install cleanup`、管理型 CLI `agentweave plugin cleanup` 以及 Web「平台」页清理弹窗进行手动预览与确认清理。
+- 管理端检测到上次分发后的插件内容被外部修改时，默认保留当前平台版本，允许用户重新导入或明确覆盖。独立安装器更新 Pi 注册时，核验同名管理端包的归属并保留注册选项。未核验的目录链接及断链不作为规则残留清理。
 
 ## Web 与管理型 CLI（1:1 对标）
 
