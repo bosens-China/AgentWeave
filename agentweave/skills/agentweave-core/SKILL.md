@@ -1,6 +1,6 @@
 ---
 name: agentweave-core
-description: Author, configure, build, extend, and globally install cross-platform AI coding agent plugins using `@agentweave/core` (`agentweave-core build`, `defineConfig`, `defineAdapter`, `ADAPTER_API_VERSION`) and the standalone zero-dependency installer CLI (`npx @agentweave/install` / `agentweave-install`). Trigger whenever an AI agent or user wants to author a cross-platform plugin repo (`agentweave/`), write `plugin.json` / `mcp.json` / `rules/` / `agents/` / platform overlays, configure `agentweave.config.ts`, write a community platform adapter plugin, build multi-platform packages with `agentweave-build.json`, or install built packages globally via `npx @agentweave/install`.
+description: Author, configure, build, extend, and globally install cross-platform AI coding agent plugins using `@agentweave/core` (`agentweave-core build`, `defineConfig`, `defineAdapter`, `ADAPTER_API_VERSION`) and the standalone zero-dependency installer CLI (`npx @agentweave/install` / `agentweave-install`). Trigger whenever an AI agent or user wants to author a cross-platform plugin repo (`agentweave/`), write `plugin.json` / `mcp.json` / `rules/` / `agents/` / `hooks.json` / platform overlays, configure `agentweave.config.ts`, write a community platform adapter plugin, build multi-platform packages with `agentweave-build.json`, or install built packages globally via `npx @agentweave/install`.
 ---
 
 # AgentWeave Core 插件编写、构建与安装指南（Agent 专用）
@@ -146,14 +146,13 @@ alwaysApply: false
 }
 ```
 
-- 构建时自动编译为 Codex / Claude Code（`hooks/hooks.json`）、Cursor（`hooks/hooks.json`，事件名转为 `sessionStart`/`beforeSubmitPrompt`/`preToolUse`/`postToolUse`/`stop` 并替换为 `${CURSOR_PLUGIN_ROOT}`）与 Antigravity（`hooks.json`，路径转为 `./` 相对路径）；若平台私货目录（如 `.claude/hooks/hooks.json`）存在同名文件，则私货优先覆盖。Pi 保持有限支持，不强行合成声明式 `hooks.json`（如需拦截请放入 `.pi/extensions/`）。
-- 工具事件可用 `@shell`（命令）、`@file`（修改文件）、`@read`（读取）、`@mcp`（MCP 调用）和 `@web`（网络工具）。别名单独占一个顶层分支，如 `@shell|MyCustomTool`。普通正则如 `Bash|Write` 保持原样。只有宿主实际发送的事件才会触发脚本，例如 [Codex 托管的网页搜索](https://learn.chatgpt.com/docs/hooks) 不发送本地工具事件。映射由适配器提供。缺少任一映射或目标格式不支持 `matcher` 时，整个处理器对所有工具触发，请按警告在脚本中检查 `tool_name`。
+- 构建时自动编译为 Codex / Claude Code（`hooks/hooks.json`）、Cursor（`hooks/hooks.json`，事件名转为 `sessionStart`/`beforeSubmitPrompt`/`preToolUse`/`postToolUse`/`stop` 并替换为 `${CURSOR_PLUGIN_ROOT}`）与 Antigravity（`hooks.json`，`UserPromptSubmit` 映射为 `PreInvocation`，路径转为 `./` 相对路径）；若平台私货目录（如 `.claude/hooks/hooks.json`）存在同名文件，则私货优先覆盖。Pi 保持有限支持，不强行合成声明式 `hooks.json`（如需拦截请放入 `.pi/extensions/`）。
+- 工具事件可用 `@shell`（命令）、`@file`（修改文件）、`@read`（读取）、`@mcp`（MCP 调用）和 `@web`（网络工具）。别名单独占一个顶层分支，如 `@shell|MyCustomTool`；普通正则如 `Bash|Write` 保持原样，也可在单条处理器中通过 `options.<targetId>.matcher` 按平台单独覆盖。只有宿主实际发送的事件才会触发脚本，例如 [Codex 托管的网页搜索](https://learn.chatgpt.com/docs/hooks) 不发送本地工具事件。映射由适配器提供，缺少任一映射或目标格式不支持 `matcher` 时，整个处理器对所有工具触发，请按警告在脚本中检查 `tool_name`。
+- 跨平台迁移时，子智能体的多行描述可用 YAML 的 `|` 或 `>`，无法转换的复杂结构保留原文；需要共享的钩子脚本请使用 `${PLUGIN_ROOT}/scripts/...` 并保留执行权限，平台独有事件或复杂匹配条件可放入对应 `.<target>/` 私货目录。
 
 ---
 
 ## 2. 配置与构建（`@agentweave/core`）
-
-跨平台迁移时，子智能体的多行描述可用 YAML 的 `|` 或 `>`。无法转换的复杂结构保留原文。需要共享的钩子脚本请使用 `${PLUGIN_ROOT}/scripts/...` 并保留执行权限。平台专有的匹配条件应放在对应的平台目录中。
 
 ### `agentweave.config.ts`
 
@@ -238,9 +237,11 @@ export default defineAdapter({
     manifestPath: '.myagent-plugin/plugin.json',
     mcpPath: 'mcp.json',
     mcpVariant: 'standard',
+    supportsPluginData: true, // 仅在宿主提供 ${PLUGIN_DATA} 时开启
     supportsAgents: true,
     rulesFormat: 'antigravity',
     hooksFormat: 'portable', // 'none' | 'codex' | 'claude' | 'cursor' | 'antigravity' | 'portable'
+    // 支持 matcher 的格式可声明 hookToolAliases: { shell: 'Run', file: 'Write|Edit' }
   },
   detectCommands: ['myagent'],
   detectPaths: ['~/.myagent'],

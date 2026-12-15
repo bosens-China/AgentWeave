@@ -123,10 +123,9 @@ npx @agentweave/install ./dist -t cursor -t antigravity -y
 - **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为 `.mdc`，支持通用 YAML frontmatter 及旧版 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`；`hooks.json` 自动编译为 `hooks/hooks.json` 并替换为 `${CURSOR_PLUGIN_ROOT}`）。
 - **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；常驻规则合并为 `rules/AGENTS.md`，含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`；`hooks.json` 自动转为分组格式并使用相对 `./` 路径）。
 - **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：有限支持——Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes` 自动登记进 `package.json` 的 `pi` 字段并打包复制到 `~/.pi/agent/agentweave-packages/<pluginName>`、注册 `settings.json`，MCP 自动拆包合并到 `~/.pi/agent/mcp.json`，`rules/*.md` 默认降级写入 `~/.pi/agent/AGENTS.md` 规则区块；不强行合成声明式 `hooks.json` 或子智能体。
+  - 使用管理端同步到 Pi 时，即使插件没有 Skill，也可以只提供 `.pi/extensions/`。扩展若引用 `../scripts/helper.js`，请将依赖放在 `agentweave/scripts/helper.js`。同步后检查本地包中的脚本和 `package.json` 的 `pi.extensions`，再次预览应无变更。
 
 ---
-
-使用管理端同步到 Pi 时，即使插件没有 Skill，也可以只提供 `.pi/extensions/`。扩展若引用 `../scripts/helper.js`，请将依赖放在 `agentweave/scripts/helper.js`。同步后检查本地包中的脚本和 `package.json` 的 `pi.extensions`，再次预览应无变更。
 
 ## 场景 2：Monorepo 多插件仓库与按需安装
 
@@ -375,8 +374,8 @@ export default defineConfig({
 ### 4.6 发布社区适配器 npm 包（兼容 TS 与预编译 JS/MJS）
 
 - **包名规范**：
-  - 官方内置包：`@agentweave/adapter-<name>`（在 `@agentweave/cli` 搜索中标记 `[内置]`）
-  - 社区外部包：`agentweave-adapter-<name>`（在 `@agentweave/cli` 搜索中标记 `[外部]`）
+  - 官方包：`@agentweave/adapter-<name>`（在 `@agentweave/cli` 搜索中标记 `[官方]`）
+  - 社区包：`agentweave-adapter-<name>`（在 `@agentweave/cli` 搜索中标记 `[社区]`）
 - **版本契约与 `package.json` 写法**：
   - 声明 `agentweave.adapterApi: 1` 与 `peerDependencies["@agentweave/core"]`，加载器在执行代码前即校验版本兼容性；
   - 既可直接发布纯 TS（`exports: { ".": "./index.ts" }`），也可发布预编译 ESM（`exports: { ".": { "types": "./dist/index.d.mts", "import": "./dist/index.mjs" } }`）。
@@ -397,7 +396,7 @@ export default defineConfig({
     "adapterApi": 1
   },
   "peerDependencies": {
-    "@agentweave/core": "^0.1.0"
+    "@agentweave/core": "^0.3.0"
   }
 }
 ```
