@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.3.0...core-v0.4.0) (2026-12-15)
+
+
+### Features
+
+* **core,adapters:** 支持跨平台规则、子智能体、Hooks 工具别名和插件数据目录提示 ([b03ec54](https://github.com/bosens-China/AgentWeave/commit/b03ec54acc9a015a3e66af4890e3986d9e449756))
+
 ## [0.3.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.2.1...core-v0.3.0) (2026-12-11)
 
 
