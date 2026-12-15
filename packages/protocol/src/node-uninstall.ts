@@ -26,6 +26,14 @@ export {
   type WindowsBatchExecSpec,
 } from './node-exec.js'
 export { uninstallNativeCliPlugin } from './node-native-uninstall.js'
+export {
+  MAX_TAR_GZ_BYTES,
+  MAX_TAR_GZ_FILES,
+  TAR_BLOCK_SIZE,
+  parseTarGzBuffer,
+  type ParseTarGzOptions,
+  type TarGzEntry,
+} from './node-tar-gz.js'
 
 export function assertSafePluginName(pluginName: string): string {
   const normalized = pluginName.trim()
