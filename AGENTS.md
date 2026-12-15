@@ -26,6 +26,8 @@
 2. `docs/PRD.md`
 3. **仓库 `agentweave/skills/` 下的全部文件**（包括 `agentweave/skills/agentweave-core/SKILL.md`、`agentweave/skills/agentweave-core/references/scenarios.md`、`agentweave/skills/agentweave-cli/SKILL.md`）
 
+- **官方插件提交前缀约定**：`agentweave/` 作为独立发布组件由 `release-please` 管理版本。仅更新 `README.md` / `docs/` 时使用 `docs:`；当 `agentweave/skills/` 同步了新能力或修正错误、需要推进插件版本号时，请单独以 `feat(plugin):` 或 `fix(plugin):` 提交。
+
 ## 5. 大功能推送前走查清单
 
 完成较大改动准备提交推送前，按以下 6 项收口：
