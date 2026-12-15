@@ -25,6 +25,21 @@ export {
   type CrossPlatformExecResult,
   type WindowsBatchExecSpec,
 } from './node-exec.js'
+export { underSyncLock } from './node-plugin-lock.js'
+export {
+  applyPluginCleanup,
+  cleanupVerifiedResidualsQuietly,
+  inspectPluginCleanup,
+  recordPendingCleanup,
+} from './node-cleanup.js'
+export {
+  describeBusyFsError,
+  isBusyFsError,
+  syncDirectoryInPlace,
+  type InPlaceSyncOptions,
+  type InPlaceSyncResult,
+  type SyncFileEntry,
+} from './node-tree-sync.js'
 export { uninstallNativeCliPlugin } from './node-native-uninstall.js'
 export {
   MAX_TAR_GZ_BYTES,

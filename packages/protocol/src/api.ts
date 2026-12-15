@@ -168,9 +168,21 @@ export interface Api {
       cleaned: CleanInstructionFilePreview[]
     }
   }
+  'inspect-plugin-cleanup': {
+    request: { targetIds?: string[]; plugins?: string[] }
+    response: PluginCleanupResult
+  }
+  'apply-plugin-cleanup': {
+    request: { targetIds?: string[]; plugins?: string[]; dryRun?: boolean }
+    response: PluginCleanupResult
+  }
 }
 
-export type PluginInstructionBlockStatus = 'installed' | 'disabled' | 'orphaned'
+export type PluginInstructionBlockStatus =
+  | 'installed'
+  | 'disabled'
+  | 'orphaned'
+  | 'unverified'
 
 export type TargetInstructionPluginBlock = {
   blockId: string
@@ -208,6 +220,35 @@ export type CleanInstructionFilePreview = {
   beforeText: string
   afterText: string
   willDeleteFile: boolean
+}
+
+export type PluginCleanupReason =
+  | 'pi-old-package'
+  | 'pending-record'
+  | 'stale-temp'
+  | 'occupied-empty-dir'
+
+export type PluginCleanupCandidate = {
+  id: string
+  targetId: string
+  targetName: string
+  pluginName: string
+  path: string
+  reason: PluginCleanupReason
+}
+
+export type PluginCleanupOutcomeItem = PluginCleanupCandidate & {
+  status: 'pending' | 'cleaned' | 'busy' | 'skipped'
+  message?: string
+}
+
+export type PluginCleanupResult = {
+  dryRun: boolean
+  items: PluginCleanupOutcomeItem[]
+  cleanedCount: number
+  busyCount: number
+  skippedCount: number
+  warnings?: string[]
 }
 
 export type ApiAction = keyof Api
