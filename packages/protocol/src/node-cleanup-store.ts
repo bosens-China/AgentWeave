@@ -167,9 +167,9 @@ export async function readPiActivePackages(home: string): Promise<{
   }
 }
 
-export async function readManagedPiPackageId(
+export async function readManagedPiPackage(
   dirPath: string,
-): Promise<string | null> {
+): Promise<{ id: string; managedBy?: string } | null> {
   const marker = join(dirPath, '.agentweave-package.json')
   try {
     const info = await lstat(marker)
@@ -178,10 +178,15 @@ export async function readManagedPiPackageId(
       (await readFile(marker, 'utf8')).replace(/^\uFEFF/u, ''),
     ) as {
       id?: unknown
+      managedBy?: unknown
     }
-    return typeof parsed.id === 'string' && parsed.id.trim()
-      ? parsed.id.trim()
-      : null
+    if (typeof parsed.id !== 'string' || !parsed.id.trim()) return null
+    return {
+      id: parsed.id.trim(),
+      ...(typeof parsed.managedBy === 'string' && {
+        managedBy: parsed.managedBy,
+      }),
+    }
   } catch {
     return null
   }

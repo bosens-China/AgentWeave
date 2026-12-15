@@ -1,7 +1,7 @@
 import { recordPendingCleanup } from '@agentweave/protocol/node'
 import type { BuildInstallStep } from '@agentweave/protocol'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { resolveSafeHomePath, resolveSafeSubpath } from './detect.js'
 import { executeUpsertInstructionBlockStep } from './instruction-steps.js'
 import { isRecord, readJsonObjectOrEmpty } from './json.js'
@@ -59,6 +59,17 @@ export async function executeInstallStep(options: {
       'copy-dir.to',
     )
     const snapshot = await readLocalTreeSafe(srcDir)
+    const piDefaultDir = join(home, '.pi/agent/agentweave-packages', pluginName)
+    if (
+      targetId === 'pi' &&
+      relative(destDir, piDefaultDir) === '' &&
+      !Object.hasOwn(snapshot.files, '.agentweave-package.json')
+    ) {
+      snapshot.files['.agentweave-package.json'] = Buffer.from(
+        `${JSON.stringify({ id: pluginName, name: pluginName, managedBy: 'installer' }, null, 2)}\n`,
+        'utf8',
+      )
+    }
     if (dryRun) {
       await assertDestinationNotSymlink(destDir)
       return {

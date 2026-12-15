@@ -77,10 +77,11 @@ export async function readPlugins({
       const info = await lstat(pkgPath)
       if (!info.isDirectory()) continue
       const tree = await helpers.readTree(pkgPath)
-      const isManaged =
+      const hasOwnership =
         dirname(pkgPath) === managedRoot &&
         Object.hasOwn(tree.files, OWNERSHIP_FILE)
-      const marker = isManaged ? decodeJson(tree.files[OWNERSHIP_FILE]) : {}
+      const marker = hasOwnership ? decodeJson(tree.files[OWNERSHIP_FILE]) : {}
+      const isManaged = hasOwnership && marker.managedBy !== 'installer'
       const id = typeof marker.id === 'string' ? marker.id : basename(pkgPath)
       const name = typeof marker.name === 'string' ? marker.name : id
       const skills = extractSkillComponents(tree)

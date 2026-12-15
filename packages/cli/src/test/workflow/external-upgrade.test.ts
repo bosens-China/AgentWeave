@@ -256,3 +256,78 @@ it('defers occupied old Pi package deletion on upgrade and protects Pi symlink i
     expect.objectContaining({ pluginName: 'linked-kit', status: 'unverified' }),
   )
 })
+
+it('preserves un-imported installer Pi packages on full sync and cleans them up once replaced by managed sync', async () => {
+  const { home, service } = await fixture()
+  const installerPkg = join(home, '.pi/agent/agentweave-packages/solo-kit')
+  await mkdir(join(installerPkg, 'skills/hello'), { recursive: true })
+  await writeFile(
+    join(installerPkg, 'package.json'),
+    JSON.stringify({ name: 'solo-kit', pi: { skills: ['./skills'] } }),
+  )
+  await writeFile(
+    join(installerPkg, 'skills/hello/SKILL.md'),
+    '---\nname: hello\ndescription: Hello\n---\ninstaller-v1',
+  )
+  await writeFile(
+    join(installerPkg, '.agentweave-package.json'),
+    JSON.stringify({ id: 'solo-kit', name: 'solo-kit', managedBy: 'installer' }),
+  )
+  await mkdir(join(home, '.pi/agent'), { recursive: true })
+  await writeFile(
+    join(home, '.pi/agent/settings.json'),
+    JSON.stringify({ packages: [installerPkg] }),
+  )
+
+  // 1. Full reconcile sync without solo-kit in central repo MUST NOT uninstall solo-kit
+  const fullPreview = await service.run('preview-sync', {
+    targetId: 'pi',
+    kinds: ['plugin'],
+  })
+  expect(fullPreview.changes).toEqual([])
+  await service.run('apply-sync', {
+    targetId: 'pi',
+    kinds: ['plugin'],
+    revision: fullPreview.revision,
+  })
+  expect((await lstat(installerPkg)).isDirectory()).toBe(true)
+
+  // 2. Central repo adds solo-kit v2 -> protected by default, and once preferred, replaces & cleans old installer dir
+  const v2 = pluginFromFiles({
+    'plugin.json': Buffer.from('{"name":"solo-kit","version":"0.2.0"}').toString(
+      'base64',
+    ),
+    'skills/hello/SKILL.md': Buffer.from(
+      '---\nname: hello\ndescription: Hello\n---\ncentral-v2',
+    ).toString('base64'),
+  })!
+  await service.run('save-resource', { resource: v2 })
+
+  const protectedPreview = await service.run('preview-sync', {
+    targetId: 'pi',
+    kinds: ['plugin'],
+    keys: ['plugin:solo-kit'],
+  })
+  expect(protectedPreview.choices).toContain('plugin:solo-kit')
+  expect(protectedPreview.changes).toEqual([])
+
+  const adoptPreview = await service.run('preview-sync', {
+    targetId: 'pi',
+    kinds: ['plugin'],
+    keys: ['plugin:solo-kit'],
+    preferComponents: ['plugin:solo-kit'],
+  })
+  await service.run('apply-sync', {
+    targetId: 'pi',
+    kinds: ['plugin'],
+    keys: ['plugin:solo-kit'],
+    preferComponents: ['plugin:solo-kit'],
+    revision: adoptPreview.revision,
+  })
+  const settingsAfter = JSON.parse(
+    await readFile(join(home, '.pi/agent/settings.json'), 'utf8'),
+  )
+  expect(settingsAfter.packages).toHaveLength(1)
+  expect(settingsAfter.packages[0]).not.toBe(installerPkg)
+  await expect(lstat(installerPkg)).rejects.toThrow()
+})

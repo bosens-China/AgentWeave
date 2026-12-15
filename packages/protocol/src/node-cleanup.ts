@@ -13,7 +13,7 @@ import {
   isEmptyRealDirectory,
   isRealDirectory,
   pathKey,
-  readManagedPiPackageId,
+  readManagedPiPackage,
   readPendingEntries,
   readPiActivePackages,
   recordPendingCleanup,
@@ -53,9 +53,13 @@ export async function inspectPluginCleanup(options: {
         const fullPath = resolve(join(piPackagesDir, entry.name))
         if (piActive.paths.has(pathKey(fullPath))) continue
         const match = /^(.+)-([a-f0-9]{16})$/u.exec(entry.name)
-        if (!match) continue
-        const pluginId = await readManagedPiPackageId(fullPath)
-        if (!pluginId || pluginId !== match[1]) continue
+        const marker = await readManagedPiPackage(fullPath)
+        if (!marker) continue
+        const matched = match
+          ? marker.id === match[1]
+          : marker.managedBy === 'installer' && marker.id === entry.name
+        if (!matched) continue
+        const pluginId = marker.id
         if (pluginFilter && !pluginFilter.has(pluginId)) continue
         found.set(pathKey(fullPath), {
           id: candidateId('pi', fullPath),
