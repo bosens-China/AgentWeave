@@ -57,8 +57,18 @@ export const claudeAdapter = definePlatformAdapter({
       mcpPath: '.mcp.json',
       mcpVariant: 'claude',
       rootVariable: '${CLAUDE_PLUGIN_ROOT}',
+      // Claude exposes CLAUDE_PLUGIN_DATA, not the portable PLUGIN_DATA name.
+      supportsPluginData: false,
       supportsAgents: true,
       rulesFormat: 'none',
+      hooksFormat: 'claude',
+      hookToolAliases: {
+        shell: 'Bash',
+        file: 'Write|Edit|MultiEdit',
+        read: 'Read',
+        mcp: 'mcp__.*',
+        web: 'WebFetch|WebSearch',
+      },
     },
     buildMarketplace(ctx): Record<string, string> {
       if (!ctx.sources.length) return {}

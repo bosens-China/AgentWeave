@@ -163,6 +163,7 @@ export async function compileForAdapter(
         mcpVariant: 'standard',
         supportsAgents: true,
         rulesFormat: 'none',
+        hooksFormat: 'none',
         ...('privateDir' in plugin && plugin.privateDir
           ? { privateDir: plugin.privateDir }
           : {}),

@@ -30,6 +30,7 @@ export const AGENTWEAVE_CONFIG_FILES = [
   'agentweave.config.mts',
   'agentweave.config.mjs',
   'agentweave.config.js',
+  'agentweave.config.json',
 ] as const
 
 export const BUILTIN_TARGET_IDS = [
@@ -47,6 +48,7 @@ export const FIXED_SOURCE_PATHS = {
   mcp: 'mcp.json',
   agents: 'agents',
   rules: 'rules',
+  hooks: 'hooks.json',
 } as const
 
 export const DEFAULT_SOURCE_CONFIG: ResolvedSourceConfig = {

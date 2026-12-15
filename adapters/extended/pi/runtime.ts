@@ -10,6 +10,7 @@ import {
   extractSkillComponents,
   sourceOf,
   stripOwnership,
+  type ReadPiSource,
   type PiEntry,
   type PiSnapshotState,
   type PluginResource,
@@ -134,6 +135,7 @@ export async function planPlugins({
   helpers: {
     pathState: (p: string) => Promise<string | null>
     fingerprint: (v: unknown) => string
+    readPluginSource?: ReadPiSource
   }
 }) {
   const { settings, settingsPath, expected, packages } = snapshot.state
@@ -178,11 +180,11 @@ export async function planPlugins({
     const current = snapshot.entries.find(
       (entry) => entry.resource.id.toLowerCase() === resource.id.toLowerCase(),
     )
-    const built = buildPiPackageTree(resource)
+    const built = buildPiPackageTree(resource, helpers.readPluginSource)
     if (!built) {
       if (current?.managed) uninstall(current)
       warnings.push(
-        `${resource.name} → Pi：插件不含 Skill，跳过 Pi 本地包并由拆包补发其余组件`,
+        `${resource.name} → Pi：插件不含 Skill 或 Pi 扩展，跳过本地包，单独分发其余组件`,
       )
       continue
     }

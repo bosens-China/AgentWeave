@@ -1,4 +1,5 @@
 import { posix } from 'node:path'
+import { readMcpEntriesFromDoc } from './mcp-extract.js'
 import type {
   CoreTree,
   PluginMcpEntry,
@@ -10,14 +11,29 @@ export {
   cleanRuleBodyForPlainTarget,
   extractCursorRuleDirective,
   formatCursorRuleDirective,
+  formatPortableRuleFrontmatter,
   formatRulesForInstructionBlock,
+  parsePortableRuleFrontmatter,
   splitFrontmatter,
   stripFrontmatter,
   stripPlatformRuleDirectives,
+  toAntigravityRule,
   toCursorAlwaysApplyMdc,
   toCursorRuleMdc,
+  type AntigravityCompiledRule,
   type CursorRuleDirective,
+  type PortableRuleMeta,
 } from './rule-directives.js'
+export {
+  compileAgentForTarget,
+  normalizeAgentToCanonical,
+  parseAgentFrontmatter,
+} from './agent-directives.js'
+export { compileHooksForTarget, parseStandardHooks } from './hooks.js'
+export {
+  extractNativeHooksToStandard,
+  extractReferencedPluginPaths,
+} from './hooks-extract.js'
 
 export const RESERVED_DOT_DIRS = new Set([
   '.git',
@@ -240,74 +256,17 @@ export function collectSkillsFromDir(
   return entries
 }
 
-function normalizeRootVarsDeep(
-  value: unknown,
-  fromVars: string[],
-  toVar: string,
-): unknown {
-  if (typeof value === 'string') {
-    let result = value
-    for (const variable of fromVars) {
-      if (variable && variable !== toVar) {
-        result = result.split(variable).join(toVar)
-      }
-    }
-    return result
-  }
-  if (Array.isArray(value)) {
-    return value.map((item) => normalizeRootVarsDeep(item, fromVars, toVar))
-  }
-  if (isRecord(value)) {
-    const next: Record<string, unknown> = {}
-    for (const [key, entry] of Object.entries(value)) {
-      next[key] = normalizeRootVarsDeep(entry, fromVars, toVar)
-    }
-    return next
-  }
-  return value
-}
-
-function normalizeCanonicalMcpServer(
-  raw: Record<string, unknown>,
-  extraRootVars: string[] = [],
-): Record<string, unknown> {
-  const vars = ['${CLAUDE_PLUGIN_ROOT}', '${PLUGIN_ROOT}', ...extraRootVars]
-  const normalized = normalizeRootVarsDeep(
-    raw,
-    vars,
-    '${PLUGIN_ROOT}',
-  ) as Record<string, unknown>
-  if (
-    typeof normalized.serverUrl === 'string' &&
-    typeof normalized.url !== 'string'
-  ) {
-    const { serverUrl, ...rest } = normalized
-    return { ...rest, url: serverUrl }
-  }
-  return normalized
-}
-
 export function readMcpEntries(
   files: Record<string, string>,
   mcpPath: string,
   extraRootVars: string[] = [],
+  sourcePlatform?: string,
 ): PluginMcpEntry[] {
-  const doc = readJsonFile(files, mcpPath)
-  if (!doc) return []
-  const rawServers = isRecord(doc.mcpServers)
-    ? doc.mcpServers
-    : isRecord(doc.mcp_servers)
-      ? doc.mcp_servers
-      : doc
-  const entries: PluginMcpEntry[] = []
-  for (const [id, value] of Object.entries(rawServers)) {
-    if (id === '$schema' || !isRecord(value)) continue
-    entries.push({
-      id,
-      config: normalizeCanonicalMcpServer(value, extraRootVars),
-    })
-  }
-  return entries
+  return readMcpEntriesFromDoc(
+    readJsonFile(files, mcpPath),
+    extraRootVars,
+    sourcePlatform,
+  )
 }
 
 export function collectMarkdownDir(

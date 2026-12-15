@@ -64,8 +64,8 @@ describe('convention directory contract, Cursor comment directives, rules fallba
         ),
         'rules/sub/nested.md': encodeBase64('Nested rule.\n'),
         'rules/notes.txt': encodeBase64('Plain text.\n'),
-        'rules/yaml-scoped.md': encodeBase64(
-          '---\ndescription: Scoped\nglobs: "**/*.ts"\nalwaysApply: false\n---\nTS only.\n',
+        'rules/invalid-flag.md': encodeBase64(
+          '---\ndescription: Bad flag\nalwaysApply: maybe\n---\nInvalid alwaysApply value.\n',
         ),
         'README.md': encodeBase64('# Strict Kit\n'),
       },
@@ -87,7 +87,7 @@ describe('convention directory contract, Cursor comment directives, rules fallba
       source.warnings?.some((w) => w.includes('rules/cursor-only.mdc')),
     ).toBe(true)
     expect(
-      source.warnings?.some((w) => w.includes('rules/yaml-scoped.md')),
+      source.warnings?.some((w) => w.includes('rules/invalid-flag.md')),
     ).toBe(true)
 
     const codex = compilePlugin(source, BUILTIN_COMPILE_SPECS.codex)

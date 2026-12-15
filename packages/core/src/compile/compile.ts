@@ -1,10 +1,13 @@
+import { checkPluginData } from './plugin-data.js'
 import { deepMergeRecords } from '../adapter.js'
 import { encodeStandardMcpForVariant } from '../mcp.js'
 import {
-  cleanRuleBodyForPlainTarget,
+  compileAgentForTarget,
+  compileHooksForTarget,
   decodeBase64,
   encodeBase64,
   encodeJson,
+  toAntigravityRule,
   toCursorRuleMdc,
 } from '../source/source.js'
 import type {
@@ -195,11 +198,13 @@ export function compilePlugin(
     files[target.mcpPath] = encodeJson(mcpDoc)
   }
 
-  // 3. Agents (subagents)
+  // 3. Agents (subagents with cross-platform frontmatter translation)
   if (source.agents.length) {
     if (target.supportsAgents) {
       for (const agent of source.agents) {
-        files[`agents/${agent.filename}`] = encodeBase64(agent.content)
+        files[`agents/${agent.filename}`] = encodeBase64(
+          compileAgentForTarget(agent, target.id),
+        )
       }
     } else {
       warnings.push(
@@ -208,7 +213,7 @@ export function compilePlugin(
     }
   }
 
-  // 4. Rules (always-apply rules + Cursor directive support)
+  // 4. Rules (portable always-on + conditional frontmatter + legacy Cursor directive)
   if (source.rules.length) {
     if (target.rulesFormat === 'cursor-mdc') {
       for (const rule of source.rules) {
@@ -217,12 +222,19 @@ export function compilePlugin(
         )
       }
     } else if (target.rulesFormat === 'antigravity') {
-      const merged = source.rules
-        .map((rule) => cleanRuleBodyForPlainTarget(rule.content))
-        .filter(Boolean)
-        .join('\n\n')
-      if (merged) {
-        files['rules/AGENTS.md'] = encodeBase64(`${merged}\n`)
+      const alwaysOnBodies: string[] = []
+      for (const rule of source.rules) {
+        const compiledRule = toAntigravityRule(rule.content, rule.id)
+        if (compiledRule.kind === 'named') {
+          files[compiledRule.filename] = encodeBase64(compiledRule.content)
+        } else if (compiledRule.body) {
+          alwaysOnBodies.push(compiledRule.body)
+        }
+      }
+      if (alwaysOnBodies.length) {
+        files['rules/AGENTS.md'] = encodeBase64(
+          `${alwaysOnBodies.join('\n\n')}\n`,
+        )
       }
     } else if (!source.config.rules.fallbackToInstructions) {
       warnings.push(
@@ -232,6 +244,22 @@ export function compilePlugin(
       warnings.push(
         `${source.meta.name} → ${target.name}：该平台不支持插件级规则，插件包不含 rules（${source.rules.map((r) => r.filename).join('、')}），将在安装时写入全局规则区块`,
       )
+    }
+  }
+
+  // 4.5. Portable runtime lifecycle hooks (`hooks.json`)
+  const hookWarnings: string[] = []
+  let compiledHooksPath: string | undefined
+  if (source.hooks && Object.keys(source.hooks.hooks).length) {
+    const compiledHooks = compileHooksForTarget(
+      source.hooks,
+      target,
+      source.meta.name,
+      hookWarnings,
+    )
+    if (compiledHooks) {
+      files[compiledHooks.path] = encodeBase64(compiledHooks.content)
+      compiledHooksPath = compiledHooks.path
     }
   }
 
@@ -278,7 +306,7 @@ export function compilePlugin(
         `${source.meta.name} 含有 ${target.name} 原生 hooks，启用后会由 ${target.name} 执行`,
       )
     }
-  } else {
+  } else if (!compiledHooksPath) {
     const otherHookPlatforms = Object.entries(source.platforms)
       .filter(([id, tree]) => id !== target.id && containsHooks(tree))
       .map(([id]) => id)
@@ -288,6 +316,14 @@ export function compilePlugin(
       )
     }
   }
+
+  if (
+    !compiledHooksPath ||
+    !Object.hasOwn(platformOverlay?.files ?? {}, compiledHooksPath)
+  ) {
+    warnings.push(...hookWarnings)
+  }
+  checkPluginData({ files }, target, source.meta.name, warnings)
 
   const nonManifestCount = Object.keys(files).filter(
     (path) => path !== target.manifestPath,

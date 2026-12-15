@@ -3,11 +3,13 @@ import type {
   CopyRule,
   ExcludeRule,
   ExternalMcpVariant,
+  ExternalPluginHooksFormat,
   ExternalPluginRulesFormat,
   ExternalPluginSpec,
   MarketplaceConfig,
   MarketplaceOptions,
   RulesConfig,
+  StandardHooksConfig,
 } from '@agentweave/protocol'
 import type {
   AdapterBuildContext,
@@ -88,8 +90,12 @@ export type TargetCompileSpec = {
   mcpSchema?: string
   mcpVariant: ExternalMcpVariant
   rootVariable?: string
+  supportsPluginData?: boolean
   supportsAgents: boolean
   rulesFormat: ExternalPluginRulesFormat
+  hooksFormat: ExternalPluginHooksFormat
+  hooksPath?: string
+  hookToolAliases?: Record<string, string>
   allowedManifestFields?: string[]
   portableMcpTypes?: boolean
   privateDir?: string
@@ -195,6 +201,8 @@ export type PluginSource = {
   mcps: PluginMcpEntry[]
   agents: PluginAgentEntry[]
   rules: PluginRuleEntry[]
+  /** Portable runtime lifecycle hooks parsed from `hooks.json` */
+  hooks?: StandardHooksConfig
   /** Platform-specific files (including hooks & platform-only files), keyed by targetId */
   platforms: Record<string, CoreTree>
   /** Shared non-dot plugin assets/scripts (e.g. bin/, scripts/, assets/, README.md) */

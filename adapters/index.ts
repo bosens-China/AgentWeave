@@ -1,11 +1,11 @@
 import type { PlatformAdapter } from '@agentweave/protocol'
 import antigravityAdapter, {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
-} from './antigravity/index.js'
-import claudeAdapter from './claude/index.js'
-import codexAdapter from './codex/index.js'
-import cursorAdapter from './cursor/index.js'
-import piAdapter from './pi/index.js'
+} from './builtin/antigravity/index.js'
+import claudeAdapter from './builtin/claude/index.js'
+import codexAdapter from './builtin/codex/index.js'
+import cursorAdapter from './builtin/cursor/index.js'
+import piAdapter from './extended/pi/index.js'
 
 export {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
@@ -17,16 +17,30 @@ export {
 }
 
 /**
- * Single source of truth for all official AgentWeave platform adapters.
- * Adding a new platform requires only creating `adapters/<id>/index.ts`
- * and registering it in this list.
+ * Core built-in platforms included in default build targets (`adapters/builtin/`).
  */
-export const PLATFORM_ADAPTERS: readonly PlatformAdapter[] = [
+export const BUILTIN_PLATFORM_ADAPTERS: readonly PlatformAdapter[] = [
   codexAdapter,
   claudeAdapter,
   cursorAdapter,
   antigravityAdapter,
+]
+
+/**
+ * Official extended / limited-support platforms (`adapters/extended/`).
+ */
+export const EXTENDED_PLATFORM_ADAPTERS: readonly PlatformAdapter[] = [
   piAdapter,
+]
+
+/**
+ * Single source of truth for all official AgentWeave platform adapters.
+ * Core platforms live in `adapters/builtin/<id>/index.ts`;
+ * official extended platforms live in `adapters/extended/<id>/index.ts`.
+ */
+export const PLATFORM_ADAPTERS: readonly PlatformAdapter[] = [
+  ...BUILTIN_PLATFORM_ADAPTERS,
+  ...EXTENDED_PLATFORM_ADAPTERS,
 ]
 
 export const PLATFORM_ADAPTER_MAP: Readonly<Record<string, PlatformAdapter>> =

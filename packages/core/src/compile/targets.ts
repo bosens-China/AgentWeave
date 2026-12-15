@@ -11,6 +11,48 @@ import type { TargetCompileSpec } from '../types.js'
 
 export { ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS }
 
+export function pluginRuntimeSpec(input: {
+  supportsPluginData?: unknown
+  hookToolAliases?: unknown
+}): Pick<ExternalPluginSpec, 'supportsPluginData' | 'hookToolAliases'> {
+  const { supportsPluginData, hookToolAliases } = input
+  if (
+    supportsPluginData !== undefined &&
+    typeof supportsPluginData !== 'boolean'
+  ) {
+    throw new Error('pluginSpec.supportsPluginData 必须是布尔值')
+  }
+  const spec: Pick<
+    ExternalPluginSpec,
+    'supportsPluginData' | 'hookToolAliases'
+  > = {}
+  if (supportsPluginData !== undefined)
+    spec.supportsPluginData = supportsPluginData
+  if (hookToolAliases !== undefined) {
+    if (
+      !hookToolAliases ||
+      typeof hookToolAliases !== 'object' ||
+      Array.isArray(hookToolAliases)
+    ) {
+      throw new Error('pluginSpec.hookToolAliases 必须是工具别名映射对象')
+    }
+    spec.hookToolAliases = {}
+    for (const [name, pattern] of Object.entries(hookToolAliases)) {
+      if (
+        !/^[a-zA-Z][\w-]*$/.test(name) ||
+        typeof pattern !== 'string' ||
+        !pattern.trim()
+      ) {
+        throw new Error(
+          'pluginSpec.hookToolAliases 需要不带 @ 的别名和非空工具名正则',
+        )
+      }
+      spec.hookToolAliases[name] = pattern
+    }
+  }
+  return spec
+}
+
 export function compileSpecFromExternal(input: {
   id: string
   name: string
@@ -27,8 +69,11 @@ export function compileSpecFromExternal(input: {
     ...(spec.mcpSchema && { mcpSchema: spec.mcpSchema }),
     mcpVariant: spec.mcpVariant ?? 'standard',
     rootVariable: spec.rootVariable,
+    ...pluginRuntimeSpec(spec),
     supportsAgents: spec.supportsAgents ?? true,
     rulesFormat: spec.rulesFormat ?? 'none',
+    hooksFormat: spec.hooksFormat ?? 'none',
+    ...(spec.hooksPath && { hooksPath: spec.hooksPath }),
     allowedManifestFields: spec.allowedManifestFields,
     ...(spec.portableMcpTypes !== undefined && {
       portableMcpTypes: spec.portableMcpTypes,

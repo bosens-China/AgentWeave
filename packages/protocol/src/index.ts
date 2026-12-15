@@ -7,6 +7,7 @@ import type {
 } from './adapter.js'
 
 export * from './mcp.js'
+export * from './hooks.js'
 export * from './adapter.js'
 export * from './build-manifest.js'
 export * from './instruction-block.js'

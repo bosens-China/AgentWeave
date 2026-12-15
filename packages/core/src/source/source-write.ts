@@ -24,6 +24,10 @@ export function serializePluginSource(source: PluginSource): CoreTree {
   }
   files[FIXED_SOURCE_PATHS.manifest] = encodeJson(manifest)
 
+  if (!source.config.rules.fallbackToInstructions) {
+    files['agentweave.config.json'] = encodeJson({ rules: false })
+  }
+
   for (const skill of source.skills) {
     const prefix = `${FIXED_SOURCE_PATHS.skills}/${skill.id}/`
     for (const [rel, data] of Object.entries(skill.files)) {
@@ -52,6 +56,10 @@ export function serializePluginSource(source: PluginSource): CoreTree {
     files[`${FIXED_SOURCE_PATHS.rules}/${rule.filename}`] = encodeBase64(
       rule.content,
     )
+  }
+
+  if (source.hooks && Object.keys(source.hooks.hooks).length) {
+    files[FIXED_SOURCE_PATHS.hooks] = encodeJson(source.hooks)
   }
 
   for (const [targetId, extra] of Object.entries(source.platforms)) {

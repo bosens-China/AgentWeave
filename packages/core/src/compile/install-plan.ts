@@ -4,6 +4,7 @@ import {
   type BuildTargetInstallPlan,
   type ExternalMcpVariant,
 } from '@agentweave/protocol'
+import { warnPluginData } from './plugin-data.js'
 import type { UnifiedAdapter } from '../adapter.js'
 import { resolveOfficialAdapter } from '../adapters/registry.js'
 import { encodeStandardMcpForVariant } from '../mcp.js'
@@ -31,6 +32,9 @@ export function buildEncodedMcpEntries(
         `${source.meta.name} / MCP ${server.id} → ${targetId}：${msg}`,
       )
     }
+  }
+  if (JSON.stringify(entries).includes('${PLUGIN_DATA}')) {
+    warnPluginData(source.meta.name, targetId, warnings)
   }
   return entries
 }

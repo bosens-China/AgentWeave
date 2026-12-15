@@ -2,6 +2,7 @@ import type {
   BuildInstallStep,
   BuildTargetInstallPlan,
 } from './build-manifest.js'
+import type { StandardHooksConfig } from './hooks.js'
 
 export const ADAPTER_API_VERSION = 1 as const
 export const SUPPORTED_ADAPTER_API_VERSIONS = [1] as const
@@ -32,6 +33,14 @@ export type PluginSupport = 'full' | 'partial' | 'none'
 
 export type ExternalPluginRulesFormat = 'none' | 'antigravity' | 'cursor-mdc'
 
+export type ExternalPluginHooksFormat =
+  | 'none'
+  | 'codex'
+  | 'claude'
+  | 'cursor'
+  | 'antigravity'
+  | 'portable'
+
 export type ExternalPluginSpec = {
   installDir: string
   manifestPath?: string
@@ -40,8 +49,14 @@ export type ExternalPluginSpec = {
   mcpSchema?: string
   mcpVariant?: ExternalMcpVariant
   rootVariable?: string
+  /** Host supplies `${PLUGIN_DATA}` at runtime. */
+  supportsPluginData?: boolean
   supportsAgents?: boolean
   rulesFormat?: ExternalPluginRulesFormat
+  hooksFormat?: ExternalPluginHooksFormat
+  hooksPath?: string
+  /** Bare alias names mapped to native tool-name regexes, e.g. { shell: 'Bash' }. */
+  hookToolAliases?: Record<string, string>
   allowedManifestFields?: string[]
   portableMcpTypes?: boolean
   privateDir?: string
@@ -204,6 +219,7 @@ export type AdapterPluginSourceLike = {
     filename: string
     content: string
   }>
+  hooks?: StandardHooksConfig
   platforms: Record<string, AdapterTree>
   assets?: AdapterTree
   runtimeFiles?: AdapterTree

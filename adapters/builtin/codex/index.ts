@@ -58,8 +58,17 @@ export const codexAdapter = definePlatformAdapter({
       mcpSchema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
       mcpVariant: 'codex',
       rootVariable: '${PLUGIN_ROOT}',
+      supportsPluginData: true,
       supportsAgents: true,
       rulesFormat: 'none',
+      hooksFormat: 'codex',
+      hookToolAliases: {
+        shell: 'Bash',
+        file: 'apply_patch|Write|Edit|MultiEdit',
+        read: 'Read',
+        mcp: 'mcp__.*',
+        // Hosted web searches do not emit local tool events.
+      },
       portableMcpTypes: true,
     },
     buildMarketplace(ctx): Record<string, string> {

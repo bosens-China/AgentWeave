@@ -63,8 +63,17 @@ export const cursorAdapter = definePlatformAdapter({
       manifestPath: '.cursor-plugin/plugin.json',
       mcpPath: '.mcp.json',
       mcpVariant: 'cursor',
+      rootVariable: '${CURSOR_PLUGIN_ROOT}',
+      supportsPluginData: false,
       supportsAgents: true,
       rulesFormat: 'cursor-mdc',
+      hooksFormat: 'cursor',
+      hookToolAliases: {
+        shell: 'Shell|Bash',
+        file: 'Write|Edit|StrReplace|Delete',
+        read: 'Read',
+        mcp: 'MCP:.*|mcp__.*',
+      },
     },
     buildMarketplace(ctx): Record<string, string> {
       if (!ctx.sources.length) return {}

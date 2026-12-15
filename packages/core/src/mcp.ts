@@ -56,24 +56,31 @@ export function toPortableEnvSyntax(text: string): string {
   )
 }
 
+const PLUGIN_PATH_VARS = new Set([
+  'PLUGIN_ROOT',
+  'CLAUDE_PLUGIN_ROOT',
+  'CURSOR_PLUGIN_ROOT',
+  'PLUGIN_DATA',
+])
+
+export function isPluginPathVariable(name: string): boolean {
+  return PLUGIN_PATH_VARS.has(name)
+}
+
 function formatEnvSyntax(text: string, variant: ExternalMcpVariant): string {
   const portable = toPortableEnvSyntax(text)
   if (variant === 'cursor') {
     return portable.replace(
       /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
       (_, name: string) =>
-        name === 'PLUGIN_ROOT' || name === 'CLAUDE_PLUGIN_ROOT'
-          ? `\${${name}}`
-          : `\${env:${name}}`,
+        PLUGIN_PATH_VARS.has(name) ? `\${${name}}` : `\${env:${name}}`,
     )
   }
   if (variant === 'opencode') {
     return portable.replace(
       /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
       (_, name: string) =>
-        name === 'PLUGIN_ROOT' || name === 'CLAUDE_PLUGIN_ROOT'
-          ? `\${${name}}`
-          : `{env:${name}}`,
+        PLUGIN_PATH_VARS.has(name) ? `\${${name}}` : `{env:${name}}`,
     )
   }
   return portable
@@ -85,6 +92,7 @@ function replaceRootVarDeep(value: unknown, rootVar?: string): unknown {
     return value
       .replaceAll('${PLUGIN_ROOT}', rootVar)
       .replaceAll('${CLAUDE_PLUGIN_ROOT}', rootVar)
+      .replaceAll('${CURSOR_PLUGIN_ROOT}', rootVar)
   }
   if (Array.isArray(value)) {
     return value.map((item) => replaceRootVarDeep(item, rootVar))

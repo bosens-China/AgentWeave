@@ -222,7 +222,8 @@ describe('@agentweave/core', () => {
     }
     const cursorExtracted = extractPluginSource(cursorNative, 'cursor')
     expect(cursorExtracted.rules.map((r) => r.id)).toEqual(['global', 'scoped'])
-    expect(cursorExtracted.rules[1].content).toContain('<!-- agentweave:cursor')
+    expect(cursorExtracted.rules[1].content).toContain('---')
+    expect(cursorExtracted.rules[1].content).toContain('description: "Scoped"')
     expect(cursorExtracted.rules[1].content).toContain('globs: "*.py"')
     expect(cursorExtracted.rules[1].content).toContain('alwaysApply: false')
     expect(

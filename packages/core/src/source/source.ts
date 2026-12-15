@@ -11,11 +11,22 @@ export {
   extractCursorRuleDirective,
   stripPlatformRuleDirectives,
   formatCursorRuleDirective,
+  formatPortableRuleFrontmatter,
+  parsePortableRuleFrontmatter,
   cleanRuleBodyForPlainTarget,
   formatRulesForInstructionBlock,
+  toAntigravityRule,
   toCursorRuleMdc,
   toCursorAlwaysApplyMdc,
+  compileAgentForTarget,
+  normalizeAgentToCanonical,
+  parseAgentFrontmatter,
+  parseStandardHooks,
+  compileHooksForTarget,
+  extractNativeHooksToStandard,
+  type AntigravityCompiledRule,
   type CursorRuleDirective,
+  type PortableRuleMeta,
 } from './source-common.js'
 export { readPluginSource, extractPluginSource } from './source-read.js'
 export { serializePluginSource } from './source-write.js'

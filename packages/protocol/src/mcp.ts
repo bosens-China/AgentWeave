@@ -17,6 +17,7 @@ export type StandardMcpServer = {
   bearerTokenEnvVar?: string
   type?: McpTransport
   enabled?: boolean
+  variables?: unknown
   options?: Record<string, Record<string, unknown>>
 }
 

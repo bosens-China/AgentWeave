@@ -6,6 +6,16 @@ export type CursorRuleDirective = {
   alwaysApply?: boolean
 }
 
+export type PortableRuleMeta = {
+  description?: string
+  globs?: string
+  alwaysApply?: boolean
+}
+
+export type AntigravityCompiledRule =
+  | { kind: 'always-on'; body: string }
+  | { kind: 'named'; filename: string; content: string }
+
 const CURSOR_DIRECTIVE_RE =
   /[ \t]*<!--\s*agentweave:cursor(?:\s+([\s\S]*?))?\s*-->[ \t]*(?:\r?\n)?/gu
 
@@ -115,6 +125,38 @@ export function formatCursorRuleDirective(
   return lines.join('\n')
 }
 
+export function formatPortableRuleFrontmatter(
+  meta: PortableRuleMeta,
+  body: string,
+): string {
+  const lines = ['---']
+  if (meta.description) {
+    lines.push(`description: ${JSON.stringify(meta.description)}`)
+  }
+  if (meta.globs) {
+    lines.push(`globs: ${JSON.stringify(meta.globs)}`)
+  }
+  if (meta.alwaysApply !== undefined) {
+    lines.push(`alwaysApply: ${meta.alwaysApply}`)
+  }
+  lines.push('---')
+  const trimmedBody = body.trim()
+  return trimmedBody
+    ? `${lines.join('\n')}\n\n${trimmedBody}\n`
+    : `${lines.join('\n')}\n`
+}
+
+export function parsePortableRuleFrontmatter(
+  frontmatter: Record<string, string>,
+): PortableRuleMeta {
+  const meta: PortableRuleMeta = {}
+  if (frontmatter.description) meta.description = frontmatter.description
+  if (frontmatter.globs) meta.globs = frontmatter.globs
+  if (frontmatter.alwaysApply === 'true') meta.alwaysApply = true
+  else if (frontmatter.alwaysApply === 'false') meta.alwaysApply = false
+  return meta
+}
+
 export function cleanRuleBodyForPlainTarget(markdown: string): string {
   return stripPlatformRuleDirectives(stripFrontmatter(markdown))
 }
@@ -123,10 +165,16 @@ export function formatRulesForInstructionBlock(
   rules: ReadonlyArray<Pick<PluginRuleEntry, 'filename' | 'content'>>,
 ): string {
   const entries = rules
-    .map((rule) => ({
-      filename: rule.filename,
-      body: cleanRuleBodyForPlainTarget(rule.content),
-    }))
+    .map((rule) => {
+      const { frontmatter } = splitFrontmatter(rule.content)
+      const meta = parsePortableRuleFrontmatter(frontmatter)
+      const body = cleanRuleBodyForPlainTarget(rule.content)
+      if (!body) return { filename: rule.filename, body: '' }
+      const annotated = meta.globs
+        ? `> 适用范围：${meta.globs}\n\n${body}`
+        : body
+      return { filename: rule.filename, body: annotated }
+    })
     .filter((entry) => Boolean(entry.body))
     .sort((a, b) => a.filename.localeCompare(b.filename))
   if (!entries.length) return ''
@@ -141,15 +189,17 @@ export function toCursorRuleMdc(
   fallbackDescription: string,
 ): string {
   const { frontmatter, body } = splitFrontmatter(markdown)
+  const portable = parsePortableRuleFrontmatter(frontmatter)
   const { directive, body: cleanBody } = extractCursorRuleDirective(body)
   const description =
-    directive?.description || frontmatter.description || fallbackDescription
+    directive?.description || portable.description || fallbackDescription
+  const globs = directive?.globs || portable.globs
   const alwaysApply =
-    directive?.alwaysApply ?? (directive?.globs ? false : true)
+    directive?.alwaysApply ?? portable.alwaysApply ?? (globs ? false : true)
   const lines = ['---']
   lines.push(`description: ${JSON.stringify(description)}`)
-  if (directive?.globs) {
-    lines.push(`globs: ${JSON.stringify(directive.globs)}`)
+  if (globs) {
+    lines.push(`globs: ${JSON.stringify(globs)}`)
   }
   lines.push(`alwaysApply: ${alwaysApply}`)
   lines.push('---')
@@ -157,6 +207,44 @@ export function toCursorRuleMdc(
   return trimmedBody
     ? `${lines.join('\n')}\n\n${trimmedBody}\n`
     : `${lines.join('\n')}\n`
+}
+
+export function toAntigravityRule(
+  markdown: string,
+  id: string,
+): AntigravityCompiledRule {
+  const { frontmatter, body } = splitFrontmatter(markdown)
+  const portable = parsePortableRuleFrontmatter(frontmatter)
+  const cleanBody = stripPlatformRuleDirectives(body)
+  const isConditional =
+    Boolean(portable.globs) || portable.alwaysApply === false
+
+  if (!isConditional) {
+    return { kind: 'always-on', body: cleanBody }
+  }
+
+  const lines = ['---']
+  if (portable.globs) {
+    lines.push('trigger: glob')
+    lines.push(`globs: ${JSON.stringify(portable.globs)}`)
+    if (portable.description) {
+      lines.push(`description: ${JSON.stringify(portable.description)}`)
+    }
+  } else if (portable.description) {
+    lines.push('trigger: model_decision')
+    lines.push(`description: ${JSON.stringify(portable.description)}`)
+  } else {
+    lines.push('trigger: manual')
+  }
+  lines.push('---')
+  const content = cleanBody
+    ? `${lines.join('\n')}\n\n${cleanBody}\n`
+    : `${lines.join('\n')}\n`
+  return {
+    kind: 'named',
+    filename: `rules/${id}.md`,
+    content,
+  }
 }
 
 export function toCursorAlwaysApplyMdc(

@@ -1,3 +1,4 @@
+import { resolveRulesConfig } from '../config-resolve.js'
 import {
   AGENTWEAVE_CONFIG_FILES,
   BUILD_MANIFEST_FILE,
@@ -11,6 +12,7 @@ import {
   collectSkillsFromDir,
   decodeBase64,
   extractMeta,
+  parseStandardHooks,
   readJsonFile,
   readMcpEntries,
   splitFrontmatter,
@@ -36,6 +38,13 @@ export function readPluginSource(
   },
 ): PluginSource {
   const config = resolveSourceConfig(options?.config)
+  if (
+    options?.config?.rules === undefined &&
+    Object.hasOwn(tree.files, 'agentweave.config.json')
+  ) {
+    const embedded = readJsonFile(tree.files, 'agentweave.config.json')
+    config.rules = resolveRulesConfig(embedded?.rules)
+  }
   const fileManifest = readJsonFile(tree.files, FIXED_SOURCE_PATHS.manifest)
   const mergedManifest: Record<string, unknown> | null =
     fileManifest || config.plugin
@@ -122,9 +131,13 @@ export function readPluginSource(
     }
     const content = decodeBase64(tree.files[path])
     const { frontmatter } = splitFrontmatter(content)
-    if (frontmatter.globs || frontmatter.alwaysApply === 'false') {
+    if (
+      frontmatter.alwaysApply !== undefined &&
+      frontmatter.alwaysApply !== 'true' &&
+      frontmatter.alwaysApply !== 'false'
+    ) {
       warnings.push(
-        `已忽略含条件触发 frontmatter 的规则文件：${path}（请改用 <!-- agentweave:cursor ... --> 注释指令，或移至 .cursor/rules/）`,
+        `已忽略 frontmatter 中 alwaysApply 值无效的规则文件：${path}（alwaysApply 仅支持 true 或 false）`,
       )
       continue
     }
@@ -133,6 +146,20 @@ export function readPluginSource(
       filename: rel,
       content,
     })
+  }
+
+  let hooks: PluginSource['hooks']
+  if (Object.hasOwn(tree.files, FIXED_SOURCE_PATHS.hooks)) {
+    consumed.add(FIXED_SOURCE_PATHS.hooks)
+    try {
+      const hooksDoc = readJsonFile(tree.files, FIXED_SOURCE_PATHS.hooks)
+      if (hooksDoc) {
+        hooks = parseStandardHooks(hooksDoc, warnings)
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      warnings.push(`已忽略无效的 ${FIXED_SOURCE_PATHS.hooks}：${msg}`)
+    }
   }
 
   const privateDirMap = options?.privateDirMap ?? {}
@@ -190,6 +217,7 @@ export function readPluginSource(
     mcps,
     agents,
     rules,
+    ...(hooks && { hooks }),
     platforms,
     ...(Object.keys(assets.files).length && {
       assets: {
