@@ -3,6 +3,16 @@ name: CI and release
 on:
   pull_request:
     branches: [main]
+    # release-please 自动生成的发版 PR 仅修改版本与变更日志文件，且由 github-actions[bot] 创建；
+    # 忽略这些纯发版元数据路径可避免生成永远待批准、合并后变红的空 PR 运行记录（合并进 main 后 push 仍会跑全量 Check）。
+    paths-ignore:
+      - '.release-please-manifest.json'
+      - 'CHANGELOG.md'
+      - '**/CHANGELOG.md'
+      - 'version.txt'
+      - '**/version.txt'
+      - 'packages/*/package.json'
+      - 'agentweave/plugin.json'
   push:
     branches: [main]
   workflow_dispatch:
