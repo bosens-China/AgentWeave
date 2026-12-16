@@ -505,3 +505,105 @@ Windows 更新时若遇到 `EPERM` / `EBUSY`，安装器与管理端会先自动
      ```
 
    - 密钥统一写 `${ENV_NAME}` 并在 `envVars` 中声明，不要硬编码明文；平台专有字段（如 Antigravity 的 `oauth`、`variables`）可放进 `options.<targetId>` 透传。
+
+---
+
+## 场景 7：多仓库标准插件构建期聚合、组件裁剪与本地跨仓联调
+
+适合把按不同职责或业务场景维护的多个独立标准插件仓库（各自仍可独立构建发版），在构建阶段聚合打包为一个统一的通用插件，并在顶层补充跨组件协作规则。
+
+### 7.1 支持的三类上游子仓库形态
+
+- **标准协议纯源码 / 外部命令型子仓**：按标准 `agentweave/` 维护 Skills、Rules、`npx` / `uvx` / HTTP 型 MCP 或 Python PEP 723 `uv run` 脚本（同时若子仓希望兼顾 `npx skills add owner/sub-repo` 且仓内含有自用 `.claude/skills/` 或测试 fixture，可在子仓根目录加 `{ "paths": ["./agentweave/skills"] }` 的 `skills.sh.json`）。
+- **存量纯 Skills 仓库（零改动直吸）**：不含 `agentweave/` 与 `plugin.json` 的既有业务或技能仓（如技能位于 `skills/`、`.agents/skills/`、`.claude/skills/` 或根 `SKILL.md`），聚合器按优先技能容器目录自动发现且不读取 `skills-lock.json`，配合下方 `include` 白名单即可从 `.agents/skills/` 混合目录中精准只抽取本仓对外提供的 1~2 个技能。
+- **需预打包本地脚本的 MCP 子仓**（如用 `pnpm` + `tsdown` 将 TypeScript MCP 打包为零依赖单文件 `dist/server.mjs`）：在子仓自己的 CI 中完成打包并执行 `agentweave-core build --pack` 上传 `agentweave-dist.tar.gz` 到 GitHub Release（归档内自动携带含 `copy` 产物的 `.agentweave-source/<name>/` 标准快照层）。
+
+### 7.2 聚合仓目录与 `agentweave.config.ts`
+
+聚合仓无需拷贝维护任何上游源码，Git 仓库仅保留配置、锁文件与顶层编排层：
+
+```text
+my-unified-kit/
+├── agentweave.config.ts
+├── agentweave-lock.json          # 首次构建自动生成，提交至 Git 锁定精确版本与摘要
+├── agentweave.local.ts           # 可选（加入 .gitignore），本机多仓开发目录映射
+└── agentweave/
+    ├── plugin.json               # 统一插件名称、版本与可选协议/构建器版本要求
+    ├── rules/
+    │   └── workflow.md           # 置顶统筹各子仓 Skills 与 MCP 的协作顺序
+    └── skills/
+        └── glue-helper/SKILL.md  # 可选：聚合仓补充的自有组件（同名可覆盖上游）
+```
+
+`agentweave.config.ts`：
+
+```ts
+import { defineConfig } from '@agentweave/core'
+
+export default defineConfig({
+  outDir: 'dist',
+  targets: ['codex', 'claude', 'cursor', 'antigravity', 'pi'],
+  imports: [
+    // 1. 标准协议子仓：支持精确版本（1.2.3）、SemVer 范围（^1.2.0 / ~1.2.0）、主版本号（1 / 1.x）或 #branch
+    'your-org/base-dev-skills@^1.2.0',
+    // 2. 存量业务/纯 Skills 仓（如 .agents/skills 下混有其他开发辅助技能，且无 Tag 或使用 Monorepo 前缀 Tag）：
+    //    通过 include 严格白名单仅吸纳指定技能，无需修改原仓库
+    {
+      source: 'your-org/proposal-atlas',
+      include: { skills: ['modernize-ecmascript'] },
+    },
+    {
+      source: 'your-org/i18n-monorepo',
+      tagPrefix: 'vite-v',
+      version: '^4.0.0',
+      include: { skills: ['integrate-i18n', 'use-i18n-cli'] },
+    },
+    // 3. 标准 MCP 子仓：通过 exclude 黑名单剔除子仓单独分发时自用的规则
+    {
+      source: 'your-org/cloud-mcp@1.x',
+      exclude: {
+        rules: ['standalone-only'],
+      },
+    },
+  ],
+})
+```
+
+`agentweave/plugin.json`（可选声明协议与构建器版本守门范围）：
+
+```json
+{
+  "name": "my-unified-kit",
+  "version": "2.0.0",
+  "protocolVersion": 2,
+  "agentweave": ">=0.4.0",
+  "description": "整合多仓库研发规范、Skills 与云服务 MCP 的通用插件"
+}
+```
+
+### 7.3 本地跨仓联调、构建与更新上游版本
+
+本机同时修改子仓与聚合仓时，无需先推送到 GitHub，可通过 `.gitignore` 忽略的 `agentweave.local.ts` 或 CLI `--override` 直接指向本地目录（若本地子仓配置了 `prepare` 命令会自动执行，且不会污染远程 `agentweave-lock.json`）：
+
+```ts
+// agentweave.local.ts（不提交至 Git）
+export default {
+  overrides: {
+    'your-org/cloud-mcp': '../cloud-mcp',
+  },
+}
+```
+
+常用构建与更新命令：
+
+```sh
+# 首次构建：自动解析匹配的最高 SemVer 版本（优先拉 Release 归档，404 回退原生 Git），写入锁文件与 ~/.agentweave/cache/imports/
+npx @agentweave/core build . --out dist --pack --json
+
+# 命令行临时覆盖某个上游为本地目录进行联调构建
+npx @agentweave/core build . --override your-org/cloud-mcp=../cloud-mcp --json
+
+# 刷新指定上游（或全部上游）到满足 SemVer 范围的最新版本并更新 agentweave-lock.json
+npx @agentweave/core update . your-org/cloud-mcp --json
+npx @agentweave/core update . --json
+```

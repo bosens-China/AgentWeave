@@ -1,6 +1,6 @@
 ---
 name: agentweave-core
-description: Author, configure, build, extend, and globally install cross-platform AI coding agent plugins using `@agentweave/core` (`agentweave-core build`, `defineConfig`, `defineAdapter`, `ADAPTER_API_VERSION`) and the standalone zero-dependency installer CLI (`npx @agentweave/install` / `agentweave-install`). Trigger whenever an AI agent or user wants to author a cross-platform plugin repo (`agentweave/`), write `plugin.json` / `mcp.json` / `rules/` / `agents/` / `hooks.json` / platform overlays, configure `agentweave.config.ts`, write a community platform adapter plugin, build multi-platform packages with `agentweave-build.json`, or install built packages globally via `npx @agentweave/install`.
+description: Author, configure, compose, build, extend, and globally install cross-platform AI coding agent plugins using `@agentweave/core` (`agentweave-core build`, `agentweave-core update`, `defineConfig`, `defineAdapter`, `ADAPTER_API_VERSION`) and the standalone zero-dependency installer CLI (`npx @agentweave/install` / `agentweave-install`). Trigger whenever an AI agent or user wants to author a cross-platform plugin repo (`agentweave/`), compose multiple standard plugin repos into a unified plugin (`imports` + `agentweave-lock.json`), write `plugin.json` / `mcp.json` / `rules/` / `agents/` / `hooks.json` / platform overlays, configure `agentweave.config.ts`, write a community platform adapter plugin, build multi-platform packages with `agentweave-build.json`, or install built packages globally via `npx @agentweave/install`.
 ---
 
 # AgentWeave Core 插件编写、构建与安装指南（Agent 专用）
@@ -69,6 +69,7 @@ my-plugin-repo/
 ```
 
 - `name` 使用小写字母、数字和连字符（kebab-case）。
+- 可选声明构建期兼容约束：`protocolVersion`（整数，当前支持 `1 | 2`）与 `agentweave`（或 `engines.agentweave`，npm SemVer 范围如 `">=0.4.0"`）；不满足当前 `@agentweave/core` 版本时构建直接报错阻断，编译输出到各目标平台原生清单时自动剥离这两个构建期字段。
 - 编译到 Antigravity 时自动保留官方 v1 schema 字段（`$schema`、`name`、`version`、`description`、`author`、`license`、`keywords`、`skills`、`extensions` 等）。
 
 ### 编写中立 `agentweave/mcp.json`
@@ -185,22 +186,38 @@ export default defineConfig({
     },
   ],
   exclude: ['**/*.test.ts'], // 可选：按 glob 排除文件（skills/*/agents/openai.yaml 自动仅保留在 codex）
+  // 可选：单层扁平聚合多个独立标准协议仓库或存量纯 Skills 仓库（支持 npm SemVer、include 白名单与 exclude 剔除）
+  // imports: [
+  //   'owner/skill-repo@^1.2.0',
+  //   { source: 'owner/monorepo-skills', tagPrefix: 'vite-v', version: '^4.0.0', include: { skills: ['my-skill'] } },
+  //   { source: 'owner/mcp-repo@1.x', exclude: { rules: ['standalone'] } },
+  // ],
+  // prepare: 'pnpm run bundle:mcp', // 可选：本地源码目录构建前执行的自构建命令
   // adapters: [piAdapter],
 })
 ```
 
-### 构建命令
+### 多仓库构建期聚合（`imports`）要点
+
+- **单层扁平聚合、纯 Skills 仓直吸与版本对齐**：子仓库既可按标准 `agentweave/` 插件维护，也可保持存量纯 Skills 仓库结构（无 `plugin.json` 时自动按根 `SKILL.md` → `skills/`、`.agents/skills/`、`.claude/skills/` 等优先容器目录及 `skills.sh.json` → 5 层有界兜底递归发现技能，不耦合读取 `skills-lock.json`，也不混入业务工程文件）。聚合仓通过 `imports` 扁平声明上游（支持精确版本 `1.2.3`、SemVer 范围 `^1.2.0` / `~1.2.0`、主版本号 `1` / `1.x`、Monorepo 子包标签前缀 `tagPrefix: 'vite-v'`、`#ref` 或本地路径 `../repo`），不做子仓嵌套传递依赖。
+- **双通道免限流拉取、锁文件与缓存**：构建器优先免限流直拉匹配版本 Tag 的 GitHub Release `agentweave-dist.tar.gz`（内置 `.agentweave-source/<plugin>/` 预构建标准快照层，聚合仓无需跨语言代管子仓的 `pnpm` / `npm` / `Python` 依赖安装），未发布 Release 时回退走原生 Git 按需提取目标目录（指定 `include.skills` 白名单时仅下载匹配的技能文件）。首次解析写入 `agentweave-lock.json` 并在 `~/.agentweave/cache/imports/`（支持 `AGENTWEAVE_CACHE_DIR` 覆盖）按不可变摘要缓存，锁文件未变时二次构建零网络请求。
+- **白名单挑选、黑名单剔除、隔离与顶层编排**：支持 `include` 严格白名单（仅导入显式列出的组件类别与 ID，ID 不存在时直接报错）与 `exclude` 黑名单剔除（`skills` / `mcps` / `rules` / `agents` / `hooks`）；两个上游源出现未处理的同名组件 ID 默认报错；上游根级脚本与模块隔离至 `_modules/<namespace>/`，自动全字段重写 `mcp.json`（`command`、`args`、`env`、`options.<target>.cwd`）与 `hooks.json` 中的 `${PLUGIN_ROOT}` / `./` 路径，并将 `${PLUGIN_DATA}` 隔离至 `${PLUGIN_DATA}/<namespace>`；聚合仓顶层 `agentweave/` 的规则置顶统筹并可显式覆盖同名组件。本地跨仓联调支持不入库的 `agentweave.local.ts`（`{ overrides: { 'owner/repo': '../repo' } }`）或 CLI `--override owner/repo=../repo`。
+
+### 构建与更新命令
 
 ```sh
 # 方式 A：独立 Core CLI（推荐在插件仓库与 CI 中使用）
-npx @agentweave/core build [DIR] [--out DIR] [-t AGENT ...] [--version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] [--json]
+npx @agentweave/core build [DIR] [--out DIR] [-t AGENT ...] [--version VER] [--update] [--override SRC=PATH ...] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] [--json]
+# 刷新远程聚合 imports 并更新锁文件 agentweave-lock.json（可指定单个或多个上游源）：
+npx @agentweave/core update [DIR] [SOURCE ...] [--source SRC ...] [--override SRC=PATH ...] [--json]
 # 独立打包已有构建目录为 Release 归档（默认 ./agentweave-dist.tar.gz）：
 npx @agentweave/core pack [BUILD_DIR] [--out FILE] [--json]
 # 或安装为 devDependency 后运行：
 agentweave-core build . --out dist --pack
 
-# 方式 B：通过 @agentweave/cli 构建（会自动合并本机中央仓库已接入的外部适配器）
-agentweave build . --out dist --plugin-version 1.0.0 --pack
+# 方式 B：通过 @agentweave/cli 构建与更新（会自动合并本机中央仓库已接入的外部适配器）
+agentweave build . --out dist --plugin-version 1.0.0 [--update] [--override SRC=PATH ...] --pack
+agentweave update [DIR] [SOURCE ...]
 agentweave pack ./dist --out ./agentweave-dist.tar.gz
 ```
 
@@ -208,7 +225,7 @@ agentweave pack ./dist --out ./agentweave-dist.tar.gz
 
 - `<outDir>/<targetId>/<pluginName>/`：各平台可直接消费的成品包；
 - `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）；
-- `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：平铺 `outDir` 内容的 POSIX `.tar.gz` Release 归档（保留 `+x` 权限，拒绝符号链接，适合 GitHub Releases 分发）。
+- `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：平铺 `outDir` 内容并附带 `.agentweave-source/<pluginName>/` 预构建标准快照层的 POSIX `.tar.gz` Release 归档（保留 `+x` 权限，拒绝符号链接，既供终端用户直装，也供上游聚合仓免重编消费）。
 
 ---
 
@@ -313,3 +330,4 @@ npx @agentweave/install cleanup --all -y --json
 | 场景 4：编写社区平台适配器（`full` / `partial` / `none` + 版本契约 + TS/JS npm 发布规范） | `场景 4`                              |
 | 场景 5：GitHub Actions CI 自动构建并校验 `agentweave-build.json`                          | `场景 5`                              |
 | 场景 6：常见报错与边界排查                                                                | `场景 6`                              |
+| 场景 7：多仓库标准插件构建期聚合、组件裁剪与本地跨仓联调                                  | `场景 7`                              |

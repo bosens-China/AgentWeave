@@ -27,7 +27,7 @@ description: Use the AgentWeave management CLI (`@agentweave/cli` / `agentweave`
 | `/github` GitHub 来源                | 预览与导入（支持 `owner/repo`、分支、Releases、子目录）、检查与更新   | `agentweave github list\|preview\|add\|check\|sync`                                 |
 | `/agents` 平台、适配器与残留清理     | 检测平台能力档位、同步关注配置、管理外部适配器、预览并清理已核实残留  | `agentweave targets` / `profile` / `sync` / `adapter` / `plugin cleanup`            |
 | `/settings` 设置                     | 指定仓库根目录、查看能力版本、检查更新                                | `--root PATH` / `AGENTWEAVE_HOME` / `capabilities` / `check-update`                 |
-| 跨平台插件构建与 Release 打包        | 合并本机外部适配器构建插件并打包标准 `.tar.gz`                        | `agentweave build [DIR] [--pack]` / `agentweave pack [BUILD_DIR]`                   |
+| 跨平台插件构建、聚合更新与打包       | 合并本机外部适配器构建（含多仓聚合 `imports`）、更新锁文件与打包归档  | `agentweave build` / `agentweave update` / `agentweave pack`                        |
 
 ---
 
@@ -202,10 +202,13 @@ agentweave github sync <SOURCE_ID> --json                    # 预览远程更�
 agentweave github sync <SOURCE_ID> --yes [--replace-shared] --json
 ```
 
-### 8. 插件构建与 Release 打包（合并本机外部适配器）
+### 8. 插件构建、多仓聚合更新与 Release 打包（合并本机外部适配器）
+
+若仓库 `agentweave.config.*` 配置了跨仓聚合 `imports`，直接将未构建源码仓导入中央仓库时仅包含顶层组件并输出提示；应先通过 `agentweave build` 构建合包（或从已发布的 Release `agentweave-dist.tar.gz` 导入）。
 
 ```sh
-agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] --json
+agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--update] [--override SRC=PATH ...] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] --json
+agentweave update [DIR] [SOURCE ...] [--source SRC ...] [--override SRC=PATH ...] --json
 agentweave pack [BUILD_DIR] [--out FILE] --json
 ```
 
