@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.10.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.9.0...cli-v0.10.0) (2026-12-16)
+
+
+### Features
+
+* **cli:** 对齐聚合构建与 update 命令、静态提示及 Release 快照去重 ([23039b8](https://github.com/bosens-China/AgentWeave/commit/23039b85b7ee00877b3944fb09542cfbaa383492))
+* **core:** 支持多仓库标准插件与纯 Skills 仓构建期聚合、锁文件与 Release 快照 ([34a48ae](https://github.com/bosens-China/AgentWeave/commit/34a48ae8fb32fa740f0d7afeac1495cfc9350ce5))
+* **protocol:** 新增多仓聚合配置、锁文件与协议版本类型定义 ([8a21de6](https://github.com/bosens-China/AgentWeave/commit/8a21de6fc4743fafe8cfd9c9d1ef6f3fcd5d6a95))
+
 ## [0.9.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.8.0...cli-v0.9.0) (2026-12-15)
 
 

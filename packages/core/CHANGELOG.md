@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.4.0...core-v0.5.0) (2026-12-16)
+
+
+### Features
+
+* **core:** 支持多仓库标准插件与纯 Skills 仓构建期聚合、锁文件与 Release 快照 ([34a48ae](https://github.com/bosens-China/AgentWeave/commit/34a48ae8fb32fa740f0d7afeac1495cfc9350ce5))
+
 ## [0.4.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.3.0...core-v0.4.0) (2026-12-15)
 
 
