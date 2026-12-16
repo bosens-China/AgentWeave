@@ -1,37 +1,46 @@
-import { join, resolve } from 'node:path'
-import { ADAPTER_CORE_HELPERS, type UnifiedAdapter } from '../adapter.js'
-import { OFFICIAL_ADAPTERS } from '../adapters/registry.js'
-import { compilePlugin } from '../compile/compile.js'
 import {
-  findPackageAgentWeaveDirs,
-  isDirectory,
-  readDirectoryTree,
-  readExistingBuildManifest,
-  readPackageJsonVersion,
-  safeChildPath,
-} from './build-files.js'
+  COMPOSITION_LOCK_FILE,
+  type CompositionUpdateResult,
+} from '@agentweave/protocol'
+import { basename, join, resolve } from 'node:path'
+import { OFFICIAL_ADAPTERS } from '../adapters/registry.js'
+import { composePluginSources } from '../compose/merge.js'
+import {
+  buildUpdateResult,
+  resolveUpstreamImports,
+  runPrepareHook,
+} from '../compose/resolve.js'
+import { readLocalSkillsOnlyRepo } from '../compose/skills-discovery-io.js'
+import { assertSourceCompatibility } from '../compose/spec.js'
 import {
   AGENTWEAVE_SOURCE_DIR,
   FIXED_SOURCE_PATHS,
   loadSourceConfig,
   normalizeRelativePath,
+  resolveSourceConfig,
 } from '../config.js'
-import { buildEncodedMcpEntries } from '../compile/install-plan.js'
-import { encodeJson, readPluginSource, subtree } from '../source/source.js'
-import {
-  compileSpecFromExternal,
-  resolveCompileSpec,
-} from '../compile/targets.js'
+import { readPluginSource, subtree } from '../source/source.js'
 import type {
   AgentWeaveConfig,
   BuildTargetPlugin,
   CompileOptions,
-  CompileResult,
   CoreTree,
   PluginMeta,
   PluginSource,
+  SourceConfigInput,
   TargetCompileSpec,
 } from '../types.js'
+import {
+  findPackageAgentWeaveDirs,
+  isDirectory,
+  isFile,
+  readDirectoryTree,
+  readExistingBuildManifest,
+  readPackageJsonVersion,
+  safeChildPath,
+} from './build-files.js'
+
+export { compileForAdapter } from './compile-adapter.js'
 
 export function ownerFromMeta(meta: PluginMeta) {
   if (typeof meta.author === 'string') return { name: meta.author }
@@ -63,141 +72,15 @@ function collectPrivateDirMap(
   return map
 }
 
-function compileUnpackAdapter(
-  source: PluginSource,
-  adapter: UnifiedAdapter,
-): CompileResult {
-  const files: Record<string, string> = {}
-  const modes: Record<string, number> = {}
-  const warnings: string[] = []
-
-  for (const skill of source.skills) {
-    const prefix = `skills/${skill.id}/`
-    for (const [rel, data] of Object.entries(skill.files)) {
-      if (rel === 'agents/openai.yaml' && adapter.id !== 'codex') continue
-      files[`${prefix}${rel}`] = data
-    }
-    for (const [rel, mode] of Object.entries(skill.modes ?? {})) {
-      if (rel === 'agents/openai.yaml' && adapter.id !== 'codex') continue
-      modes[`${prefix}${rel}`] = mode
-    }
-  }
-
-  if (source.mcps.length && adapter.mcp) {
-    const encoded = buildEncodedMcpEntries(
-      source,
-      adapter.mcp.variant ?? 'standard',
-      adapter.id,
-      warnings,
-    )
-    if (Object.keys(encoded).length) {
-      files['mcp.json'] = encodeJson({
-        [adapter.mcp.key ?? 'mcpServers']: encoded,
-      })
-    }
-  }
-
-  const overlay = source.platforms[adapter.id]
-  if (overlay) {
-    for (const [rel, data] of Object.entries(overlay.files)) {
-      files[rel] = data
-    }
-    for (const [rel, mode] of Object.entries(overlay.modes ?? {})) {
-      modes[rel] = mode
-    }
-  }
-
-  if (!Object.keys(files).length) {
-    throw new Error(`${adapter.name} 没有可构建的 Skills 或 MCP 组件`)
-  }
-  return {
-    tree: Object.keys(modes).length ? { files, modes } : { files },
-    warnings,
-  }
-}
-
-export async function compileForAdapter(
-  targetId: string,
-  source: PluginSource,
-  customAdapters: Map<string, BuildTargetPlugin>,
-  extraSpecs: Record<string, TargetCompileSpec>,
-  compileOptions?: CompileOptions,
-): Promise<CompileResult> {
-  const plugin = customAdapters.get(targetId)
-  if (plugin) {
-    const derivedSpec =
-      'pluginSpec' in plugin && plugin.pluginSpec
-        ? compileSpecFromExternal({
-            id: plugin.id,
-            name: plugin.name,
-            privateDir: plugin.privateDir,
-            pluginSpec: plugin.pluginSpec,
-          })
-        : 'manifestPath' in plugin
-          ? plugin
-          : undefined
-    const applyTransform = async (
-      spec: TargetCompileSpec,
-    ): Promise<CompileResult> => {
-      if ('transformOverlay' in plugin && plugin.transformOverlay) {
-        const rawOverlay = source.platforms[spec.id]
-        const transformed = rawOverlay
-          ? await plugin.transformOverlay(rawOverlay, source, spec)
-          : undefined
-        const nextSource = transformed
-          ? {
-              ...source,
-              platforms: { ...source.platforms, [spec.id]: transformed },
-            }
-          : source
-        return compilePlugin(nextSource, spec, compileOptions)
-      }
-      return compilePlugin(source, spec, compileOptions)
-    }
-    if ('compile' in plugin && typeof plugin.compile === 'function') {
-      const fallbackSpec: TargetCompileSpec = {
-        id: plugin.id,
-        name: plugin.name,
-        manifestPath: 'plugin.json',
-        mcpPath: 'mcp.json',
-        mcpVariant: 'standard',
-        supportsAgents: true,
-        rulesFormat: 'none',
-        hooksFormat: 'none',
-        ...('privateDir' in plugin && plugin.privateDir
-          ? { privateDir: plugin.privateDir }
-          : {}),
-      }
-      return plugin.compile(source, {
-        spec: derivedSpec,
-        compileDefault: (specOverride) =>
-          compilePlugin(
-            source,
-            specOverride ?? derivedSpec ?? extraSpecs[targetId] ?? fallbackSpec,
-            compileOptions,
-          ),
-        helpers: ADAPTER_CORE_HELPERS,
-      })
-    }
-    if (derivedSpec) {
-      return applyTransform(derivedSpec)
-    }
-    return compileUnpackAdapter(source, plugin as UnifiedAdapter)
-  }
-  const spec = resolveCompileSpec(targetId, extraSpecs)
-  return compilePlugin(source, spec, compileOptions)
-}
-
 function parseAgentWeaveSubtree(
   awTree: CoreTree,
-  rawConfigInput: AgentWeaveConfig | undefined,
+  rawConfigInput: SourceConfigInput,
   privateDirMap: Record<string, string>,
 ): { sourceDirLabel: string; sources: PluginSource[] } | null {
   const awFiles = awTree.files
   const awModes = awTree.modes
-  if (!Object.keys(awFiles).length) return null
+  if (!Object.keys(awFiles).length && !rawConfigInput?.plugin) return null
 
-  // 1a. Single-plugin repo: agentweave/plugin.json (or inline config.plugin)
   if (
     Object.hasOwn(awFiles, FIXED_SOURCE_PATHS.manifest) ||
     (rawConfigInput?.plugin &&
@@ -216,7 +99,6 @@ function parseAgentWeaveSubtree(
     }
   }
 
-  // 1b. Monorepo multi-plugin layout: agentweave/<pluginName>/plugin.json
   const subPluginDirs = new Set<string>()
   for (const path of Object.keys(awFiles).sort()) {
     const parts = path.split('/')
@@ -255,28 +137,45 @@ export type BuildPluginProjectOptions = {
   extraTargets?: Record<string, TargetCompileSpec>
   extraAdapters?: BuildTargetPlugin[]
   compileOptions?: CompileOptions
+  /** Refresh upstream imports lockfile entries (`true` for all, or array of specific sources). */
+  update?: boolean | string[]
+  /** Local filesystem directory overrides for upstream imports. */
+  overrides?: Record<string, string>
+  /** Custom cache root directory (defaults to `~/.agentweave/cache` or `AGENTWEAVE_CACHE_DIR`). */
+  cacheDir?: string
+  /** Custom `fetch` implementation for Release archive downloads. */
+  fetchImpl?: typeof fetch
+  /** Override `@agentweave/core` version for compatibility checks in tests. */
+  coreVersion?: string
+  /** Skip executing local `prepare` hook commands. */
+  skipPrepare?: boolean
+  /** Disable resolving upstream imports (used when loading single-layer upstream repos). */
+  composeImports?: boolean
 }
 
-export async function loadPluginProjectSources(options: {
-  from: string
-  config?: AgentWeaveConfig
-  outDir?: string
-  pluginVersion?: string
-  extraTargets?: Record<string, TargetCompileSpec>
-  extraAdapters?: BuildTargetPlugin[]
-}) {
+export async function loadPluginProjectSources(
+  options: Omit<
+    BuildPluginProjectOptions,
+    'targets' | 'marketplace' | 'compileOptions'
+  >,
+) {
   const repoRoot = resolve(options.from)
   const loaded = options.config
     ? { config: undefined }
     : await loadSourceConfig(repoRoot)
-  const rawConfigInput: AgentWeaveConfig | undefined = options.config
+  const rawConfigInput: SourceConfigInput = options.config
     ? options.config
     : loaded.config
+  const resolvedTopConfig = resolveSourceConfig(rawConfigInput)
+
+  if (resolvedTopConfig.prepare && !options.skipPrepare) {
+    await runPrepareHook(resolvedTopConfig.prepare, repoRoot, repoRoot)
+  }
 
   const normalizedOutDir =
     options.outDir !== undefined
       ? normalizeRelativePath(options.outDir, 'outDir')
-      : (loaded.config?.outDir ?? options.config?.outDir ?? '.')
+      : resolvedTopConfig.outDir
   const resolvedOutDir = resolve(repoRoot, normalizedOutDir)
   const ignore = new Set<string>()
   if (resolvedOutDir !== repoRoot) {
@@ -302,14 +201,12 @@ export async function loadPluginProjectSources(options: {
 
   let located: { sourceDirLabel: string; sources: PluginSource[] } | null = null
 
-  // 1. Scoped read: check repoRoot/agentweave/ first so unrelated repo files are never scanned into memory.
   const awDir = join(repoRoot, AGENTWEAVE_SOURCE_DIR)
   if (!ignore.has(resolve(awDir)) && (await isDirectory(awDir))) {
     const awTree = await readDirectoryTree(awDir, ignore)
     located = parseAgentWeaveSubtree(awTree, rawConfigInput, privateDirMap)
   }
 
-  // 2. Monorepo package-scoped layout: <pkg>/agentweave/plugin.json (directory-only discovery, then scoped read)
   if (!located) {
     const pkgDirs = await findPackageAgentWeaveDirs(repoRoot, ignore)
     if (pkgDirs.length > 0) {
@@ -327,7 +224,37 @@ export async function loadPluginProjectSources(options: {
     }
   }
 
-  // 3. Direct plugin directory passed as `from` (e.g. `agentweave-core build ./agentweave`)
+  // Pure composition host configured via `agentweave.config.*` without an `agentweave/` directory.
+  if (
+    !located &&
+    resolvedTopConfig.plugin &&
+    !(await isFile(join(repoRoot, FIXED_SOURCE_PATHS.manifest)))
+  ) {
+    located = {
+      sourceDirLabel: AGENTWEAVE_SOURCE_DIR,
+      sources: [
+        readPluginSource(
+          { files: {} },
+          { config: rawConfigInput, privateDirMap },
+        ),
+      ],
+    }
+  }
+
+  if (
+    !located &&
+    options.composeImports === false &&
+    !(await isFile(join(repoRoot, FIXED_SOURCE_PATHS.manifest)))
+  ) {
+    const skillsOnly = await readLocalSkillsOnlyRepo(repoRoot, {
+      fallbackId: basename(repoRoot),
+      config: rawConfigInput,
+    })
+    if (skillsOnly) {
+      located = { sourceDirLabel: '.', sources: [skillsOnly] }
+    }
+  }
+
   if (!located) {
     const repoTree = await readDirectoryTree(repoRoot, ignore, {
       skipBuildOutputDirs: true,
@@ -353,14 +280,116 @@ export async function loadPluginProjectSources(options: {
     } else if (!source.meta.version && fallbackPkgVersion) {
       source.meta.version = fallbackPkgVersion
     }
+    assertSourceCompatibility(source.meta, {
+      originLabel: source.meta.name,
+      coreVersion: options.coreVersion,
+    })
   }
 
-  const { sourceDirLabel, sources } = located
+  let finalSources = located.sources
+  if (
+    options.composeImports !== false &&
+    resolvedTopConfig.imports.length > 0
+  ) {
+    if (finalSources.length > 1) {
+      throw new Error(
+        '多插件仓库不支持在根配置中共享顶层 imports，请在独立的聚合插件目录中配置 imports',
+      )
+    }
+    const resolvedUpstreams = await resolveUpstreamImports({
+      repoRoot,
+      imports: resolvedTopConfig.imports,
+      privateDirMap,
+      overrides: options.overrides,
+      update: options.update,
+      cacheDir: options.cacheDir,
+      fetchImpl: options.fetchImpl,
+      coreVersion: options.coreVersion,
+      loadLocalProject: (localDir) =>
+        loadPluginProjectSources({
+          from: localDir,
+          extraTargets: options.extraTargets,
+          extraAdapters: options.extraAdapters,
+          coreVersion: options.coreVersion,
+          skipPrepare: options.skipPrepare,
+          composeImports: false,
+        }),
+    })
+    finalSources = [
+      composePluginSources({
+        upstreams: resolvedUpstreams.upstreams,
+        host: finalSources[0],
+      }),
+    ]
+  }
+
   return {
     repoRoot,
-    sourceDirLabel,
-    sources,
-    primary: sources[0],
-    config: sources[0].config,
+    sourceDirLabel: located.sourceDirLabel,
+    sources: finalSources,
+    primary: finalSources[0],
+    config: finalSources[0].config,
   }
+}
+
+export async function updatePluginProjectImports(options: {
+  from: string
+  config?: AgentWeaveConfig
+  sources?: string[]
+  overrides?: Record<string, string>
+  cacheDir?: string
+  fetchImpl?: typeof fetch
+  coreVersion?: string
+  skipPrepare?: boolean
+  extraTargets?: Record<string, TargetCompileSpec>
+  extraAdapters?: BuildTargetPlugin[]
+}): Promise<CompositionUpdateResult> {
+  const repoRoot = resolve(options.from)
+  const loaded = options.config
+    ? { config: undefined }
+    : await loadSourceConfig(repoRoot)
+  const rawConfigInput: SourceConfigInput = options.config ?? loaded.config
+  const config = resolveSourceConfig(rawConfigInput)
+
+  if (!config.imports.length) {
+    return buildUpdateResult({
+      lockPath: join(repoRoot, COMPOSITION_LOCK_FILE),
+      updatedLock: false,
+      items: [],
+    })
+  }
+
+  const privateDirMap = collectPrivateDirMap(
+    [
+      ...OFFICIAL_ADAPTERS,
+      ...(options.extraAdapters ?? []),
+      ...config.adapters,
+    ],
+    options.extraTargets ?? {},
+  )
+
+  const resolved = await resolveUpstreamImports({
+    repoRoot,
+    imports: config.imports,
+    privateDirMap,
+    overrides: options.overrides,
+    update: options.sources?.length ? options.sources : true,
+    cacheDir: options.cacheDir,
+    fetchImpl: options.fetchImpl,
+    coreVersion: options.coreVersion,
+    loadLocalProject: (localDir) =>
+      loadPluginProjectSources({
+        from: localDir,
+        extraTargets: options.extraTargets,
+        extraAdapters: options.extraAdapters,
+        coreVersion: options.coreVersion,
+        skipPrepare: options.skipPrepare,
+        composeImports: false,
+      }),
+  })
+  return buildUpdateResult({
+    lockPath: resolved.lockPath,
+    updatedLock: resolved.updatedLock,
+    items: resolved.items,
+  })
 }

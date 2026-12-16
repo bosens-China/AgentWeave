@@ -10,6 +10,10 @@ export function serializePluginSource(source: PluginSource): CoreTree {
   const manifest: Record<string, unknown> = {
     name: meta.name,
     ...(meta.version && { version: meta.version }),
+    ...(meta.protocolVersion !== undefined && {
+      protocolVersion: meta.protocolVersion,
+    }),
+    ...(meta.agentweave && { agentweave: meta.agentweave }),
     ...(meta.description && { description: meta.description }),
     ...(meta.displayName && { displayName: meta.displayName }),
     ...(meta.author && { author: meta.author }),

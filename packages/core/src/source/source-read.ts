@@ -1,6 +1,8 @@
+import { COMPOSITION_LOCK_FILE } from '@agentweave/protocol'
 import { resolveRulesConfig } from '../config-resolve.js'
 import {
   AGENTWEAVE_CONFIG_FILES,
+  AGENTWEAVE_LOCAL_CONFIG_FILES,
   BUILD_MANIFEST_FILE,
   FIXED_SOURCE_PATHS,
   resolveSourceConfig,
@@ -67,7 +69,9 @@ export function readPluginSource(
   const consumed = new Set<string>([
     FIXED_SOURCE_PATHS.manifest,
     BUILD_MANIFEST_FILE,
+    COMPOSITION_LOCK_FILE,
     ...AGENTWEAVE_CONFIG_FILES,
+    ...AGENTWEAVE_LOCAL_CONFIG_FILES,
   ])
 
   const warnings: string[] = []

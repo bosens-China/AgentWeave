@@ -16,6 +16,7 @@ import type {
   MarketplaceBuildContext,
   UnifiedAdapter,
 } from './adapter.js'
+import type { ResolvedPluginImport } from './compose/spec.js'
 
 export type CoreTree = {
   files: Record<string, string>
@@ -45,6 +46,8 @@ export type PluginMeta = {
   id: string
   name: string
   version?: string
+  protocolVersion?: number
+  agentweave?: string
   description?: string
   author?: string | { name: string; email?: string; url?: string }
   homepage?: string
@@ -190,6 +193,8 @@ export type ResolvedSourceConfig = {
   rules: ResolvedRulesConfig
   copy: ResolvedCopyRule[]
   exclude: ResolvedExcludeRule[]
+  imports: ResolvedPluginImport[]
+  prepare?: string
   adapters: BuildTargetPlugin[]
   plugin?: Partial<Omit<PluginMeta, 'id'>>
 }
@@ -213,4 +218,8 @@ export type PluginSource = {
   warnings?: string[]
 }
 
-export type SourceConfigInput = AgentWeaveConfig | null | undefined
+export type SourceConfigInput =
+  | AgentWeaveConfig
+  | ResolvedSourceConfig
+  | null
+  | undefined

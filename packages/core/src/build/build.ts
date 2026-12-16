@@ -28,6 +28,7 @@ import {
 export { computeTreeIntegrity } from './build-files.js'
 export {
   loadPluginProjectSources,
+  updatePluginProjectImports,
   type BuildPluginProjectOptions,
 } from './build-prepare.js'
 
@@ -265,6 +266,9 @@ export async function buildPluginProject(
   const manifest: BuildManifest = {
     version: BUILD_MANIFEST_VERSION,
     installApiVersion: INSTALL_API_VERSION,
+    ...(primary.meta.protocolVersion !== undefined && {
+      protocolVersion: primary.meta.protocolVersion,
+    }),
     pluginName: primary.meta.name,
     ...(sources.length > 1 && { plugins: sources.map((s) => s.meta.name) }),
     ...(primary.meta.version && { pluginVersion: primary.meta.version }),

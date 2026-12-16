@@ -1,6 +1,7 @@
 import { BUILD_MANIFEST_FILE } from '@agentweave/protocol'
 import { stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
+import { resolvePluginImports } from './compose/spec.js'
 import {
   TARGET_ID_PATTERN,
   isBuildableAdapter,
@@ -33,6 +34,14 @@ export const AGENTWEAVE_CONFIG_FILES = [
   'agentweave.config.json',
 ] as const
 
+export const AGENTWEAVE_LOCAL_CONFIG_FILES = [
+  'agentweave.local.ts',
+  'agentweave.local.mts',
+  'agentweave.local.mjs',
+  'agentweave.local.js',
+  'agentweave.local.json',
+] as const
+
 export const BUILTIN_TARGET_IDS = [
   'codex',
   'claude',
@@ -60,6 +69,7 @@ export const DEFAULT_SOURCE_CONFIG: ResolvedSourceConfig = {
   rules: { fallbackToInstructions: true },
   copy: [],
   exclude: [],
+  imports: [],
   adapters: [],
 }
 
@@ -78,6 +88,7 @@ export function resolveSourceConfig(
       rules: { ...DEFAULT_SOURCE_CONFIG.rules },
       copy: [],
       exclude: [],
+      imports: [],
       adapters: [],
     }
   }
@@ -134,6 +145,24 @@ export function resolveSourceConfig(
   const rules = resolveRulesConfig(raw.rules)
   const copy = resolveCopyRules(raw.copy)
   const exclude = resolveExcludeRules(raw.exclude)
+  const maybeResolvedImports = (raw as unknown as Partial<ResolvedSourceConfig>)
+    .imports
+  const imports =
+    Array.isArray(maybeResolvedImports) &&
+    maybeResolvedImports.every(
+      (item) =>
+        isRecord(item) &&
+        typeof (item as Record<string, unknown>).lockKey === 'string',
+    )
+      ? [...maybeResolvedImports]
+      : resolvePluginImports(raw.imports)
+  let prepare: string | undefined
+  if (raw.prepare !== undefined) {
+    if (typeof raw.prepare !== 'string' || !raw.prepare.trim()) {
+      throw new Error('prepare 必须是非空命令字符串')
+    }
+    prepare = raw.prepare.trim()
+  }
 
   let plugin: AgentWeaveConfig['plugin']
   if (raw.plugin !== undefined) {
@@ -152,6 +181,8 @@ export function resolveSourceConfig(
     rules,
     copy,
     exclude,
+    imports,
+    ...(prepare && { prepare }),
     adapters,
     ...(plugin && { plugin }),
   }
@@ -190,6 +221,48 @@ export async function loadSourceConfig(
     config: resolveSourceConfig(raw as AgentWeaveConfig),
     configPath,
   }
+}
+
+export async function loadLocalOverrides(
+  sourceDir: string,
+): Promise<Record<string, string>> {
+  const root = resolve(sourceDir)
+  let localPath: string | undefined
+  for (const filename of AGENTWEAVE_LOCAL_CONFIG_FILES) {
+    const candidate = join(root, filename)
+    try {
+      const info = await stat(candidate)
+      if (info.isFile()) {
+        localPath = candidate
+        break
+      }
+    } catch {
+      // Try next candidate.
+    }
+  }
+  if (!localPath) return {}
+  const loaded = await loadTsModule<Record<string, unknown>>(localPath)
+  const exported = loaded.default ?? loaded.config ?? loaded
+  const raw =
+    typeof exported === 'function'
+      ? await (exported as () => unknown | Promise<unknown>)()
+      : exported
+  if (!isRecord(raw)) {
+    throw new Error(`${localPath} 必须导出配置对象`)
+  }
+  if (raw.overrides !== undefined && !isRecord(raw.overrides)) {
+    throw new Error(`${localPath} 的 overrides 字段必须是对象`)
+  }
+  const rawMap = isRecord(raw.overrides) ? raw.overrides : raw
+  const result: Record<string, string> = {}
+  for (const [key, value] of Object.entries(rawMap)) {
+    if (key === 'overrides') continue
+    if (typeof value !== 'string' || !value.trim()) {
+      throw new Error(`本地覆盖配置项「${key}」必须是非空路径字符串`)
+    }
+    result[key.trim()] = value.trim()
+  }
+  return result
 }
 
 export function platformFolderFor(targetId: string): string {

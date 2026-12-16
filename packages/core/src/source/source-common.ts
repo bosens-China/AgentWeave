@@ -44,6 +44,7 @@ export const RESERVED_DOT_DIRS = new Set([
   '.codex-plugin',
   '.antigravity-plugin',
   '.agentweave-runtime',
+  '.agentweave-source',
   '.vscode',
   '.idea',
   '.assets',
@@ -58,6 +59,8 @@ export const RESERVED_DOT_DIRS = new Set([
 const KNOWN_META_KEYS = new Set([
   'name',
   'version',
+  'protocolVersion',
+  'agentweave',
   'description',
   'author',
   'homepage',
@@ -140,6 +143,36 @@ export function extractMeta(
   if (typeof manifest.version === 'string' && manifest.version.trim()) {
     meta.version = manifest.version.trim()
   }
+  if (manifest.protocolVersion !== undefined) {
+    if (
+      typeof manifest.protocolVersion !== 'number' ||
+      !Number.isInteger(manifest.protocolVersion) ||
+      manifest.protocolVersion < 1
+    ) {
+      throw new Error('plugin.json 的 protocolVersion 必须是正整数')
+    }
+    meta.protocolVersion = manifest.protocolVersion
+  }
+  if (manifest.agentweave !== undefined) {
+    if (
+      typeof manifest.agentweave !== 'string' ||
+      !manifest.agentweave.trim()
+    ) {
+      throw new Error('plugin.json 的 agentweave 版本要求必须是非空字符串')
+    }
+    meta.agentweave = manifest.agentweave.trim()
+  } else if (
+    isRecord(manifest.engines) &&
+    manifest.engines.agentweave !== undefined
+  ) {
+    if (
+      typeof manifest.engines.agentweave !== 'string' ||
+      !manifest.engines.agentweave.trim()
+    ) {
+      throw new Error('plugin.json 的 engines.agentweave 必须是非空字符串')
+    }
+    meta.agentweave = manifest.engines.agentweave.trim()
+  }
   if (typeof manifest.description === 'string' && manifest.description.trim()) {
     meta.description = manifest.description.trim()
   }
@@ -217,6 +250,13 @@ export function extractMeta(
   }
   const extra: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(manifest)) {
+    if (key === 'engines' && isRecord(value) && 'agentweave' in value) {
+      const restEngines = Object.fromEntries(
+        Object.entries(value).filter(([k]) => k !== 'agentweave'),
+      )
+      if (Object.keys(restEngines).length) extra.engines = restEngines
+      continue
+    }
     if (!KNOWN_META_KEYS.has(key) && !STRIPPED_META_KEYS.has(key)) {
       extra[key] = value
     }
