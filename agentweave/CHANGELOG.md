@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.7.0...plugin-v0.8.0) (2026-12-16)
+
+
+### Features
+
+* **plugin:** 同步多仓库聚合编排、版本守门与更新命令说明 ([ec009b0](https://github.com/bosens-China/AgentWeave/commit/ec009b0fd9a258632eae140057e3fe92a733dba0))
+
 ## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.6.0...plugin-v0.7.0) (2026-12-15)
 
 
