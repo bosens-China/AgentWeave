@@ -9,7 +9,7 @@
   </p>
 </div>
 
-AgentWeave 面向多 Agent 日常协作场景，集中管理 **Skills、MCP、全局规则和跨平台插件（Skills、MCP、Rules、Agents、标准 Hooks 与平台专属配置叠加）**。内置支持 Codex、Claude Code、Cursor、Antigravity 和 Pi（有限支持），并可通过外部适配器扩展更多平台。
+AgentWeave 面向多 Agent 日常协作场景，集中管理 **Skills、MCP、全局规则和跨平台插件（Skills、MCP、Rules、Agents、标准 Hooks、平台专属配置叠加及多仓库构建期聚合）**。内置支持 Codex、Claude Code、Cursor、Antigravity 和 Pi（有限支持），并可通过外部适配器扩展更多平台。
 
 ```mermaid
 flowchart LR
@@ -67,13 +67,14 @@ npx @agentweave/install cleanup --all -y
 
 安装完成后，Agent 会加载两个官方 Skill：
 
-- [`agentweave-core`](agentweave/skills/agentweave-core/SKILL.md)：编写跨平台插件、开发外部平台适配器、构建打包和分发安装。
+- [`agentweave-core`](agentweave/skills/agentweave-core/SKILL.md)：编写跨平台插件、多仓库聚合编排、开发外部平台适配器、构建打包和分发安装。
 - [`agentweave-cli`](agentweave/skills/agentweave-cli/SKILL.md)：管理本机中央仓库、导入已有配置、同步全局规则和多平台资源。
 
 之后直接用自然语言向 Agent 提需求即可，例如：
 
 - “把本机 Codex 的全局规则和 Skills 导入中央仓库，再同步到 Cursor 和 Claude Code”
 - “把当前仓库改造成 AgentWeave 跨平台插件，并配置构建和 Release 打包”
+- “把我的多个独立 Skill 和 MCP 仓库在构建期聚合成一个通用插件并编写协作规则”
 - “为我的自定义 Agent 写一个 AgentWeave 外部平台适配器”
 
 ## Web 界面与 CLI

@@ -62,12 +62,13 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 
 - 旧版插件记录与待恢复记录在原始指纹匹配后升级，保留首次覆盖前的备份。导入原生插件时，对序列化、重新读取和编译后的文件树进行比对，检查配置、规则、钩子、子智能体、脚本和执行权限。
 - 插件规则正文不得嵌入个人或其他插件的区块标记。管理端记录每个规则区块的归属。卸载拆包插件时仅清理该插件的受管区块，组件冲突未解决时保留原规则。
-- 管理端静态读取源码配置中的规则开关，优先使用插件目录和所属包的设置，再读取仓库根配置。无法静态判断时提示并跳过全局规则写入，不执行导入的配置脚本。
+- 管理端静态读取源码配置中的规则开关，优先使用插件目录和所属包的设置，再读取仓库根配置。无法静态判断时提示并跳过全局规则写入，不执行导入的配置脚本；检测到源码配置声明了跨仓聚合 `imports` 时提示先构建或从 Release 归档导入完整合包产物。
 - Pi 管理端同步和独立构建共用扩展注册与清单合并逻辑，支持只含 Pi 扩展的插件，保留扩展依赖的共享文件及执行权限。
 
 ## Core 构建与独立安装器（`@agentweave/core` + `@agentweave/install`）
 
-- `@agentweave/core` 提供 `defineConfig`、`defineAdapter` 与 `agentweave-core build`：
+- `@agentweave/core` 提供 `defineConfig`、`defineAdapter`、`agentweave-core build`、`agentweave-core update` 与 `agentweave-core pack`：
+  - **多仓库标准插件与纯 Skills 仓构建期聚合（`imports`）**：支持将按不同层级或场景维护的多个独立标准插件仓库及存量纯 Skills 仓库在构建阶段单层扁平合包为单一插件（不做子包递归传递依赖、不跨语言代管远程子仓依赖安装、不做单装与合包同机互斥检测）。版本声明对齐 npm SemVer（精确版本、范围版本、主版本号、可选 `tagPrefix` 子包前缀标签及 `#ref`），同时在 `plugin.json` 支持 `protocolVersion` 与 `agentweave`（`engines.agentweave`）兼容范围守门（编译至原生目标清单时自动剥离）。拉取上游时优先免限流直拉匹配版本 Tag 的 GitHub Release `agentweave-dist.tar.gz`（内置 `.agentweave-source/<pluginName>/` 预构建标准快照层），未发布 Release 的仓库回退原生 Git 按需提取：优先读取标准 `agentweave/` 插件目录；若上游不含 `plugin.json`，自动按优先技能容器规则（根 `SKILL.md` → `skills/`、`.agents/skills/`、`.claude/skills/` 等标准容器及 `skills.sh.json` 路径 → 5 层有界兜底递归，不耦合读取外部 `skills-lock.json`）识别纯 Skills 源且不混入上游业务代码。通过 `agentweave-lock.json` 与 `~/.agentweave/cache/imports/`（`AGENTWEAVE_CACHE_DIR`）按不可变摘要固化快照（二次构建零网络请求，`update` / `build --update` 刷新版本），支持不入库的 `agentweave.local.*` / `--override` 本地目录映射与本地 `prepare` 钩子。合并时支持 `include` 严格白名单挑选（指定 ID 不存在时报错）与 `exclude` 黑名单剔除，上游同名组件冲突默认报错，根级资产隔离至 `_modules/<namespace>/` 并全字段重写 MCP（`command`/`args`/`env`/`options.<target>.cwd`）与 Hooks 的 `${PLUGIN_ROOT}` / `./` 路径及 `${PLUGIN_DATA}/<namespace>` 子目录，聚合仓顶层 `agentweave/` 规则置顶统筹并可覆盖同名组件。
   - **约定目录守门**：`agentweave/` 下的 `rules/`（仅单层 `*.md`）、`agents/`（仅单层 `*.md`）、`skills/`（含 `SKILL.md` 的技能目录）与 `hooks.json` 严格按约定扫描，不合规文件仅输出警告不报错，且不会归入 `assets` 或平台产物。
   - **跨平台条件规则与双向还原**：标准 `rules/*.md` 支持通用 YAML frontmatter（`description`、`globs`、`alwaysApply`）并兼容旧版 `<!-- agentweave:cursor ... -->` 注释指令；构建到 Cursor 转为 `.mdc`，构建到 Antigravity 时常驻规则合并为 `rules/AGENTS.md`、条件规则输出为 `rules/<name>.md`（`trigger: glob | model_decision | manual`），并支持 Cursor / Antigravity 产物无损还原回标准源码。
   - **子智能体与标准运行期 Hooks**：`agents/*.md` 支持跨平台 frontmatter 翻译（如 `model: fast|balanced|powerful|inherit` 与 `readonly: true` 自动映射 Claude / Antigravity / Cursor / Codex 字段）；`hooks.json` 对齐 Agent Plugins 1.1.0 最小公约数（`SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`），自动编译为 Codex / Claude Code / Cursor / Antigravity 原生钩子配置（各平台 `.target/` 私货目录仍可覆盖），Pi 等异构平台保持有限支持并输出提示；MCP 与 Hooks 统一支持 `${PLUGIN_ROOT}`（自动映射 `${CLAUDE_PLUGIN_ROOT}` / `${CURSOR_PLUGIN_ROOT}` / Antigravity 相对路径）与 `${PLUGIN_DATA}`。
