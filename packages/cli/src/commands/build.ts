@@ -1,6 +1,10 @@
 import {
   buildPluginProject,
+  formatUpdateSummaryLines,
   packBuildArtifacts,
+  parseOverridePairs,
+  splitDirAndSources,
+  updatePluginProjectImports,
   type BuildTargetPlugin,
 } from '@agentweave/core'
 import { RELEASE_BUNDLE_FILE } from '@agentweave/protocol'
@@ -9,11 +13,7 @@ import { join, resolve } from 'node:path'
 import { loadExternalAdaptersWithDiagnostics } from '../adapters/external/external.js'
 import type { CliContext } from '../cli-io.js'
 
-export async function handleBuildCommand(
-  args: string[],
-  ctx: CliContext,
-): Promise<void> {
-  const from = args[0] ?? ctx.values.from ?? '.'
+async function loadCliExtraAdapters(ctx: CliContext) {
   const repositoryRoot = resolve(
     ctx.values.root ??
       process.env.AGENTWEAVE_HOME ??
@@ -29,6 +29,15 @@ export async function handleBuildCommand(
         pluginDriver?.buildInstallPlan,
     )
     .map(({ config, pluginDriver }) => ({ ...config, ...pluginDriver }))
+  return { extraAdapters, diagnostics }
+}
+
+export async function handleBuildCommand(
+  args: string[],
+  ctx: CliContext,
+): Promise<void> {
+  const from = args[0] ?? ctx.values.from ?? '.'
+  const { extraAdapters, diagnostics } = await loadCliExtraAdapters(ctx)
 
   if (ctx.values.marketplace && ctx.values['no-marketplace']) {
     throw new Error('--marketplace 与 --no-marketplace 不能同时传入')
@@ -38,6 +47,7 @@ export async function handleBuildCommand(
     : ctx.values['no-marketplace']
       ? false
       : undefined
+  const overrides = parseOverridePairs(ctx.values.override)
 
   const manifest = await buildPluginProject({
     from,
@@ -46,6 +56,8 @@ export async function handleBuildCommand(
     pluginVersion: ctx.values['plugin-version'],
     marketplace,
     extraAdapters,
+    ...(ctx.values.update && { update: true }),
+    ...(overrides && { overrides }),
   })
 
   const shouldPack = ctx.values.pack === true || Boolean(ctx.values['pack-out'])
@@ -55,6 +67,7 @@ export async function handleBuildCommand(
         outFile: ctx.values['pack-out']
           ? resolve(ctx.values['pack-out'])
           : resolve(from, RELEASE_BUNDLE_FILE),
+        ...(overrides && { overrides }),
       })
     : null
 
@@ -97,6 +110,31 @@ export async function handleBuildCommand(
   }
 }
 
+export async function handleUpdateCommand(
+  args: string[],
+  ctx: CliContext,
+): Promise<void> {
+  const { extraAdapters } = await loadCliExtraAdapters(ctx)
+  const { from, sources: posSources } = ctx.values.from
+    ? { from: resolve(process.cwd(), ctx.values.from), sources: args }
+    : await splitDirAndSources(process.cwd(), args)
+  const targetSources = [...posSources, ...(ctx.values.source ?? [])]
+  const overrides = parseOverridePairs(ctx.values.override)
+  const result = await updatePluginProjectImports({
+    from,
+    extraAdapters,
+    ...(targetSources.length && { sources: targetSources }),
+    ...(overrides && { overrides }),
+  })
+  if (ctx.values.json) {
+    ctx.print(result)
+    return
+  }
+  for (const line of formatUpdateSummaryLines(result)) {
+    ctx.print(line)
+  }
+}
+
 export async function handlePackCommand(
   args: string[],
   ctx: CliContext,
@@ -105,7 +143,12 @@ export async function handlePackCommand(
   const outFile = ctx.values.out
     ? resolve(ctx.values.out)
     : resolve(RELEASE_BUNDLE_FILE)
-  const packed = await packBuildArtifacts({ from, outFile })
+  const overrides = parseOverridePairs(ctx.values.override)
+  const packed = await packBuildArtifacts({
+    from,
+    outFile,
+    ...(overrides && { overrides }),
+  })
   if (ctx.values.json) {
     ctx.print({
       archivePath: packed.archivePath,

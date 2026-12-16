@@ -4,7 +4,11 @@ import { errorMessage } from './errors.js'
 import { createService } from './service/index.js'
 import { createCliContext, help, openBrowser, parseCliArgs } from './cli-io.js'
 import { handleAdapterCommand } from './commands/adapters.js'
-import { handleBuildCommand, handlePackCommand } from './commands/build.js'
+import {
+  handleBuildCommand,
+  handlePackCommand,
+  handleUpdateCommand,
+} from './commands/build.js'
 import { handlePluginCommand } from './commands/cleanup.js'
 import { handleRulesCommand } from './commands/rules.js'
 import { handleOverviewCommand } from './commands/status.js'
@@ -69,6 +73,7 @@ async function main() {
     return
   }
   if (command === 'build') return handleBuildCommand(args, ctx)
+  if (command === 'update') return handleUpdateCommand(args, ctx)
   if (command === 'pack') return handlePackCommand(args, ctx)
   if (command === 'rules' || command === 'instructions')
     return handleRulesCommand(args, ctx)

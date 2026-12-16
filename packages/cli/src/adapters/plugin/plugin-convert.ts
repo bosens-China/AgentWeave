@@ -87,6 +87,7 @@ function buildFallbackSource(resource: Resource): PluginSource {
       rules: { fallbackToInstructions: true },
       copy: [],
       exclude: [],
+      imports: [],
       adapters: [],
     },
     meta: {

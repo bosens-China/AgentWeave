@@ -4,11 +4,12 @@ import {
   AGENTWEAVE_SOURCE_DIR,
   BUILD_MANIFEST_FILE,
 } from '@agentweave/core'
-import type {
-  BuildManifest,
-  ExternalAdapterConfig,
-  PluginFormat,
-  Resource,
+import {
+  SOURCE_SNAPSHOT_DIR,
+  type BuildManifest,
+  type ExternalAdapterConfig,
+  type PluginFormat,
+  type Resource,
 } from '@agentweave/protocol'
 import { posix } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
@@ -79,6 +80,13 @@ export function ignoredBuildDirectories(files: Tree['files']): Set<string> {
     (path) =>
       path === BUILD_MANIFEST_FILE || path.endsWith(`/${BUILD_MANIFEST_FILE}`),
   )
+  if (
+    Object.keys(files).some((path) =>
+      path.startsWith(`${SOURCE_SNAPSHOT_DIR}/`),
+    )
+  ) {
+    ignored.add(SOURCE_SNAPSHOT_DIR)
+  }
   if (!buildManifestPaths.length) return ignored
 
   const hasCanonicalSource =

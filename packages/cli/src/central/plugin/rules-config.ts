@@ -34,7 +34,10 @@ function property(node: unknown, name: string): unknown {
 }
 
 // 导入的代码不可信，只读取字面量，不能用构建端的模块加载器。
-function staticFallback(text: string, json: boolean): boolean | undefined {
+function staticAnalyzeConfig(
+  text: string,
+  json: boolean,
+): { rulesFallback?: boolean; hasImports?: boolean } {
   try {
     const { program } = parse(json ? 'export default (' + text + ')' : text, {
       sourceType: 'module',
@@ -43,7 +46,7 @@ function staticFallback(text: string, json: boolean): boolean | undefined {
     const exported = program.body.find(
       (item) => item.type === 'ExportDefaultDeclaration',
     )
-    if (!exported) return undefined
+    if (!exported) return {}
     let config = unwrap(exported.declaration)
     if (
       object(config) &&
@@ -54,23 +57,32 @@ function staticFallback(text: string, json: boolean): boolean | undefined {
     ) {
       config = unwrap(config.arguments[0])
     }
+    const importsNode = property(config, 'imports')
+    const hasImports =
+      object(importsNode) &&
+      importsNode.type === 'ArrayExpression' &&
+      Array.isArray(importsNode.elements) &&
+      importsNode.elements.length > 0
+
     const rules = property(config, 'rules')
-    if (rules === undefined) return true
+    if (rules === undefined) return { rulesFallback: true, hasImports }
     const flag =
       object(rules) && rules.type === 'BooleanLiteral'
         ? rules
         : property(rules, 'fallbackToInstructions')
-    if (flag === undefined) return true
+    if (flag === undefined) return { rulesFallback: true, hasImports }
     if (
       object(flag) &&
       flag.type === 'BooleanLiteral' &&
       typeof flag.value === 'boolean'
-    )
-      return flag.value
+    ) {
+      return { rulesFallback: flag.value, hasImports }
+    }
+    return { hasImports }
   } catch {
     // 无法静态确定的配置不允许写入全局文件。
+    return {}
   }
-  return undefined
 }
 
 export function rulesFallbackEnabled(
@@ -81,13 +93,18 @@ export function rulesFallbackEnabled(
     Object.hasOwn(files, path),
   )
   if (!file) return true
-  const enabled = staticFallback(
+  const analyzed = staticAnalyzeConfig(
     decodeBase64(files[file]),
     file.endsWith('.json'),
   )
-  if (enabled === undefined)
+  if (analyzed.hasImports) {
+    warnings?.push(
+      `检测到 ${file} 声明了跨仓聚合 imports；源码导入仅包含当前仓库顶层组件，请先运行 build 构建或从 Release 归档导入完整合包插件`,
+    )
+  }
+  if (analyzed.rulesFallback === undefined)
     warnings?.push(`无法静态解析 ${file} 的规则设置，已跳过全局规则写入`)
-  return enabled === true
+  return analyzed.rulesFallback === true
 }
 
 // agentweave/ 的上级配置不随源码子树入库。仅带入规则开关，避免复制可执行配置。
