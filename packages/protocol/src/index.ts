@@ -10,6 +10,7 @@ export * from './mcp.js'
 export * from './hooks.js'
 export * from './adapter.js'
 export * from './build-manifest.js'
+export * from './composition.js'
 export * from './instruction-block.js'
 
 export type ResourceKind = 'skill' | 'mcp' | 'instructions' | 'plugin'

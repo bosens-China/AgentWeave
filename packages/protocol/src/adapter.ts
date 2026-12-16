@@ -2,6 +2,7 @@ import type {
   BuildInstallStep,
   BuildTargetInstallPlan,
 } from './build-manifest.js'
+import type { PluginImport } from './composition.js'
 import type { StandardHooksConfig } from './hooks.js'
 
 export const ADAPTER_API_VERSION = 1 as const
@@ -120,6 +121,10 @@ export type AgentWeaveSourceConfig = {
   rules?: RulesConfig
   copy?: CopyRule[]
   exclude?: ExcludeRule[]
+  /** Upstream standard plugin repositories/directories composed at build time. */
+  imports?: PluginImport[]
+  /** Optional local preparation command executed when loading a local source directory. */
+  prepare?: string
 }
 
 export type ExternalAdapterDiagnostic = {

@@ -101,6 +101,8 @@ export type BuildManifest = {
   version: 1 | 2
   /** Install step protocol version required by `@agentweave/install` (currently `1`). */
   installApiVersion?: number
+  /** Standard plugin source protocol version used to compile this build. */
+  protocolVersion?: number
   pluginName: string
   plugins?: string[]
   pluginVersion?: string
