@@ -240,10 +240,6 @@ export function compilePlugin(
       warnings.push(
         `${source.meta.name} → ${target.name}：该平台不支持插件级规则，构建产物不会包含 rules（${source.rules.map((r) => r.filename).join('、')}）`,
       )
-    } else {
-      warnings.push(
-        `${source.meta.name} → ${target.name}：该平台不支持插件级规则，插件包不含 rules（${source.rules.map((r) => r.filename).join('、')}），将在安装时写入全局规则区块`,
-      )
     }
   }
 

@@ -109,7 +109,7 @@ describe('@agentweave/core', () => {
     expect(codex.tree.files['hooks/hooks.json']).toBeDefined()
     expect(codex.tree.files['.app.json']).toBeDefined()
     expect(codex.tree.files['rules/AGENTS.md']).toBeUndefined()
-    expect(codex.warnings.some((w) => w.includes('不含 rules'))).toBe(true)
+    expect(codex.warnings.some((w) => w.includes('不含 rules'))).toBe(false)
     const codexMcp = JSON.parse(decodeBase64(codex.tree.files['mcp.json']))
     expect(codexMcp.mcpServers.docs.type).toBe('streamable-http')
     expect(codexMcp.mcpServers.localTool.type).toBe('stdio')

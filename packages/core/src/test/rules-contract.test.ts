@@ -234,6 +234,54 @@ describe('convention directory contract, Cursor comment directives, rules fallba
       join(repo, 'agentweave/skills/lint/SKILL.md'),
       '---\nname: lint\ndescription: Lint\n---\nRun lint.\n',
     )
+    // With default rules fallback enabled, mixed plugins build cleanly without false-positive warnings
+    await writeFile(
+      join(repo, 'agentweave/mcp.json'),
+      JSON.stringify({
+        mcpServers: { docs: { url: 'https://docs.example.test/mcp' } },
+      }),
+    )
+    const fallbackManifest = await buildPluginProject({
+      from: repo,
+      outDir: 'dist-fallback',
+      targets: ['codex', 'claude', 'pi'],
+    })
+    for (const target of fallbackManifest.targets) {
+      expect(
+        target.install?.steps.some(
+          (step) => step.type === 'upsert-instruction-block',
+        ),
+      ).toBe(true)
+      expect(target.warnings).toEqual([])
+    }
+
+    // Custom adapter with no native rules and no global instructions path must still warn
+    const noInstructionsManifest = await buildPluginProject({
+      from: repo,
+      outDir: 'dist-custom-no-inst',
+      targets: ['bare'],
+      extraAdapters: [
+        {
+          apiVersion: 1,
+          id: 'bare',
+          name: 'Bare',
+          pluginSupport: 'full',
+          pluginSpec: {
+            manifestPath: 'plugin.json',
+            mcpPath: 'mcp.json',
+            mcpVariant: 'standard',
+            installDir: '~/.bare/plugins',
+            rulesFormat: 'none',
+          },
+        },
+      ],
+    })
+    expect(
+      noInstructionsManifest.targets[0].warnings.some((w) =>
+        w.includes('未配置全局规则路径'),
+      ),
+    ).toBe(true)
+
     const disabledManifest = await buildPluginProject({
       from: repo,
       outDir: 'dist-off',

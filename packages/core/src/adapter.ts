@@ -244,6 +244,7 @@ export type AdapterUninstallContext = {
   pluginName: string
   home: string
   dryRun: boolean
+  mode?: 'inspect' | 'uninstall'
 }
 
 export type AdapterUninstallResult = {

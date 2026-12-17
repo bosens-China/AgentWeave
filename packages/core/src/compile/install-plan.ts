@@ -99,6 +99,32 @@ export function buildRulesFallbackStep(
   }
 }
 
+function warnDroppedFallbackRules(
+  source: PluginSource,
+  adapter: Pick<UnifiedAdapter, 'name' | 'instructions' | 'pluginSpec'>,
+  steps: BuildInstallStep[],
+  warnings: string[],
+): void {
+  if (!source.rules.length || !source.config.rules.fallbackToInstructions)
+    return
+  if ((adapter.pluginSpec?.rulesFormat ?? 'none') !== 'none') return
+  if (steps.some((step) => step.type === 'upsert-instruction-block')) return
+  if (!formatRulesForInstructionBlock(source.rules)) return
+  const hasInstructionsPath = (
+    Array.isArray(adapter.instructions)
+      ? adapter.instructions
+      : adapter.instructions
+        ? [adapter.instructions]
+        : []
+  ).some((p) => p.trim().length > 0)
+  const ruleNames = source.rules.map((r) => r.filename).join('、')
+  warnings.push(
+    hasInstructionsPath
+      ? `${source.meta.name} → ${adapter.name}：该平台不支持插件级规则且未生成全局规则区块安装步骤，构建产物不会包含 rules（${ruleNames}）`
+      : `${source.meta.name} → ${adapter.name}：该平台不支持插件级规则且未配置全局规则路径，构建产物不会包含 rules（${ruleNames}）`,
+  )
+}
+
 function asUnifiedAdapter(plugin: BuildTargetPlugin): UnifiedAdapter {
   return plugin as UnifiedAdapter
 }
@@ -156,7 +182,9 @@ export async function resolveTargetInstallPlan(
       const mcpStep = buildMcpMergeStep(source, adapter, warnings)
       if (mcpStep) steps.push(mcpStep)
     }
-    if (!custom.supported && custom.unsupportedReason) {
+    if (custom.supported) {
+      warnDroppedFallbackRules(source, adapter, steps, warnings)
+    } else if (custom.unsupportedReason) {
       warnings.push(
         `${source.meta.name} → ${adapter.name}：${custom.unsupportedReason}`,
       )
@@ -179,6 +207,7 @@ export async function resolveTargetInstallPlan(
     ]
     const rulesStep = buildRulesFallbackStep(source, adapter)
     if (rulesStep) steps.push(rulesStep)
+    warnDroppedFallbackRules(source, adapter, steps, warnings)
     return {
       ...commonMeta,
       method: 'package',
