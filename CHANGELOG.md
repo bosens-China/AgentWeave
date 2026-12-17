@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.2](https://github.com/bosens-China/AgentWeave/compare/cli-v0.10.1...cli-v0.10.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **cli:** 管理端同步迁出暂存目录并补齐改名占用与跨盘回退 ([56c41b5](https://github.com/bosens-China/AgentWeave/commit/56c41b597876a8b16d2c4b47917fea73cdaf5457))
+* **protocol:** 迁出插件暂存目录至宿主监控区外并补充改名重试与残留清理 ([8681dca](https://github.com/bosens-China/AgentWeave/commit/8681dca1b7d41d526291d8ed239f5fe0bce8511e))
+
 ## [0.10.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.10.0...cli-v0.10.1) (2026-12-17)
 
 
