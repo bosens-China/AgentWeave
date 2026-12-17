@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.10.0...cli-v0.10.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **adapters:** 区分只读状态探测与卸载模式并移除 Pi 自动适配构建警告 ([5a27f2c](https://github.com/bosens-China/AgentWeave/commit/5a27f2c9921c83503a727aa50598dc760fd62e6e))
+* **core:** 开启规则自动回退时不再输出构建期将来时警告 ([239342a](https://github.com/bosens-China/AgentWeave/commit/239342a1bc0ceba2c7109ad770a48fcea3cb8cd9))
+
 ## [0.10.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.9.0...cli-v0.10.0) (2026-12-16)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.5.0...core-v0.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **core:** 开启规则自动回退时不再输出构建期将来时警告 ([239342a](https://github.com/bosens-China/AgentWeave/commit/239342a1bc0ceba2c7109ad770a48fcea3cb8cd9))
+
 ## [0.5.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.4.0...core-v0.5.0) (2026-12-16)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.5.0...install-v0.5.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **install:** 只读检查过滤卸载提示并按记录追踪 Pi MCP 清理 ([a4cef92](https://github.com/bosens-China/AgentWeave/commit/a4cef92739535287bc6bb88235144e4b29a4fb8b))
+
 ## [0.5.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.4.1...install-v0.5.0) (2026-12-15)
 
 
