@@ -28,7 +28,7 @@
     "dev": "tsx watch src/cli.ts serve --dev",
     "cli": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "prepack": "pnpm --workspace-root run build"
+    "prepack": "pnpm --parallel --filter @agentweave/cli --filter @agentweave/web run build"
   },
   "dependencies": {
     "@babel/parser": "^7.29.15",
