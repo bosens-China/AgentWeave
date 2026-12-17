@@ -1,6 +1,6 @@
 import type { Candidate, Resource } from '@agentweave/protocol'
 import { lstat, realpath } from 'node:fs/promises'
-import { extname, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import {
   applyFileOperations,
   fingerprint,
@@ -154,9 +154,11 @@ export async function readNpmBundle(from: string, root: string) {
           )
         return
       }
-      await applyFileOperations(root, [
-        { path: runtime, expected: null, ...tree },
-      ])
+      await applyFileOperations(
+        root,
+        [{ path: runtime, expected: null, ...tree }],
+        { stageRoot: dirname(runtime) },
+      )
     },
   }
 }

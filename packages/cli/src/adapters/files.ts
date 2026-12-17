@@ -1,16 +1,13 @@
 import type { Resource } from '@agentweave/protocol'
-import { errorCode, errorMessage } from '../errors.js'
-import type { FileOperation, Tree } from './types.js'
+import { errorCode } from '../errors.js'
+import type { Tree } from './types.js'
 import { createHash } from 'node:crypto'
 import {
   lstat,
   mkdir,
-  mkdtemp,
   readFile,
   readdir,
   realpath,
-  rename,
-  rm,
   writeFile,
 } from 'node:fs/promises'
 import {
@@ -22,14 +19,9 @@ import {
   relative,
   sep,
 } from 'node:path'
-import {
-  describeBusyFsError,
-  isBusyFsError,
-  recordPendingCleanup,
-  syncDirectoryInPlace,
-  underSyncLock,
-} from '@agentweave/protocol/node'
+import { underSyncLock } from '@agentweave/protocol/node'
 export { underSyncLock }
+export { applyFileOperations } from './sync/apply-operations.js'
 
 export const keyOf = (value: Pick<Resource, 'kind' | 'id'>) =>
   `${value.kind}:${value.id}`
@@ -223,160 +215,5 @@ export async function actualPath(path: string) {
     const parent = dirname(current)
     if (parent === current) return path
     current = parent
-  }
-}
-
-export async function applyFileOperations(
-  home: string,
-  operations: FileOperation[],
-  options?: {
-    warnings?: string[]
-    targetId?: string
-    targetName?: string
-  },
-) {
-  const stages: (FileOperation & {
-    directory: string
-    before: string
-    after: string
-    saved?: boolean
-    moved?: boolean
-    rollbackInPlace?: () => Promise<void>
-    cleanupInPlace?: () => Promise<void>
-  })[] = []
-  let preserveRecovery = false
-  try {
-    for (const operation of operations) {
-      const { path, expected } = operation
-      await assertParents(home, path)
-      if ((await pathState(path)) !== expected)
-        throw new Error(`同步目标已变化，请重新预览：${path}`)
-      await mkdir(dirname(path), { recursive: true })
-      const directory = await mkdtemp(join(dirname(path), '.agentweave-sync-'))
-      const stage = {
-        ...operation,
-        directory,
-        before: join(directory, 'before'),
-        after: join(directory, 'after'),
-      }
-      stages.push(stage)
-      if (operation.files)
-        await writeTree(stage.after, operation.files, operation.modes)
-      if (typeof operation.text === 'string') {
-        await writeFile(stage.after, operation.text, {
-          mode: operation.mode ?? 0o600,
-        })
-      }
-    }
-    for (const stage of stages) {
-      await assertParents(home, stage.path)
-      if ((await pathState(stage.path)) !== stage.expected)
-        throw new Error(`同步目标已变化，请重新预览：${stage.path}`)
-      if (stage.verifyTree) {
-        const { files, modes = {} } = await readTree(await realpath(stage.path))
-        if (fingerprint({ files, modes }) !== stage.beforeFingerprint)
-          throw new Error(`同步目标内容已变化，请重新预览：${stage.path}`)
-      }
-      let inPlaceDone = false
-      if (stage.expected) {
-        try {
-          await rename(stage.path, stage.before)
-          stage.saved = true
-        } catch (error) {
-          const isDir = (await optional(lstat, stage.path))?.isDirectory() === true
-          if (stage.files && isDir && isBusyFsError(error)) {
-            const targetMap = new Map(
-              Object.entries(stage.files).map(([rel, base64]) => [
-                rel,
-                {
-                  content: Buffer.from(base64, 'base64'),
-                  mode: stage.modes?.[rel],
-                },
-              ]),
-            )
-            const inPlace = await syncDirectoryInPlace(stage.path, targetMap, {
-              preserveRollback: true,
-            })
-            stage.rollbackInPlace = inPlace.rollback
-            stage.cleanupInPlace = inPlace.cleanupRollback
-            options?.warnings?.push(
-              ...inPlace.warnings,
-              '插件目录正被占用，已原地增量更新文件；当前会话可能需要重新加载。',
-            )
-            if (inPlace.busyEmptyDirs.length && options?.targetId) {
-              await recordPendingCleanup(
-                home,
-                inPlace.busyEmptyDirs.map((dir) => ({
-                  targetId: options.targetId!,
-                  targetName: options.targetName ?? options.targetId!,
-                  pluginName: basename(stage.path),
-                  path: dir,
-                  reason: 'occupied-empty-dir',
-                })),
-              )
-            }
-            inPlaceDone = true
-          } else if (
-            !stage.files &&
-            stage.text === undefined &&
-            stage.deferBusyDelete &&
-            isBusyFsError(error)
-          ) {
-            await recordPendingCleanup(home, [
-              { ...stage.deferBusyDelete, path: stage.path },
-            ])
-            options?.warnings?.push(
-              `旧版本目录暂被占用，新版本已生效；稍后可运行 agentweave plugin cleanup 清理：${stage.path}`,
-            )
-            inPlaceDone = true
-          } else if (isBusyFsError(error)) {
-            throw describeBusyFsError('替换同步目标', stage.path, error)
-          } else {
-            throw error
-          }
-        }
-      }
-      if (!inPlaceDone && (stage.files || typeof stage.text === 'string')) {
-        try {
-          await rename(stage.after, stage.path)
-          stage.moved = true
-        } catch (error) {
-          if (isBusyFsError(error)) {
-            throw describeBusyFsError('写入同步目标', stage.path, error)
-          }
-          throw error
-        }
-      }
-    }
-  } catch (error) {
-    const errors = []
-    for (const stage of [...stages].reverse()) {
-      try {
-        if (stage.rollbackInPlace) await stage.rollbackInPlace()
-        if (stage.moved)
-          await rm(stage.path, { recursive: Boolean(stage.files), force: true })
-        if (stage.saved) await rename(stage.before, stage.path)
-      } catch {
-        errors.push(stage.directory)
-      }
-    }
-    if (errors.length) {
-      preserveRecovery = true
-      throw new Error(
-        `${errorMessage(error)}。回退未完全成功，原始文件保留在：${errors.join('、')}`,
-        { cause: error },
-      )
-    }
-    throw error
-  } finally {
-    await Promise.all(
-      stages.map((stage) => stage.cleanupInPlace?.().catch(() => {})),
-    )
-    if (!preserveRecovery)
-      await Promise.all(
-        stages.map((stage) =>
-          rm(stage.directory, { recursive: true, force: true }).catch(() => {}),
-        ),
-      )
   }
 }
