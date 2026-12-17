@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2](https://github.com/bosens-China/AgentWeave/compare/install-v0.5.1...install-v0.5.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **install:** 安装器暂存移出宿主监控目录并在改名受阻时回退原地写入 ([2d4985b](https://github.com/bosens-China/AgentWeave/commit/2d4985ba05535620374d0404fd912d4150f3108f))
+
 ## [0.5.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.5.0...install-v0.5.1) (2026-12-17)
 
 
