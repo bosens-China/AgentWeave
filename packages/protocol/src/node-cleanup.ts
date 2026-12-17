@@ -1,4 +1,4 @@
-import { readdir, rm, rmdir } from 'node:fs/promises'
+import { lstat, readdir, rm, rmdir } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import type {
   PluginCleanupCandidate,
@@ -24,6 +24,16 @@ import { underSyncLock } from './node-plugin-lock.js'
 import { describeBusyFsError, isBusyFsError } from './node-tree-sync.js'
 
 export { recordPendingCleanup }
+
+async function hasPreservedBackup(stageDir: string): Promise<boolean> {
+  // .agentweave-inplace-* 仅用于单次原地同步回滚，不承载人工恢复备份
+  if (basename(stageDir).startsWith('.agentweave-inplace-')) return false
+  for (const name of ['backup', 'before']) {
+    const info = await lstat(join(stageDir, name)).catch(() => null)
+    if (info) return true
+  }
+  return false
+}
 
 export async function inspectPluginCleanup(options: {
   home: string
@@ -85,6 +95,7 @@ export async function inspectPluginCleanup(options: {
       }
       if (pluginFilter) continue
       const fullPath = resolve(join(dir, entry.name))
+      if (await hasPreservedBackup(fullPath)) continue
       if (!found.has(pathKey(fullPath))) {
         found.set(pathKey(fullPath), {
           id: candidateId(container.targetId, fullPath),
@@ -108,6 +119,12 @@ export async function inspectPluginCleanup(options: {
     const key = pathKey(absPath)
     if (found.has(key)) continue
     if (!isAllowedManagedPath(home, absPath)) continue
+    if (
+      entry.reason === 'stale-temp' &&
+      !TEMP_DIR_PREFIXES.some((prefix) => basename(absPath).startsWith(prefix))
+    ) {
+      continue
+    }
     if (entry.reason === 'occupied-empty-dir') {
       if (!(await isEmptyRealDirectory(absPath))) continue
     } else if (!(await isRealDirectory(absPath))) {
@@ -115,7 +132,7 @@ export async function inspectPluginCleanup(options: {
     }
     if (
       entry.targetId === 'pi' &&
-      entry.reason !== 'occupied-empty-dir' &&
+      entry.reason === 'pi-old-package' &&
       (!piActive.ok || piActive.paths.has(key))
     ) {
       continue
@@ -128,6 +145,32 @@ export async function inspectPluginCleanup(options: {
       path: absPath,
       reason: entry.reason,
     })
+  }
+
+  // 4. 扫描 ~/.agentweave/tmp 下未登记且不含回滚备份的残留临时目录
+  if ((!targetFilter || targetFilter.has('agentweave')) && !pluginFilter) {
+    const tmpDir = join(home, '.agentweave', 'tmp')
+    if (await isRealDirectory(tmpDir)) {
+      for (const entry of await readdir(tmpDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+        if (
+          !TEMP_DIR_PREFIXES.some((prefix) => entry.name.startsWith(prefix))
+        ) {
+          continue
+        }
+        const fullPath = resolve(join(tmpDir, entry.name))
+        if (found.has(pathKey(fullPath))) continue
+        if (await hasPreservedBackup(fullPath)) continue
+        found.set(pathKey(fullPath), {
+          id: candidateId('agentweave', fullPath),
+          targetId: 'agentweave',
+          targetName: 'AgentWeave',
+          pluginName: entry.name,
+          path: fullPath,
+          reason: 'stale-temp',
+        })
+      }
+    }
   }
 
   const items: PluginCleanupOutcomeItem[] = [...found.values()].map((item) => ({

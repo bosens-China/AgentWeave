@@ -6,11 +6,13 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   rmdir,
+  stat,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, join, relative, sep } from 'node:path'
+import { dirname, join, parse, relative, resolve, sep } from 'node:path'
 
 export type SyncFileEntry = {
   content: Buffer
@@ -19,6 +21,7 @@ export type SyncFileEntry = {
 
 export type InPlaceSyncOptions = {
   preserveRollback?: boolean
+  stageRoot?: string
 }
 
 export type InPlaceSyncResult = {
@@ -29,6 +32,8 @@ export type InPlaceSyncResult = {
   cleanupRollback?: () => Promise<void>
 }
 
+const DEFAULT_BUSY_RETRY_DELAYS_MS = [50, 120, 250]
+
 function errnoCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException)?.code
 }
@@ -36,6 +41,76 @@ function errnoCode(error: unknown): string | undefined {
 export function isBusyFsError(error: unknown): boolean {
   const code = errnoCode(error)
   return code === 'EPERM' || code === 'EACCES' || code === 'EBUSY'
+}
+
+export function isCrossDeviceError(error: unknown): boolean {
+  return errnoCode(error) === 'EXDEV'
+}
+
+export function defaultStageRoot(home?: string): string | undefined {
+  return home ? join(resolve(home), '.agentweave', 'tmp') : undefined
+}
+
+async function canUseExternalStageRoot(
+  destPath: string,
+  stageRoot: string,
+): Promise<boolean> {
+  if (process.platform === 'win32') {
+    return (
+      parse(resolve(destPath)).root.toLowerCase() ===
+      parse(resolve(stageRoot)).root.toLowerCase()
+    )
+  }
+  await mkdir(stageRoot, { recursive: true })
+  const [rootStat, parentStat] = await Promise.all([
+    stat(stageRoot).catch(() => null),
+    stat(dirname(destPath)).catch(() => null),
+  ])
+  if (!rootStat || !parentStat) return false
+  return rootStat.dev === parentStat.dev
+}
+
+/**
+ * 在宿主监控目录之外（优先 ~/.agentweave/tmp）创建临时暂存目录，
+ * 避免 Windows 下宿主监听器在 rename 前抢先持有临时目录句柄。
+ */
+export async function createStageDir(
+  destPath: string,
+  prefix: string,
+  stageRoot?: string,
+): Promise<string> {
+  const baseDir =
+    stageRoot && (await canUseExternalStageRoot(destPath, stageRoot))
+      ? stageRoot
+      : dirname(destPath)
+  await mkdir(baseDir, { recursive: true })
+  return mkdtemp(join(baseDir, prefix))
+}
+
+/**
+ * 对 Windows 杀软或索引器引起的短时目录/文件占用做有限次退避重试。
+ */
+export async function renameWithBusyRetry(
+  from: string,
+  to: string,
+  options?: { delaysMs?: number[] },
+): Promise<void> {
+  const delays = options?.delaysMs ?? DEFAULT_BUSY_RETRY_DELAYS_MS
+  let attempt = 0
+  while (true) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      if (!isBusyFsError(error) || attempt >= delays.length) {
+        throw error
+      }
+      await new Promise((resolveDelay) =>
+        setTimeout(resolveDelay, delays[attempt]),
+      )
+      attempt++
+    }
+  }
 }
 
 export function describeBusyFsError(
@@ -152,8 +227,22 @@ export async function syncDirectoryInPlace(
   targetFiles: Map<string, SyncFileEntry>,
   options: InPlaceSyncOptions = {},
 ): Promise<InPlaceSyncResult> {
-  const existing = await scanExistingFiles(destDir, targetFiles)
-  const stage = await mkdtemp(join(dirname(destDir), '.agentweave-inplace-'))
+  const destInfo = await lstat(destDir).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return null
+      throw error
+    },
+  )
+  if (destInfo && (destInfo.isSymbolicLink() || !destInfo.isDirectory())) {
+    throw new Error(
+      `插件入口为未核验的符号链接或非目录，已保留原路径。请检查：${destDir}`,
+    )
+  }
+  const stage = await createStageDir(
+    destDir,
+    '.agentweave-inplace-',
+    options.stageRoot,
+  )
   const backupDir = join(stage, 'backup')
   const backedUp: string[] = []
   const created: string[] = []
@@ -161,6 +250,7 @@ export async function syncDirectoryInPlace(
   const busyEmptyDirs: string[] = []
   let written = 0
   let keepStage = false
+  let createdRoot = false
 
   async function rollback(): Promise<void> {
     for (const rel of created) {
@@ -174,6 +264,9 @@ export async function syncDirectoryInPlace(
       await mkdir(dirname(target), { recursive: true }).catch(() => {})
       await copyFile(bak, target).catch(() => {})
     }
+    if (createdRoot) {
+      await rm(destDir, { recursive: true, force: true }).catch(() => {})
+    }
   }
 
   async function cleanupRollback(): Promise<void> {
@@ -181,6 +274,14 @@ export async function syncDirectoryInPlace(
   }
 
   try {
+    let existing: Map<string, Buffer>
+    if (destInfo === null) {
+      await mkdir(destDir, { recursive: true })
+      createdRoot = true
+      existing = new Map<string, Buffer>()
+    } else {
+      existing = await scanExistingFiles(destDir, targetFiles)
+    }
     // 1. 识别需要新增、修改或删除的文件
     const toWrite: Array<[string, SyncFileEntry]> = []
     for (const [rel, entry] of targetFiles) {

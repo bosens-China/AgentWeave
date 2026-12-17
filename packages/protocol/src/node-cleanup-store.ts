@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto'
-import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { dirname, join, relative, resolve } from 'node:path'
 import type { PluginCleanupReason } from './api.js'
 
@@ -215,7 +222,10 @@ export function isAllowedManagedPath(
   targetPath: string,
 ): boolean {
   const absHome = resolve(home)
-  if (isWithinDir(join(absHome, '.agentweave', 'installed'), targetPath)) {
+  if (
+    isWithinDir(join(absHome, '.agentweave', 'installed'), targetPath) ||
+    isWithinDir(join(absHome, '.agentweave', 'tmp'), targetPath)
+  ) {
     return true
   }
   return BUILTIN_PLUGIN_CONTAINERS.some((c) =>

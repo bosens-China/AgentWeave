@@ -33,8 +33,12 @@ export {
   recordPendingCleanup,
 } from './node-cleanup.js'
 export {
+  createStageDir,
+  defaultStageRoot,
   describeBusyFsError,
   isBusyFsError,
+  isCrossDeviceError,
+  renameWithBusyRetry,
   syncDirectoryInPlace,
   type InPlaceSyncOptions,
   type InPlaceSyncResult,
