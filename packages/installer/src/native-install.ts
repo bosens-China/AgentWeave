@@ -267,7 +267,11 @@ export async function executeNativeCliStep(options: {
       )
     }
 
-    await writeTreeFiles(marketRoot, { files: bundleFiles, modes: bundleModes })
+    await writeTreeFiles(
+      marketRoot,
+      { files: bundleFiles, modes: bundleModes },
+      { home },
+    )
   }
 
   const envKey = cli === 'codex' ? 'CODEX_HOME' : 'CLAUDE_CONFIG_DIR'

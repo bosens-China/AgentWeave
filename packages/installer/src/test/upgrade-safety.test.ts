@@ -1,5 +1,12 @@
 import { watch } from 'node:fs'
-import { lstat, mkdir, readFile, rename, symlink, writeFile } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readFile,
+  rename,
+  symlink,
+  writeFile,
+} from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import {
@@ -160,9 +167,9 @@ it('cleans verified Pi old packages and stale temp directories without touching 
   })
   const preview = JSON.parse(dryOut[0])
   expect(preview.items).toHaveLength(2)
-  expect(
-    preview.items.map((i: { path: string }) => i.path).sort(),
-  ).toEqual([oldManagedDir, staleTemp].sort())
+  expect(preview.items.map((i: { path: string }) => i.path).sort()).toEqual(
+    [oldManagedDir, staleTemp].sort(),
+  )
 
   const applyOut: string[] = []
   await runInstallerCli({
@@ -259,4 +266,25 @@ it('does not flag active Pi package when Windows path casing differs in settings
   )
   const preview = await inspectPluginCleanup({ home })
   expect(preview.items).toHaveLength(0)
+})
+
+it('cleans stale temp dirs under ~/.agentweave/tmp while protecting preserved rollback backups', async () => {
+  const home = await makeTempDir()
+  const tmpRoot = join(home, '.agentweave/tmp')
+  const staleTemp = join(tmpRoot, '.agentweave-install-stale')
+  const preservedBackupStage = join(tmpRoot, '.agentweave-install-recover')
+  await mkdir(join(staleTemp, 'new'), { recursive: true })
+  await writeFile(join(staleTemp, 'new/a.txt'), 'new')
+  await mkdir(join(preservedBackupStage, 'backup'), { recursive: true })
+  await writeFile(join(preservedBackupStage, 'backup/old.txt'), 'keep')
+
+  const preview = await inspectPluginCleanup({ home })
+  expect(preview.items.map((item) => item.path)).toEqual([staleTemp])
+
+  const applied = await applyPluginCleanup({ home, dryRun: false })
+  expect(applied.cleanedCount).toBe(1)
+  await expect(lstat(staleTemp)).rejects.toThrow()
+  expect(
+    await readFile(join(preservedBackupStage, 'backup/old.txt'), 'utf8'),
+  ).toBe('keep')
 })

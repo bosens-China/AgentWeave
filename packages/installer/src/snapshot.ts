@@ -3,17 +3,19 @@ import {
   chmod,
   lstat,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
-  rename,
   rm,
   writeFile,
 } from 'node:fs/promises'
 import { dirname, join, relative, resolve, sep } from 'node:path'
 import {
+  createStageDir,
+  defaultStageRoot,
   describeBusyFsError,
   isBusyFsError,
+  isCrossDeviceError,
+  renameWithBusyRetry,
   syncDirectoryInPlace,
 } from '@agentweave/protocol/node'
 
@@ -22,11 +24,17 @@ type FileSnapshot = {
   modes: Record<string, number>
 }
 
+export type WriteTreeOptions = {
+  home?: string
+  stageRoot?: string
+}
+
 export type WriteTreeOutcome = {
   written: number
   usedInPlace: boolean
   warnings: string[]
   busyEmptyDirs: string[]
+  staleTempDirs: string[]
 }
 
 export async function readLocalTreeSafe(root: string): Promise<FileSnapshot> {
@@ -78,6 +86,7 @@ export async function assertDestinationNotSymlink(
 export async function writeTreeFilesDetailed(
   destDir: string,
   snapshot: FileSnapshot,
+  options: WriteTreeOptions = {},
 ): Promise<WriteTreeOutcome> {
   const entries = Object.entries(snapshot.files)
   await mkdir(dirname(destDir), { recursive: true })
@@ -92,13 +101,28 @@ export async function writeTreeFilesDetailed(
     )
   }
   if (existing?.isDirectory() && (await sameFiles(destDir, snapshot))) {
-    return { written: 0, usedInPlace: false, warnings: [], busyEmptyDirs: [] }
+    return {
+      written: 0,
+      usedInPlace: false,
+      warnings: [],
+      busyEmptyDirs: [],
+      staleTempDirs: [],
+    }
   }
-  const stage = await mkdtemp(join(dirname(destDir), '.agentweave-install-'))
+  const stageRoot = options.stageRoot ?? defaultStageRoot(options.home)
+  const stage = await createStageDir(destDir, '.agentweave-install-', stageRoot)
   const stagedDir = join(stage, 'new')
   const backup = join(stage, 'backup')
+  const targetMap = () =>
+    new Map(
+      entries.map(([rel, content]) => [
+        rel,
+        { content, mode: snapshot.modes[rel] },
+      ]),
+    )
   let movedOld = false
   let preserveBackup = false
+  let outcome: WriteTreeOutcome | null = null
   try {
     await mkdir(stagedDir)
     for (const [rel, content] of entries) {
@@ -109,45 +133,65 @@ export async function writeTreeFilesDetailed(
       if (mode !== undefined) await chmod(fullPath, mode)
     }
     try {
-      await rename(destDir, backup)
+      await renameWithBusyRetry(destDir, backup)
       movedOld = true
     } catch (error) {
-      if (isBusyFsError(error) && existing?.isDirectory()) {
-        const targetMap = new Map(
-          entries.map(([rel, content]) => [
-            rel,
-            { content, mode: snapshot.modes[rel] },
-          ]),
-        )
-        const inPlace = await syncDirectoryInPlace(destDir, targetMap)
-        return {
+      if (
+        (isBusyFsError(error) || isCrossDeviceError(error)) &&
+        existing?.isDirectory()
+      ) {
+        const inPlace = await syncDirectoryInPlace(destDir, targetMap(), {
+          stageRoot,
+        })
+        outcome = {
           written: inPlace.written,
           usedInPlace: true,
           warnings: inPlace.warnings,
           busyEmptyDirs: inPlace.busyEmptyDirs,
+          staleTempDirs: [],
         }
-      }
-      if (isBusyFsError(error)) {
+      } else if (isBusyFsError(error)) {
         throw describeBusyFsError(
           '无法替换插件目录（原目录已保留）',
           destDir,
           error,
         )
+      } else if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error
       }
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    try {
-      await rename(stagedDir, destDir)
-    } catch (error) {
-      if (isBusyFsError(error)) {
-        throw describeBusyFsError('写入新插件目录', destDir, error)
+    if (!outcome) {
+      try {
+        await renameWithBusyRetry(stagedDir, destDir)
+        outcome = {
+          written: entries.length,
+          usedInPlace: false,
+          warnings: [],
+          busyEmptyDirs: [],
+          staleTempDirs: [],
+        }
+      } catch (error) {
+        if (isBusyFsError(error) || isCrossDeviceError(error)) {
+          const inPlace = await syncDirectoryInPlace(destDir, targetMap(), {
+            stageRoot,
+          })
+          movedOld = false
+          outcome = {
+            written: inPlace.written,
+            usedInPlace: true,
+            warnings: inPlace.warnings,
+            busyEmptyDirs: inPlace.busyEmptyDirs,
+            staleTempDirs: [],
+          }
+        } else {
+          throw error
+        }
       }
-      throw error
     }
   } catch (error) {
     if (movedOld) {
       try {
-        await rename(backup, destDir)
+        await renameWithBusyRetry(backup, destDir)
       } catch {
         preserveBackup = true
         throw new Error(`安装回滚未完成，原插件备份保留在：${backup}`, {
@@ -158,22 +202,23 @@ export async function writeTreeFilesDetailed(
     throw error
   } finally {
     if (!preserveBackup) {
-      await rm(stage, { recursive: true, force: true }).catch(() => {})
+      const removed = await rm(stage, { recursive: true, force: true })
+        .then(() => true)
+        .catch(() => false)
+      if (!removed && outcome) {
+        outcome.staleTempDirs.push(stage)
+      }
     }
   }
-  return {
-    written: entries.length,
-    usedInPlace: false,
-    warnings: [],
-    busyEmptyDirs: [],
-  }
+  return outcome
 }
 
 export async function writeTreeFiles(
   destDir: string,
   snapshot: FileSnapshot,
+  options: WriteTreeOptions = {},
 ): Promise<number> {
-  return (await writeTreeFilesDetailed(destDir, snapshot)).written
+  return (await writeTreeFilesDetailed(destDir, snapshot, options)).written
 }
 
 function isIgnoredByproduct(
@@ -214,7 +259,11 @@ async function sameFiles(root: string, snapshot: FileSnapshot) {
       const modeSame =
         process.platform === 'win32' ||
         (info.mode & 0o111) === ((snapshot.modes[key] ?? 0) & 0o111)
-      if (!info.isFile() || info.size !== snapshot.files[key].length || !modeSame)
+      if (
+        !info.isFile() ||
+        info.size !== snapshot.files[key].length ||
+        !modeSame
+      )
         return false
       if (!(await readFile(p)).equals(snapshot.files[key])) return false
       count++

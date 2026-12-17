@@ -129,30 +129,37 @@ export async function executeInstallStep(options: {
         filesWritten: Object.keys(snapshot.files).length,
       }
     }
-    const outcome = await writeTreeFilesDetailed(destDir, snapshot)
+    const outcome = await writeTreeFilesDetailed(destDir, snapshot, { home })
     const warnings = [...outcome.warnings]
     if (outcome.usedInPlace) {
       warnings.push(
         '目录正被占用，已原地增量更新文件；当前会话可能需要重新加载。',
       )
     }
-    if (outcome.busyEmptyDirs.length) {
-      await recordPendingCleanup(
-        home,
-        outcome.busyEmptyDirs.map((dir) => ({
-          targetId,
-          targetName,
-          pluginName,
-          path: dir,
-          reason: 'occupied-empty-dir',
-        })),
-      )
+    const pendingEntries = [
+      ...outcome.busyEmptyDirs.map((dir) => ({
+        targetId,
+        targetName,
+        pluginName,
+        path: dir,
+        reason: 'occupied-empty-dir' as const,
+      })),
+      ...outcome.staleTempDirs.map((dir) => ({
+        targetId,
+        targetName,
+        pluginName,
+        path: dir,
+        reason: 'stale-temp' as const,
+      })),
+    ]
+    if (pendingEntries.length) {
+      await recordPendingCleanup(home, pendingEntries)
     }
     return {
       paths: [destDir],
       warnings,
       filesWritten: outcome.written,
-      cleanupPending: outcome.busyEmptyDirs.length > 0,
+      cleanupPending: pendingEntries.length > 0,
     }
   }
 
@@ -191,22 +198,31 @@ export async function executeInstallStep(options: {
         filesWritten += Object.keys(snapshot.files).length
         continue
       }
-      const outcome = await writeTreeFilesDetailed(skillDest, snapshot)
+      const outcome = await writeTreeFilesDetailed(skillDest, snapshot, {
+        home,
+      })
       filesWritten += outcome.written
       warnings.push(...outcome.warnings)
       if (outcome.usedInPlace) usedInPlace = true
-      if (outcome.busyEmptyDirs.length) {
+      const pendingEntries = [
+        ...outcome.busyEmptyDirs.map((dir) => ({
+          targetId,
+          targetName,
+          pluginName,
+          path: dir,
+          reason: 'occupied-empty-dir' as const,
+        })),
+        ...outcome.staleTempDirs.map((dir) => ({
+          targetId,
+          targetName,
+          pluginName,
+          path: dir,
+          reason: 'stale-temp' as const,
+        })),
+      ]
+      if (pendingEntries.length) {
         cleanupPending = true
-        await recordPendingCleanup(
-          home,
-          outcome.busyEmptyDirs.map((dir) => ({
-            targetId,
-            targetName,
-            pluginName,
-            path: dir,
-            reason: 'occupied-empty-dir',
-          })),
-        )
+        await recordPendingCleanup(home, pendingEntries)
       }
     }
     if (usedInPlace) {
