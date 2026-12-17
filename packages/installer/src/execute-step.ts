@@ -1,6 +1,6 @@
 import { recordPendingCleanup } from '@agentweave/protocol/node'
 import type { BuildInstallStep } from '@agentweave/protocol'
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
 import { resolveSafeHomePath, resolveSafeSubpath } from './detect.js'
 import { executeUpsertInstructionBlockStep } from './instruction-steps.js'
@@ -19,6 +19,33 @@ function arrayEntrySource(entry: unknown): string | undefined {
   return undefined
 }
 
+async function resolveMergedPiMcpServers(
+  destDir: string,
+  nextServers: string[] | undefined,
+): Promise<string[] | undefined> {
+  if (nextServers === undefined) return undefined
+  let prevRaw: string
+  try {
+    prevRaw = await readFile(join(destDir, '.agentweave-package.json'), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return nextServers
+    return undefined
+  }
+  try {
+    const parsed = JSON.parse(prevRaw.replace(/^\uFEFF/u, '')) as unknown
+    if (isRecord(parsed) && Array.isArray(parsed.mcpServers)) {
+      const prevServers = parsed.mcpServers.filter(
+        (item): item is string =>
+          typeof item === 'string' && item.trim() !== '',
+      )
+      return [...new Set([...prevServers, ...nextServers])].sort()
+    }
+  } catch {
+    // Preserve conservative legacy uninstall fallback if existing marker is malformed.
+  }
+  return undefined
+}
+
 export async function executeInstallStep(options: {
   step: BuildInstallStep
   targetId: string
@@ -27,14 +54,23 @@ export async function executeInstallStep(options: {
   pluginName: string
   builtDir: string
   dryRun: boolean
+  piMcpServers?: string[]
 }): Promise<{
   paths: string[]
   warnings: string[]
   filesWritten: number
   cleanupPending?: boolean
 }> {
-  const { step, targetId, targetName, home, pluginName, builtDir, dryRun } =
-    options
+  const {
+    step,
+    targetId,
+    targetName,
+    home,
+    pluginName,
+    builtDir,
+    dryRun,
+    piMcpServers,
+  } = options
 
   if (step.type === 'native-cli') {
     return executeNativeCliStep({
@@ -65,8 +101,23 @@ export async function executeInstallStep(options: {
       relative(destDir, piDefaultDir) === '' &&
       !Object.hasOwn(snapshot.files, '.agentweave-package.json')
     ) {
+      const mergedMcpServers = await resolveMergedPiMcpServers(
+        destDir,
+        piMcpServers,
+      )
       snapshot.files['.agentweave-package.json'] = Buffer.from(
-        `${JSON.stringify({ id: pluginName, name: pluginName, managedBy: 'installer' }, null, 2)}\n`,
+        `${JSON.stringify(
+          {
+            id: pluginName,
+            name: pluginName,
+            managedBy: 'installer',
+            ...(mergedMcpServers !== undefined && {
+              mcpServers: mergedMcpServers,
+            }),
+          },
+          null,
+          2,
+        )}\n`,
         'utf8',
       )
     }

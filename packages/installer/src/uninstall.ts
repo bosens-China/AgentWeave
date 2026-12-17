@@ -60,6 +60,7 @@ export async function inspectInstalledPluginTargets(options: {
       pluginName: safeName,
       home,
       dryRun: true,
+      mode: 'inspect',
     })
     outcomes.push({
       targetId: adapter.id,
@@ -106,6 +107,7 @@ export async function uninstallPlugin(
         pluginName: safeName,
         home,
         dryRun,
+        mode: 'uninstall',
       })
       results.push({
         targetId: adapter.id,

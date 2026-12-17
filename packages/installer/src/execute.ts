@@ -149,8 +149,34 @@ async function executeManifest(
           )
         }
       }
+      const hasRuleBlockStep = plan.steps.some(
+        (step) => step.type === 'upsert-instruction-block',
+      )
+      const piMcpServers =
+        entry.targetId === 'pi'
+          ? [
+              ...new Set(
+                plan.steps.flatMap((step) =>
+                  step.type === 'merge-json' &&
+                  step.path === '~/.pi/agent/mcp.json'
+                    ? Object.keys(step.entries)
+                    : [],
+                ),
+              ),
+            ].sort()
+          : undefined
+      const hasPiMcpMergeStep = Boolean(piMcpServers?.length)
       const paths: string[] = []
-      const warnings = [...entry.warnings]
+      const warnings = entry.warnings.filter((warning) => {
+        if (hasRuleBlockStep && warning.endsWith('将在安装时写入全局规则区块'))
+          return false
+        if (
+          hasPiMcpMergeStep &&
+          warning.endsWith('同步时将自动拆包写入 ~/.pi/agent/mcp.json')
+        )
+          return false
+        return true
+      })
       let filesWritten = 0
       let targetCleanupPending = false
 
@@ -163,6 +189,7 @@ async function executeManifest(
           pluginName,
           builtDir,
           dryRun,
+          piMcpServers,
         })
         paths.push(...stepOutcome.paths)
         warnings.push(...stepOutcome.warnings)
@@ -172,9 +199,6 @@ async function executeManifest(
 
       // Upgrade cleanup: if this target no longer writes a managed rule block,
       // remove any stale <!-- agentweave:<pluginName>:start/end --> block left by an earlier version.
-      const hasRuleBlockStep = plan.steps.some(
-        (step) => step.type === 'upsert-instruction-block',
-      )
       if (!hasRuleBlockStep) {
         const cleaned = await cleanupStaleInstructionBlocks({
           targetId: entry.targetId,

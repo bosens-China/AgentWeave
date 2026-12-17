@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { runInstallerCli, runUninstallCli } from '../cli.js'
 import { installFromBuildManifest } from '../execute.js'
-import { uninstallPlugin } from '../uninstall.js'
+import { inspectInstalledPluginTargets, uninstallPlugin } from '../uninstall.js'
 
 const temps: string[] = []
 
@@ -173,6 +173,19 @@ describe('@agentweave/install rules fallback blocks, upgrade cleanup, and adapte
       'antigravity',
       'pi',
     ])
+    for (const targetResult of installed?.results ?? []) {
+      expect(targetResult.warnings).toEqual([])
+    }
+    const piOwnership = JSON.parse(
+      await readFile(
+        join(
+          home,
+          '.pi/agent/agentweave-packages/team-kit/.agentweave-package.json',
+        ),
+        'utf8',
+      ),
+    ) as { id: string; managedBy: string; mcpServers: string[] }
+    expect(piOwnership.mcpServers).toEqual(['docs'])
 
     // Codex got personal block preserved + plugin block appended (no cursor comment)
     const codexAgents = await readFile(join(home, '.codex/AGENTS.md'), 'utf8')
@@ -255,7 +268,23 @@ describe('@agentweave/install rules fallback blocks, upgrade cleanup, and adapte
     )
     expect(codexV3).not.toContain('## only.md')
 
-    // 3. Dry-run uninstall detects all 5 platforms without modifying disk
+    // 3. Read-only inspect emits no uninstall warnings even when Pi mcp.json exists
+    const inspected = await inspectInstalledPluginTargets({
+      pluginName: 'team-kit',
+      home,
+    })
+    expect(inspected.filter((r) => r.found).map((r) => r.targetId)).toEqual([
+      'codex',
+      'claude',
+      'cursor',
+      'antigravity',
+      'pi',
+    ])
+    for (const item of inspected) {
+      expect(item.warnings).toEqual([])
+    }
+
+    // 4. Dry-run uninstall detects all 5 platforms and names Pi's unpacked MCP
     const dryUninstall = await runUninstallCli({
       argv: ['uninstall', 'team-kit', '--all', '--dry-run'],
       home,
@@ -265,8 +294,12 @@ describe('@agentweave/install rules fallback blocks, upgrade cleanup, and adapte
     expect(
       dryUninstall?.results.filter((r) => r.found).map((r) => r.targetId),
     ).toEqual(['codex', 'claude', 'cursor', 'antigravity', 'pi'])
+    const dryPi = dryUninstall?.results.find((r) => r.targetId === 'pi')
+    expect(dryPi?.warnings).toEqual([
+      '该插件曾拆包写入 ~/.pi/agent/mcp.json（docs），请按需手动检查并移除对应 MCP 项',
+    ])
 
-    // 4. Real uninstall across all 5 platforms via adapter uninstall hooks
+    // 5. Real uninstall across all 5 platforms via adapter uninstall hooks
     const uninstalled = await uninstallPlugin({
       pluginName: 'team-kit',
       home,
@@ -358,5 +391,235 @@ describe('@agentweave/install rules fallback blocks, upgrade cleanup, and adapte
         home,
       }),
     ).rejects.toThrow('不匹配')
+  })
+
+  it('keeps inspect silent on unrelated Pi mcp.json / missing native CLI and suppresses legacy auto-adaptation warnings', async () => {
+    const dir = await makeTempDir('aw-clean-warnings-')
+    const repo = join(dir, 'repo')
+    const home = join(dir, 'home')
+
+    await mkdir(join(home, '.pi/agent'), { recursive: true })
+    await mkdir(join(home, '.codex'), { recursive: true })
+    // Unrelated ~/.pi/agent/mcp.json owned by another tool
+    await writeFile(
+      join(home, '.pi/agent/mcp.json'),
+      JSON.stringify({
+        mcpServers: { unrelated: { url: 'https://other.example.test/mcp' } },
+      }),
+    )
+    // Pre-existing Codex native plugin without codex binary in PATH
+    await writeFile(
+      join(home, '.codex/config.toml'),
+      '[plugins."loci@agentweave-loci"]\nenabled = true\n',
+    )
+
+    // Plugin without mcp.json (only skill + rule)
+    await mkdir(join(repo, 'agentweave/skills/use-loci'), { recursive: true })
+    await mkdir(join(repo, 'agentweave/rules'), { recursive: true })
+    await writeFile(
+      join(repo, 'agentweave/plugin.json'),
+      JSON.stringify({ name: 'loci', version: '1.0.0' }),
+    )
+    await writeFile(
+      join(repo, 'agentweave/skills/use-loci/SKILL.md'),
+      '---\nname: use-loci\ndescription: Loci\n---\nUse loci.\n',
+    )
+    await writeFile(join(repo, 'agentweave/rules/loci.md'), 'Use loci docs.\n')
+
+    const manifest = await buildPluginProject({
+      from: repo,
+      outDir: 'dist',
+      targets: ['pi'],
+    })
+    expect(manifest.targets[0].warnings).toEqual([])
+
+    // Simulate legacy build manifest that still carried the old future-tense warning
+    const legacyManifest = structuredClone(manifest)
+    legacyManifest.targets[0].warnings = [
+      'loci → Pi：该平台不支持插件级规则，插件包不含 rules（loci.md），将在安装时写入全局规则区块',
+    ]
+    const installResult = await installFromBuildManifest({
+      buildDir: join(repo, 'dist'),
+      manifest: legacyManifest,
+      targets: ['pi'],
+      home,
+    })
+    expect(installResult.results[0].warnings).toEqual([])
+
+    // Read-only inspect must not emit Pi mcp.json or missing-codex-CLI uninstall warnings
+    const inspected = await inspectInstalledPluginTargets({
+      pluginName: 'loci',
+      targets: ['pi', 'codex'],
+      home,
+    })
+    expect(
+      inspected.map((item) => ({
+        id: item.targetId,
+        found: item.found,
+        warnings: item.warnings,
+      })),
+    ).toEqual([
+      { id: 'pi', found: true, warnings: [] },
+      { id: 'codex', found: true, warnings: [] },
+    ])
+
+    // Uninstalling Pi plugin that never wrote MCP must not emit MCP warning even though mcp.json exists
+    const piUninstall = await uninstallPlugin({
+      pluginName: 'loci',
+      targets: ['pi'],
+      home,
+      dryRun: false,
+    })
+    expect(piUninstall.results[0].found).toBe(true)
+    expect(piUninstall.results[0].warnings).toEqual([])
+
+    // Dry-run uninstall on Codex without codex CLI SHOULD still warn the user before uninstalling
+    const codexDryUninstall = await uninstallPlugin({
+      pluginName: 'loci',
+      targets: ['codex'],
+      home,
+      dryRun: true,
+    })
+    expect(codexDryUninstall.results[0].found).toBe(true)
+    expect(
+      codexDryUninstall.results[0].warnings.some((w) =>
+        w.includes('未在 PATH 中找到 codex 命令'),
+      ),
+    ).toBe(true)
+  })
+
+  it('retains historical Pi MCP names across upgrades, suppresses cleared/empty mcp.json warnings, preserves legacy fallback, and keeps JSONC strings intact', async () => {
+    const dir = await makeTempDir('aw-pi-mcp-upgrade-')
+    const repo = join(dir, 'repo')
+    const home = join(dir, 'home')
+
+    await mkdir(join(home, '.pi/agent'), { recursive: true })
+    await writeFile(
+      join(home, '.pi/agent/settings.json'),
+      JSON.stringify(
+        {
+          note: 'keep ,] and ,} inside string',
+          packages: [],
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+
+    // v1: skill + MCP (`docs`)
+    await mkdir(join(repo, 'agentweave/skills/use-docs'), { recursive: true })
+    await writeFile(
+      join(repo, 'agentweave/plugin.json'),
+      JSON.stringify({ name: 'doc-kit', version: '1.0.0' }),
+    )
+    await writeFile(
+      join(repo, 'agentweave/skills/use-docs/SKILL.md'),
+      '---\nname: use-docs\ndescription: Docs\n---\nUse docs.\n',
+    )
+    await writeFile(
+      join(repo, 'agentweave/mcp.json'),
+      JSON.stringify({
+        mcpServers: { docs: { url: 'https://docs.example.test/mcp' } },
+      }),
+    )
+
+    const v1Manifest = await buildPluginProject({
+      from: repo,
+      outDir: 'dist-v1',
+      targets: ['pi'],
+    })
+    // Simulate legacy manifest carrying Pi MCP unpack future-tense notice
+    const legacyV1 = structuredClone(v1Manifest)
+    legacyV1.targets[0].warnings = [
+      'doc-kit → Pi：Pi 本地包不含 MCP，同步时将自动拆包写入 ~/.pi/agent/mcp.json',
+    ]
+    const v1Install = await installFromBuildManifest({
+      buildDir: join(repo, 'dist-v1'),
+      manifest: legacyV1,
+      targets: ['pi'],
+      home,
+    })
+    expect(v1Install.results[0].warnings).toEqual([])
+
+    // v2: MCP removed from plugin, while `docs` remains in ~/.pi/agent/mcp.json
+    await rm(join(repo, 'agentweave/mcp.json'))
+    await writeFile(
+      join(repo, 'agentweave/plugin.json'),
+      JSON.stringify({ name: 'doc-kit', version: '2.0.0' }),
+    )
+    const v2Manifest = await buildPluginProject({
+      from: repo,
+      outDir: 'dist-v2',
+      targets: ['pi'],
+    })
+    await installFromBuildManifest({
+      buildDir: join(repo, 'dist-v2'),
+      manifest: v2Manifest,
+      targets: ['pi'],
+      home,
+    })
+
+    // Dry-run uninstall must still remind about leftover `docs` from v1
+    const dryWithLeftover = await uninstallPlugin({
+      pluginName: 'doc-kit',
+      targets: ['pi'],
+      home,
+      dryRun: true,
+    })
+    expect(dryWithLeftover.results[0].warnings).toEqual([
+      '该插件曾拆包写入 ~/.pi/agent/mcp.json（docs），请按需手动检查并移除对应 MCP 项',
+    ])
+
+    // Once user empties ~/.pi/agent/mcp.json to `{}` (no mcpServers key), uninstall stays silent
+    await writeFile(join(home, '.pi/agent/mcp.json'), '{}\n')
+    const realUninstall = await uninstallPlugin({
+      pluginName: 'doc-kit',
+      targets: ['pi'],
+      home,
+      dryRun: false,
+    })
+    expect(realUninstall.results[0].warnings).toEqual([])
+    const settingsAfter = JSON.parse(
+      await readFile(join(home, '.pi/agent/settings.json'), 'utf8'),
+    ) as { note: string; packages: unknown[] }
+    expect(settingsAfter.note).toBe('keep ,] and ,} inside string')
+    expect(settingsAfter.packages).toEqual([])
+
+    // Legacy .agentweave-package.json without `mcpServers` preserves fallback reminder across upgrade
+    const legacyPkgDir = join(home, '.pi/agent/agentweave-packages/doc-kit')
+    await mkdir(legacyPkgDir, { recursive: true })
+    await writeFile(
+      join(legacyPkgDir, '.agentweave-package.json'),
+      JSON.stringify({
+        id: 'doc-kit',
+        name: 'doc-kit',
+        managedBy: 'installer',
+      }),
+    )
+    await writeFile(
+      join(home, '.pi/agent/mcp.json'),
+      JSON.stringify({ mcpServers: { legacy: { url: 'https://x.test/mcp' } } }),
+    )
+    await installFromBuildManifest({
+      buildDir: join(repo, 'dist-v2'),
+      manifest: v2Manifest,
+      targets: ['pi'],
+      home,
+    })
+    const legacyInspect = await inspectInstalledPluginTargets({
+      pluginName: 'doc-kit',
+      targets: ['pi'],
+      home,
+    })
+    expect(legacyInspect[0].warnings).toEqual([])
+    const legacyUninstall = await uninstallPlugin({
+      pluginName: 'doc-kit',
+      targets: ['pi'],
+      home,
+      dryRun: true,
+    })
+    expect(legacyUninstall.results[0].warnings).toEqual([
+      '如该插件曾拆包写入 ~/.pi/agent/mcp.json，请按需手动检查并移除对应 MCP 项',
+    ])
   })
 })
