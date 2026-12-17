@@ -119,6 +119,7 @@ export const claudeAdapter = definePlatformAdapter({
         home: ctx.home,
         pluginName: ctx.pluginName,
         dryRun: ctx.dryRun,
+        mode: ctx.mode,
       })
     },
   },

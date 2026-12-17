@@ -133,6 +133,7 @@ export async function uninstallNativeCliPlugin(options: {
   home: string
   pluginName: string
   dryRun: boolean
+  mode?: 'inspect' | 'uninstall'
 }): Promise<AdapterUninstallResult> {
   const { cli, targetName, targetRoot, instructionFiles, home, dryRun } =
     options
@@ -188,6 +189,15 @@ export async function uninstallNativeCliPlugin(options: {
       market,
     )
     if (!paths.includes(marketDir)) paths.push(marketDir)
+  }
+
+  if (dryRun && options.mode === 'inspect') {
+    return {
+      found: true,
+      paths,
+      warnings,
+      removedItems,
+    }
   }
 
   const binary = await findExecutableInPath([cli], home)

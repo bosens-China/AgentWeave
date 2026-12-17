@@ -68,6 +68,12 @@ export type AdapterUninstallContext = {
   pluginName: string
   home: string
   dryRun: boolean
+  /**
+   * `'inspect'` for read-only installation status checks where uninstall-only
+   * reminders or missing-CLI uninstall prerequisites should be omitted.
+   * Defaults to `'uninstall'`.
+   */
+  mode?: 'inspect' | 'uninstall'
 }
 
 export type AdapterUninstallResult = {

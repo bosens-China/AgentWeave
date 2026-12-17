@@ -126,6 +126,7 @@ export const codexAdapter = definePlatformAdapter({
         home: ctx.home,
         pluginName: ctx.pluginName,
         dryRun: ctx.dryRun,
+        mode: ctx.mode,
       })
     },
   },

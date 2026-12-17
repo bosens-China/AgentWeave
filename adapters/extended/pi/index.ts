@@ -13,11 +13,44 @@ import { join, resolve } from 'node:path'
 import { planPlugins, readPlugins } from './runtime.js'
 import {
   MANIFEST_FILE,
+  OWNERSHIP_FILE,
   PACKAGE_FOLDER,
   completePiPackage,
   discoverRemotePiPackages,
   sourceOf,
 } from './shared.js'
+
+function parseJsoncObject(raw: string): Record<string, unknown> | null {
+  const cleaned = raw
+    .replace(/^\uFEFF/u, '')
+    .replace(
+      /("(?:\\.|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//gu,
+      (m, str: string) => str ?? '',
+    )
+    .replace(
+      /("(?:\\.|[^"\\])*")|,\s*([}\]])/gu,
+      (_m, str: string, close: string) => str ?? close,
+    )
+  const parsed = JSON.parse(cleaned) as unknown
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : null
+}
+
+async function readRecordedPiMcpServers(
+  pkgDir: string,
+): Promise<string[] | undefined> {
+  try {
+    const raw = await readFile(join(pkgDir, OWNERSHIP_FILE), 'utf8')
+    const parsed = parseJsoncObject(raw)
+    if (!parsed || !Array.isArray(parsed.mcpServers)) return undefined
+    return parsed.mcpServers.filter(
+      (item): item is string => typeof item === 'string' && item.trim() !== '',
+    )
+  } catch {
+    return undefined
+  }
+}
 
 export const piAdapter = definePlatformAdapter({
   apiVersion: ADAPTER_API_VERSION,
@@ -84,11 +117,6 @@ export const piAdapter = definePlatformAdapter({
           if (!Object.hasOwn(modes, rel)) modes[rel] = mode
         }
       }
-      if ((source.mcps ?? []).length) {
-        warnings.push(
-          `${source.meta.name} → Pi：Pi 本地包不含 MCP，同步时将自动拆包写入 ~/.pi/agent/mcp.json`,
-        )
-      }
       if ((source.agents ?? []).length) {
         warnings.push(
           `${source.meta.name} → Pi：该平台不支持插件子智能体，已跳过 ${source.agents.length} 项`,
@@ -101,12 +129,12 @@ export const piAdapter = definePlatformAdapter({
       }
       if ((source.rules ?? []).length) {
         const fallback = source.config?.rules?.fallbackToInstructions !== false
-        const ruleNames = source.rules.map((r) => r.filename).join('、')
-        warnings.push(
-          fallback
-            ? `${source.meta.name} → Pi：该平台不支持插件级规则，插件包不含 rules（${ruleNames}），将在安装时写入全局规则区块`
-            : `${source.meta.name} → Pi：该平台不支持插件级规则，构建产物不会包含 rules（${ruleNames}）`,
-        )
+        if (!fallback) {
+          const ruleNames = source.rules.map((r) => r.filename).join('、')
+          warnings.push(
+            `${source.meta.name} → Pi：该平台不支持插件级规则，构建产物不会包含 rules（${ruleNames}）`,
+          )
+        }
       }
       completePiPackage(files, modes, source.meta, source.platforms?.pi)
       return {
@@ -170,27 +198,20 @@ export const piAdapter = definePlatformAdapter({
       const removedItems: string[] = []
       let found = false
 
+      let recordedMcpServers: string[] | undefined
       if (await pathExists(pkgDir)) {
         found = true
         paths.push(pkgDir)
         removedItems.push(`Pi 本地包 ${safeName}`)
+        recordedMcpServers = await readRecordedPiMcpServers(pkgDir)
         if (!ctx.dryRun) {
           await rm(pkgDir, { recursive: true, force: true })
         }
       }
 
       try {
-        const raw = await readFile(settingsPath, 'utf8')
-        const cleaned = raw
-          .replace(/^\uFEFF/u, '')
-          .replace(
-            /("(?:\\.|[^"\\])*")|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//gu,
-            (m, str: string) => str ?? '',
-          )
-          .replace(/,\s*([}\]])/gu, '$1')
-        const parsed = JSON.parse(cleaned) as unknown
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          const settings = parsed as Record<string, unknown>
+        const settings = parseJsoncObject(await readFile(settingsPath, 'utf8'))
+        if (settings) {
           if (Array.isArray(settings.packages)) {
             const matchesEntry = (entry: unknown) => {
               const src = sourceOf(entry)
@@ -243,10 +264,39 @@ export const piAdapter = definePlatformAdapter({
         removedItems.push(...blockResult.removedItems)
       }
       warnings.push(...blockResult.warnings)
-      if (found && (await pathExists(join(piRoot, 'mcp.json')))) {
-        warnings.push(
-          '如该插件曾拆包写入 ~/.pi/agent/mcp.json，请按需手动检查并移除对应 MCP 项',
-        )
+      const mcpPath = join(piRoot, 'mcp.json')
+      if (found && ctx.mode !== 'inspect' && (await pathExists(mcpPath))) {
+        if (recordedMcpServers === undefined) {
+          warnings.push(
+            '如该插件曾拆包写入 ~/.pi/agent/mcp.json，请按需手动检查并移除对应 MCP 项',
+          )
+        } else if (recordedMcpServers.length > 0) {
+          let pendingNames = recordedMcpServers
+          try {
+            const parsedMcp = parseJsoncObject(await readFile(mcpPath, 'utf8'))
+            if (parsedMcp) {
+              const servers = parsedMcp.mcpServers
+              if (servers === undefined) {
+                pendingNames = []
+              } else if (
+                servers &&
+                typeof servers === 'object' &&
+                !Array.isArray(servers)
+              ) {
+                pendingNames = recordedMcpServers.filter((name) =>
+                  Object.hasOwn(servers, name),
+                )
+              }
+            }
+          } catch {
+            // Keep recorded names when mcp.json cannot be parsed.
+          }
+          if (pendingNames.length > 0) {
+            warnings.push(
+              `该插件曾拆包写入 ~/.pi/agent/mcp.json（${pendingNames.join('、')}），请按需手动检查并移除对应 MCP 项`,
+            )
+          }
+        }
       }
 
       return { found, paths, warnings, removedItems }
