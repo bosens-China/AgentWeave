@@ -13,8 +13,9 @@ import { parseArgs, stripVTControlCharacters } from 'node:util'
 
 export { help } from './cli-help.js'
 
-export function parseCliArgs() {
+export function parseCliArgs(args?: string[]) {
   return parseArgs({
+    args,
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' },
@@ -133,12 +134,24 @@ export function openBrowser(url: string, print: (value: unknown) => void) {
   child.unref()
 }
 
-export function createCliContext(values: CliValues, run: CliRun): CliContext {
+export type CliContextOptions = {
+  write?: (line: string) => void
+  isTTY?: boolean
+}
+
+export function createCliContext(
+  values: CliValues,
+  run: CliRun,
+  options: CliContextOptions = {},
+): CliContext {
+  const write = options.write ?? ((line: string) => console.log(line))
+  const interactive = options.isTTY ?? Boolean(stdin.isTTY && stdout.isTTY)
+
   function print(value: unknown): void {
-    if (values.json) console.log(JSON.stringify(value, null, 2))
+    if (values.json) write(JSON.stringify(value, null, 2))
     else if (Array.isArray(value)) value.forEach((row) => print(row))
     else
-      console.log(
+      write(
         stripVTControlCharacters(String(value)).replace(
           /[\u0000-\u0008\u000b-\u001f\u007f]/g,
           '',
@@ -157,7 +170,7 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
 
   async function confirm(prompt: string) {
     if (values.yes) return true
-    if (!stdin.isTTY || !stdout.isTTY || values.json) {
+    if (!interactive || values.json) {
       throw new Error('请在交互终端确认操作，或显式传入 --yes。')
     }
     return /^y(es)?$/i.test(await question(`${prompt} [y/N] `))
@@ -182,7 +195,7 @@ export function createCliContext(values: CliValues, run: CliRun): CliContext {
       }
       return recommended()
     }
-    if (!stdin.isTTY || !stdout.isTTY || values.json) {
+    if (!interactive || values.json) {
       throw new Error('请在交互终端选择导入项，或在无冲突时显式传入 --yes。')
     }
     candidates.forEach(

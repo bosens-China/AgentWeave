@@ -3,11 +3,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test } from 'vitest'
+import { runCli as executeCli } from '../cli-runner.js'
 import { installFixtureAgents } from './installed-fixture.js'
-
-// Each CLI test starts several separate processes, which is slower on CI.
-vi.setConfig({ testTimeout: 20_000 })
 
 const cliEntry = resolve(fileURLToPath(new URL('../cli.ts', import.meta.url)))
 const tsxBin = resolve(
@@ -22,14 +20,25 @@ async function createCliFixture() {
   await installFixtureAgents(home, 'cursor', 'codex')
   const root = join(home, 'AgentWeave')
 
-  function runCli(args: string[]) {
+  async function runCli(args: string[]) {
+    const output: string[] = []
+    await executeCli({
+      args: ['--root', root, ...args],
+      home,
+      isTTY: false,
+      write: (line) => output.push(line),
+    })
+    return output.join('\n')
+  }
+
+  function runCliProcess(args: string[]) {
     return execFileSync(tsxBin, [cliEntry, '--root', root, ...args], {
       env: { ...process.env, HOME: home, USERPROFILE: home },
       encoding: 'utf8',
     })
   }
 
-  return { home, root, runCli }
+  return { home, root, runCli, runCliProcess }
 }
 
 afterEach(async () => {
@@ -41,23 +50,29 @@ afterEach(async () => {
 })
 
 describe('cli coverage commands', () => {
+  test('executes the standalone CLI entrypoint and reports unknown commands with non-zero exit', async () => {
+    const { runCliProcess } = await createCliFixture()
+    expect(runCliProcess(['init', '--skip'])).toContain('已跳过首次导入')
+    expect(() => runCliProcess(['unknown-command'])).toThrow('未知命令')
+  })
+
   test('supports init --skip and profile listing/updating', async () => {
     const { runCli } = await createCliFixture()
-    expect(runCli(['init', '--skip'])).toContain('已跳过首次导入')
+    expect(await runCli(['init', '--skip'])).toContain('已跳过首次导入')
 
-    const status = JSON.parse(runCli(['status', '--json']))
+    const status = JSON.parse(await runCli(['status', '--json']))
     expect(status.initialized).toBe(true)
 
-    expect(runCli(['profile'])).toContain('当前未设置启动检查范围')
-    expect(runCli(['profile', 'cursor', 'skill', 'mcp'])).toContain(
+    expect(await runCli(['profile'])).toContain('当前未设置启动检查范围')
+    expect(await runCli(['profile', 'cursor', 'skill', 'mcp'])).toContain(
       '已保存启动检查设置',
     )
-    const profiles = JSON.parse(runCli(['profile', '--json']))
+    const profiles = JSON.parse(await runCli(['profile', '--json']))
     expect(profiles).toEqual([{ targetId: 'cursor', kinds: ['skill', 'mcp'] }])
-    expect(runCli(['profile'])).toContain('cursor  skill、mcp')
+    expect(await runCli(['profile'])).toContain('cursor  skill、mcp')
 
-    runCli(['profile', 'cursor'])
-    expect(JSON.parse(runCli(['profile', '--json']))).toEqual([])
+    await runCli(['profile', 'cursor'])
+    expect(JSON.parse(await runCli(['profile', '--json']))).toEqual([])
   })
 
   test('supports create with --tag, --env, --header and show/save roundtrip', async () => {
@@ -65,7 +80,7 @@ describe('cli coverage commands', () => {
     const bodyFile = join(home, 'review.md')
     await writeFile(bodyFile, '# Review\nCheck edge cases.\n')
 
-    runCli([
+    await runCli([
       'create',
       'skill',
       'code-review',
@@ -78,7 +93,7 @@ describe('cli coverage commands', () => {
       '--tag',
       'qa',
     ])
-    runCli([
+    await runCli([
       'create',
       'mcp',
       'local-tool',
@@ -91,7 +106,7 @@ describe('cli coverage commands', () => {
       '--tag',
       'local',
     ])
-    runCli([
+    await runCli([
       'create',
       'mcp',
       'remote-docs',
@@ -103,17 +118,23 @@ describe('cli coverage commands', () => {
       'remote',
     ])
 
-    const skill = JSON.parse(runCli(['show', 'skill:code-review', '--json']))
+    const skill = JSON.parse(
+      await runCli(['show', 'skill:code-review', '--json']),
+    )
     expect(skill.tags).toEqual(['qa', 'team'])
     expect(
-      runCli(['show', 'skill:code-review', '--file', 'SKILL.md']),
+      await runCli(['show', 'skill:code-review', '--file', 'SKILL.md']),
     ).toContain('Check edge cases.')
 
-    const localMcp = JSON.parse(runCli(['show', 'mcp:local-tool', '--json']))
+    const localMcp = JSON.parse(
+      await runCli(['show', 'mcp:local-tool', '--json']),
+    )
     expect(localMcp.tags).toEqual(['local'])
     expect(localMcp.config.env).toEqual({ API_KEY: 'secret=1' })
 
-    const remoteMcp = JSON.parse(runCli(['show', 'mcp:remote-docs', '--json']))
+    const remoteMcp = JSON.parse(
+      await runCli(['show', 'mcp:remote-docs', '--json']),
+    )
     expect(remoteMcp.tags).toEqual(['remote'])
     expect(remoteMcp.config.headers).toEqual({
       Authorization: 'Bearer token',
@@ -123,13 +144,15 @@ describe('cli coverage commands', () => {
     const exportedFile = join(home, 'exported.json')
     remoteMcp.tags = ['remote', 'edited']
     await writeFile(exportedFile, JSON.stringify(remoteMcp, null, 2))
-    runCli(['save', exportedFile, '--overwrite', '--yes'])
-    const updated = JSON.parse(runCli(['show', 'mcp:remote-docs', '--json']))
+    await runCli(['save', exportedFile, '--overwrite', '--yes'])
+    const updated = JSON.parse(
+      await runCli(['show', 'mcp:remote-docs', '--json']),
+    )
     expect(updated.tags).toEqual(['edited', 'remote'])
-    expect(() =>
+    await expect(
       runCli(['save', exportedFile, '--overwrite', '--yes']),
-    ).toThrow('其他操作更新')
-    expect(() =>
+    ).rejects.toThrow('其他操作更新')
+    await expect(
       runCli([
         'save',
         exportedFile,
@@ -138,7 +161,7 @@ describe('cli coverage commands', () => {
         '--revision',
         'outdated',
       ]),
-    ).toThrow('其他操作更新')
+    ).rejects.toThrow('其他操作更新')
   })
 
   test('supports scan issues/missing output and source files/read/save', async () => {
@@ -163,7 +186,7 @@ describe('cli coverage commands', () => {
       '---\nname: sub\ndescription: Sub skill\n---\nSub body\n',
     )
 
-    const scan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const scan = JSON.parse(await runCli(['scan', 'cursor', '--json']))
     const skillCandidate = scan.candidates.find(
       (c: { resource: { kind: string; id: string } }) =>
         c.resource.kind === 'skill' && c.resource.id === 'sample',
@@ -177,14 +200,14 @@ describe('cli coverage commands', () => {
 
     // source files for plugin
     const pluginFiles = JSON.parse(
-      runCli(['source', 'files', pluginCandidate.id, '--json']),
+      await runCli(['source', 'files', pluginCandidate.id, '--json']),
     )
     expect(pluginFiles.files).toContain('.cursor-plugin/plugin.json')
     expect(pluginFiles.files).toContain('skills/sub/SKILL.md')
 
     // source read & save for skill
     const readResult = JSON.parse(
-      runCli(['source', 'read', skillCandidate.id, '--json']),
+      await runCli(['source', 'read', skillCandidate.id, '--json']),
     )
     expect(readResult.content).toContain('Original body')
 
@@ -194,7 +217,7 @@ describe('cli coverage commands', () => {
       readResult.content.replace('Original body', 'Updated body'),
     )
     const saveResult = JSON.parse(
-      runCli([
+      await runCli([
         'source',
         'save',
         skillCandidate.id,
@@ -210,17 +233,17 @@ describe('cli coverage commands', () => {
     expect(await readFile(skillPath, 'utf8')).toContain('Updated body')
 
     // Import then remove local file to verify missing appears in scan text output
-    runCli(['import', saveResult.updatedId])
+    await runCli(['import', saveResult.updatedId])
     await rm(skillDir, { recursive: true, force: true })
-    const scanText = runCli(['scan', 'cursor'])
+    const scanText = await runCli(['scan', 'cursor'])
     expect(scanText).toContain('已移除')
     expect(scanText).toContain('skill:sample')
   })
 
   test('supports github list when empty', async () => {
     const { runCli } = await createCliFixture()
-    expect(runCli(['github', 'list'])).toContain('还没有添加 GitHub 来源')
-    expect(JSON.parse(runCli(['github', 'list', '--json']))).toEqual([])
+    expect(await runCli(['github', 'list'])).toContain('还没有添加 GitHub 来源')
+    expect(JSON.parse(await runCli(['github', 'list', '--json']))).toEqual([])
   })
 
   test('status shows cross-platform sync status and sync --all distributes to multiple targets', async () => {
@@ -233,9 +256,9 @@ describe('cli coverage commands', () => {
       '---\nname: shared-skill\ndescription: Shared skill\n---\n\nHello\n',
     )
 
-    runCli(['init', '--yes'])
+    await runCli(['init', '--yes'])
 
-    const statusJson = JSON.parse(runCli(['status', '--json']))
+    const statusJson = JSON.parse(await runCli(['status', '--json']))
     const byTarget = new Map(
       statusJson.syncStatus.map(
         (item: { targetId: string; statuses: Record<string, string> }) => [
@@ -251,17 +274,23 @@ describe('cli coverage commands', () => {
       (byTarget.get('codex') as Record<string, string>)['skill:shared-skill'],
     ).toBe('missing')
 
-    const statusText = runCli(['status'])
+    const statusText = await runCli(['status'])
     expect(statusText).toContain('平台同步状态')
     expect(statusText).toContain('skill:shared-skill')
 
     const inferredPreview = JSON.parse(
-      runCli(['sync', 'codex', '--resource', 'skill:shared-skill', '--json']),
+      await runCli([
+        'sync',
+        'codex',
+        '--resource',
+        'skill:shared-skill',
+        '--json',
+      ]),
     )
     expect(inferredPreview.changes.length).toBeGreaterThan(0)
 
     const applied = JSON.parse(
-      runCli([
+      await runCli([
         'sync',
         '--all',
         '--target',
@@ -277,7 +306,7 @@ describe('cli coverage commands', () => {
       applied.map((item: { targetId: string }) => item.targetId).sort(),
     ).toEqual(['codex', 'cursor'])
 
-    const afterJson = JSON.parse(runCli(['status', '--json']))
+    const afterJson = JSON.parse(await runCli(['status', '--json']))
     const afterByTarget = new Map(
       afterJson.syncStatus.map(
         (item: { targetId: string; statuses: Record<string, string> }) => [
@@ -314,10 +343,10 @@ describe('cli coverage commands', () => {
       }),
     )
 
-    runCli(['init', '--yes'])
+    await runCli(['init', '--yes'])
 
     const skillOnly = JSON.parse(
-      runCli([
+      await runCli([
         'sync',
         '--all',
         'skill',
@@ -334,23 +363,25 @@ describe('cli coverage commands', () => {
       skillOnly[0].changes.every((c: { kind: string }) => c.kind === 'skill'),
     ).toBe(true)
 
-    expect(() => runCli(['sync', '--all', 'skll'])).toThrow('未知的资源类型')
+    await expect(runCli(['sync', '--all', 'skll'])).rejects.toThrow(
+      '未知的资源类型',
+    )
   })
 
   test('supports rules show/set/import/sync and list kind filtering', async () => {
     const { home, runCli } = await createCliFixture()
 
-    const initial = JSON.parse(runCli(['rules', 'show', '--json']))
+    const initial = JSON.parse(await runCli(['rules', 'show', '--json']))
     expect(initial.exists).toBe(false)
     expect(initial.text).toBe('')
 
-    runCli(['rules', 'set', '--text', '默认用 ELI5 的方式说话', '--json'])
-    const saved = JSON.parse(runCli(['rules', 'show', '--json']))
+    await runCli(['rules', 'set', '--text', '默认用 ELI5 的方式说话', '--json'])
+    const saved = JSON.parse(await runCli(['rules', 'show', '--json']))
     expect(saved.exists).toBe(true)
     expect(saved.text).toContain('默认用 ELI5 的方式说话')
 
     const syncResults = JSON.parse(
-      runCli([
+      await runCli([
         'rules',
         'sync',
         '--target',
@@ -382,20 +413,22 @@ describe('cli coverage commands', () => {
       '<!-- agentweave:start -->\n从 Codex 导入的新规则\n<!-- agentweave:end -->\n',
     )
     const imported = JSON.parse(
-      runCli(['rules', 'import', 'codex', '--save', '--json']),
+      await runCli(['rules', 'import', 'codex', '--save', '--json']),
     )
     expect(imported.saved).toBe(true)
     expect(imported.content).toContain('从 Codex 导入的新规则')
-    expect(JSON.parse(runCli(['rules', 'show', '--json'])).text).toContain(
-      '从 Codex 导入的新规则',
-    )
+    expect(
+      JSON.parse(await runCli(['rules', 'show', '--json'])).text,
+    ).toContain('从 Codex 导入的新规则')
 
     // list kind filter
-    expect(JSON.parse(runCli(['list', 'instructions', '--json']))).toHaveLength(
-      1,
+    expect(
+      JSON.parse(await runCli(['list', 'instructions', '--json'])),
+    ).toHaveLength(1)
+    expect(JSON.parse(await runCli(['list', 'skill', '--json']))).toHaveLength(
+      0,
     )
-    expect(JSON.parse(runCli(['list', 'skill', '--json']))).toHaveLength(0)
-    expect(() => runCli(['list', 'unknown'])).toThrow('未知的资源类型')
+    await expect(runCli(['list', 'unknown'])).rejects.toThrow('未知的资源类型')
   })
 
   test('supports scan --kind + 8-char short ID import, managed-block preview label, deduplicated identical skills, and selective deletion after remove', async () => {
@@ -412,17 +445,19 @@ describe('cli coverage commands', () => {
 
     // Pre-existing AGENTS.md to verify rules sync preview says 更新受管块
     await writeFile(join(home, '.codex/AGENTS.md'), '# Existing Rules\n')
-    runCli(['rules', 'set', '--text', 'Keep replies concise.'])
-    const rulesPreview = runCli(['rules', 'sync', '--target', 'codex'])
+    await runCli(['rules', 'set', '--text', 'Keep replies concise.'])
+    const rulesPreview = await runCli(['rules', 'sync', '--target', 'codex'])
     expect(rulesPreview).toContain('更新受管块（保留原内容）')
 
-    const scanJson = JSON.parse(runCli(['scan', '--kind', 'skill', '--json']))
+    const scanJson = JSON.parse(
+      await runCli(['scan', '--kind', 'skill', '--json']),
+    )
     const dupCandidates = scanJson.candidates.filter(
       (c: { resource: { id: string } }) => c.resource.id === 'dup-skill',
     )
     expect(dupCandidates.length).toBeGreaterThanOrEqual(1)
 
-    const scanText = runCli(['scan', '--kind', 'skill'])
+    const scanText = await runCli(['scan', '--kind', 'skill'])
     const shortId = dupCandidates[0].id.slice(0, 8)
     expect(scanText).toContain(shortId)
     expect(scanText).toContain('skill')
@@ -432,8 +467,10 @@ describe('cli coverage commands', () => {
     }
 
     // Import using the 8-char prefix
-    runCli(['import', shortId])
-    expect(JSON.parse(runCli(['list', 'skill', '--json']))).toHaveLength(1)
+    await runCli(['import', shortId])
+    expect(JSON.parse(await runCli(['list', 'skill', '--json']))).toHaveLength(
+      1,
+    )
     const settings = JSON.parse(
       await readFile(join(root, 'agentweave-settings.json'), 'utf8'),
     )
@@ -445,7 +482,7 @@ describe('cli coverage commands', () => {
     )
 
     // Create an MCP, sync it to codex, then remove from central and selectively delete it
-    runCli([
+    await runCli([
       'create',
       'mcp',
       'temp-mcp',
@@ -454,13 +491,27 @@ describe('cli coverage commands', () => {
       '--transport',
       'streamable-http',
     ])
-    runCli(['sync', 'codex', '--resource', 'mcp:temp-mcp', '--apply', '--yes'])
+    await runCli([
+      'sync',
+      'codex',
+      '--resource',
+      'mcp:temp-mcp',
+      '--apply',
+      '--yes',
+    ])
     expect(await readFile(join(home, '.codex/config.toml'), 'utf8')).toContain(
       'temp-mcp',
     )
 
-    runCli(['remove', 'mcp:temp-mcp', '--yes'])
-    runCli(['sync', '--all', '--resource', 'mcp:temp-mcp', '--apply', '--yes'])
+    await runCli(['remove', 'mcp:temp-mcp', '--yes'])
+    await runCli([
+      'sync',
+      '--all',
+      '--resource',
+      'mcp:temp-mcp',
+      '--apply',
+      '--yes',
+    ])
     expect(
       await readFile(join(home, '.codex/config.toml'), 'utf8'),
     ).not.toContain('temp-mcp')
@@ -482,21 +533,21 @@ describe('cli coverage commands', () => {
     )
 
     // Initial import into central repository
-    const initialScan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const initialScan = JSON.parse(await runCli(['scan', 'cursor', '--json']))
     const initialPlugin = initialScan.candidates.find(
       (c: { resource: { kind: string; id: string } }) =>
         c.resource.kind === 'plugin' && c.resource.id === 'diff-kit',
     )
     expect(initialPlugin).toBeDefined()
-    runCli(['import', initialPlugin.id])
+    await runCli(['import', initialPlugin.id])
 
     // Add a hooks-only (non-core) file locally
     await mkdir(join(pluginDir, 'hooks'), { recursive: true })
     await writeFile(join(pluginDir, 'hooks/hooks.json'), '{"hooks":[]}\n')
 
-    const nonCoreScanText = runCli(['scan', 'cursor'])
+    const nonCoreScanText = await runCli(['scan', 'cursor'])
     expect(nonCoreScanText).toContain('核心一致，允许直接导入')
-    const nonCoreScan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const nonCoreScan = JSON.parse(await runCli(['scan', 'cursor', '--json']))
     const nonCoreCandidate = nonCoreScan.candidates.find(
       (c: { resource: { kind: string; id: string } }) =>
         c.resource.kind === 'plugin' && c.resource.id === 'diff-kit',
@@ -506,9 +557,9 @@ describe('cli coverage commands', () => {
     ).toBe(true)
 
     // Direct import without --replace succeeds for nonCoreOnly differences
-    runCli(['import', nonCoreCandidate.id.slice(0, 8)])
+    await runCli(['import', nonCoreCandidate.id.slice(0, 8)])
     const updatedPlugin = JSON.parse(
-      runCli(['show', 'plugin:diff-kit', '--json']),
+      await runCli(['show', 'plugin:diff-kit', '--json']),
     )
     expect(Object.keys(updatedPlugin.files)).toContain(
       '.cursor/hooks/hooks.json',
@@ -519,7 +570,7 @@ describe('cli coverage commands', () => {
       join(pluginDir, 'skills/review/SKILL.md'),
       '---\nname: review\ndescription: Review\n---\n\nChanged core body\n',
     )
-    const coreScan = JSON.parse(runCli(['scan', 'cursor', '--json']))
+    const coreScan = JSON.parse(await runCli(['scan', 'cursor', '--json']))
     const coreCandidate = coreScan.candidates.find(
       (c: { resource: { kind: string; id: string } }) =>
         c.resource.kind === 'plugin' && c.resource.id === 'diff-kit',
@@ -527,8 +578,8 @@ describe('cli coverage commands', () => {
     expect(
       coreCandidate.repositoryComparison?.pluginDifference?.nonCoreOnly,
     ).toBe(false)
-    expect(() => runCli(['import', coreCandidate.id.slice(0, 8)])).toThrow(
-      '重名',
-    )
+    await expect(
+      runCli(['import', coreCandidate.id.slice(0, 8)]),
+    ).rejects.toThrow('重名')
   })
 })
