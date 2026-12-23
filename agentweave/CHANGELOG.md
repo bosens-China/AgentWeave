@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.9.0...plugin-v0.9.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **plugin:** 同步 Pi MCP 服务名校验与 stdio 环境变量透传说明 ([ed02f0e](https://github.com/bosens-China/AgentWeave/commit/ed02f0e78fb4ca7b00fb0995d2298749f0fc9871))
+
 ## [0.9.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.8.0...plugin-v0.9.0) (2026-12-23)
 
 

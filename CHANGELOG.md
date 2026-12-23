@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.11.0...cli-v0.11.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **cli:** 对齐 Pi MCP 编码与投影比对并跨平台屏蔽 Codex 内置 computer-use ([8509d33](https://github.com/bosens-China/AgentWeave/commit/8509d33895769bb6447cbb520d9a3d81e150b4e5))
+* **core:** 校验 Pi MCP 名称并省略 stdio 同名环境变量透传 ([0b28034](https://github.com/bosens-China/AgentWeave/commit/0b280343ca7124fa306de6aa2de8c270eb5f40fb))
+
 ## [0.11.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.10.2...cli-v0.11.0) (2026-12-23)
 
 
