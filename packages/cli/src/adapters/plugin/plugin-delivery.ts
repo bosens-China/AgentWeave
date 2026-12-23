@@ -203,6 +203,7 @@ export function describeDelivery(
     (c) =>
       c.key === key ||
       c.key === `instructions:plugin:${plugin.id}` ||
+      c.key.startsWith(`${key}/agent:`) ||
       items.some((i) => i.result === 'write' && i.key === c.key),
   )
   const unavailable =
@@ -216,6 +217,9 @@ export function describeDelivery(
         warnings.find((w) => w.includes(plugin.name)) ??
         '没有可交付的组件',
     })
+  const hasPackageAdd = planned.some((c) => c.key === key && c.action === 'add')
+  const hasAuxiliaryOnlyChanges =
+    method === 'package' && planned.length > 0 && !hasPackageAdd
   return {
     key,
     name: plugin.name,
@@ -224,7 +228,9 @@ export function describeDelivery(
     status:
       method === 'protected' || unavailable
         ? 'error'
-        : blocked || planned.some((c) => c.action === 'overwrite')
+        : blocked ||
+            planned.some((c) => c.action === 'overwrite') ||
+            hasAuxiliaryOnlyChanges
           ? 'outdated'
           : planned.length
             ? 'missing'

@@ -1,5 +1,12 @@
 import { createService } from './service/index.js'
-import { createCliContext, help, openBrowser, parseCliArgs } from './cli-io.js'
+import {
+  createCliContext,
+  help,
+  openBrowser,
+  parseCliArgs,
+  type CliRun,
+} from './cli-io.js'
+import { createCliProgressRenderer } from './cli-progress.js'
 import { handleAdapterCommand } from './commands/adapters.js'
 import {
   handleBuildCommand,
@@ -23,6 +30,7 @@ export type RunCliOptions = {
   args?: string[]
   home?: string
   write?: (line: string) => void
+  writeStderr?: (chunk: string) => void
   isTTY?: boolean
 }
 
@@ -30,8 +38,23 @@ export async function runCli(options: RunCliOptions = {}) {
   const { values, positionals } = parseCliArgs(options.args)
   const [command, ...args] = positionals
   const service = createService({ home: options.home, root: values.root })
-  const { run } = service
   const write = options.write ?? ((line: string) => console.log(line))
+  const progress = createCliProgressRenderer({
+    json: values.json === true,
+    isTTY: options.isTTY,
+    writeStderr: options.writeStderr,
+  })
+  const run: CliRun = async (action, body) => {
+    try {
+      return await service.run(
+        action,
+        body as Record<string, unknown> | undefined,
+        progress.reporter ? { onProgress: progress.reporter } : undefined,
+      )
+    } finally {
+      progress.stop()
+    }
+  }
   const ctx = createCliContext(values, run, {
     write,
     isTTY: options.isTTY,

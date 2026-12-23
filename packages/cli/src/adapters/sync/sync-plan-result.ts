@@ -1,9 +1,11 @@
 import type {
   Resource,
   ResourceKind,
+  SkillShadowConflict,
   SyncChange,
   SyncNotice,
 } from '@agentweave/protocol'
+import { planCodexAgents } from '../plugin/codex-agents.js'
 import { describeDelivery } from '../plugin/plugin-delivery.js'
 import { runtimeTree } from '../plugin/plugin-runtime.js'
 import { planPluginRulesFallback } from './plugin-rules-fallback.js'
@@ -42,6 +44,8 @@ export async function finishSyncPlan({
   skipped,
   warnings,
   advisoryWarnings,
+  skillConflicts,
+  codexAgents,
   choices,
   sharedCleanupPaths,
   sharedPaths,
@@ -74,6 +78,8 @@ export async function finishSyncPlan({
   skipped: Record<string, string>
   warnings: string[]
   advisoryWarnings: string[]
+  skillConflicts: SkillShadowConflict[]
+  codexAgents: Record<string, Record<string, string>>
   choices: Set<string>
   sharedCleanupPaths: string[]
   sharedPaths: Record<string, string>
@@ -122,6 +128,19 @@ export async function finishSyncPlan({
         warnings,
       })
     : undefined
+  if (syncKinds.includes('plugin')) {
+    await planCodexAgents({
+      target,
+      requestedPlugins,
+      packaged,
+      protectedPlugins,
+      skipped,
+      codexAgents,
+      changes,
+      operations,
+      warnings,
+    })
+  }
   const ledgerWrite = ledger.operation()
   if (ledgerWrite) operations.push(ledgerWrite)
   const sharedLedgerWrite = sharedLedger.operation()
@@ -170,6 +189,7 @@ export async function finishSyncPlan({
     notices,
     updates,
     messages,
+    skillConflicts,
     affectedTargets,
     operations,
     pluginOperations,
@@ -188,6 +208,7 @@ export async function finishSyncPlan({
       ...(tracking && { tracking: true }),
       ...(choices.size && { choices: [...choices] }),
       ...(sharedCleanupPaths.length && { sharedCleanupPaths }),
+      ...(skillConflicts.length && { skillConflicts }),
       notices,
       warnings: [...new Set([...messages, ...advisoryWarnings])],
       affectedTargets,

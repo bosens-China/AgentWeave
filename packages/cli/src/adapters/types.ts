@@ -155,7 +155,8 @@ export type PluginOperation = {
   beforeFingerprint: string
 }
 export type SectionPlan = {
-  provided?: { plugin: string; resource: Resource }[]
+  provided?: { plugin: string; resource: Resource; path?: string }[]
+  codexAgents?: Record<string, Record<string, string>>
   notices?: SyncNotice[]
   aligned?: { id: string; path: string; local: string }[]
   changes: (SyncChange & {

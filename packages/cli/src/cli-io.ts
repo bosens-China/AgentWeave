@@ -246,6 +246,7 @@ export function createCliContext(
     changes,
     notices = [],
     warnings,
+    skillConflicts = [],
     affectedTargets,
     deliveries,
     tracking,
@@ -295,9 +296,28 @@ export function createCliContext(
           !warning.includes('保留已有或共享副本') &&
           !warning.includes('共享 Skill 默认保留') &&
           !warning.includes('保留其他平台正在读取的') &&
-          !warning.includes('引用并保留文件'),
+          !warning.includes('引用并保留文件') &&
+          !(
+            skillConflicts.length > 0 &&
+            warning.includes('散装 Skill 目录') &&
+            warning.includes('同名')
+          ),
       )
       .forEach((warning) => print(`提示  ${warning}`))
+    for (const conflict of skillConflicts) {
+      const contentLabel = conflict.sameContent ? '内容一致' : '内容不同'
+      const linkLabel = conflict.isSymlink
+        ? `，外部软链接${conflict.symlinkTarget ? ` → ${conflict.symlinkTarget}` : ''}`
+        : ''
+      print(
+        `Skill 撞名冲突  ${conflict.skillName}（插件 ${conflict.pluginName}）  ${conflict.shadowedByPath}（${contentLabel}${linkLabel}，默认保留）`,
+      )
+    }
+    if (skillConflicts.length) {
+      print(
+        '提示  如需清理目标私有目录中的同名重复 Skill 副本，可追加 --clean-duplicates（不会误删共享池 Skill）',
+      )
+    }
     if (affectedTargets.length > 1)
       print(`受影响的 Agent  ${affectedTargets.join('、')}`)
     const risks = {

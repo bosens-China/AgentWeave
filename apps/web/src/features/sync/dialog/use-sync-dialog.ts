@@ -10,6 +10,10 @@ import type {
 } from '@agentweave/protocol'
 import { errorMessage, request } from '../../../lib/api'
 import {
+  appendProgressStep,
+  type ProgressStepItem,
+} from '../../../lib/progress'
+import {
   modeOf,
   canSelectTarget,
   summarizeTargetStatus,
@@ -98,6 +102,7 @@ export function useSyncDialog({
     return eligible.filter((target) => target.detected).map(({ id }) => id)
   })
   const [applying, setApplying] = useState(false)
+  const [progressSteps, setProgressSteps] = useState<ProgressStepItem[]>([])
   const [decisions, setDecisions] = useState<
     Record<
       string,
@@ -224,9 +229,13 @@ export function useSyncDialog({
   async function apply() {
     if (!previews || !actionablePreviews.length || hasPreviewError) return
     setApplying(true)
+    setProgressSteps([])
     try {
       const done: string[] = []
       const failed: string[] = []
+      const onProgress = (event: Parameters<typeof appendProgressStep>[1]) => {
+        setProgressSteps((prev) => appendProgressStep(prev, event))
+      }
       for (const {
         targetId,
         targetName,
@@ -244,14 +253,22 @@ export function useSyncDialog({
             ...(keys ? { keys } : {}),
           }
           try {
-            await request('apply-sync', { ...args, revision: plan.revision })
+            await request(
+              'apply-sync',
+              { ...args, revision: plan.revision },
+              { onProgress },
+            )
           } catch (error) {
             if (!done.length || !errorMessage(error).includes('预览已过期'))
               throw error
             const fresh = await request('preview-sync', args)
             if (!isSubsetOfConfirmed(fresh.changes, plan.changes)) throw error
             if (fresh.changes.length || fresh.tracking)
-              await request('apply-sync', { ...args, revision: fresh.revision })
+              await request(
+                'apply-sync',
+                { ...args, revision: fresh.revision },
+                { onProgress },
+              )
           }
           done.push(targetName)
         } catch (error) {
@@ -291,6 +308,7 @@ export function useSyncDialog({
     selectedIds,
     setSelectedIds,
     applying,
+    progressSteps,
     decisions,
     setDecisions,
     setRetryCount,

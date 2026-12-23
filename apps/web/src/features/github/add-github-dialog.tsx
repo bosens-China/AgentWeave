@@ -8,6 +8,8 @@ import type {
 import { App, Collapse, Form, Input, Modal, Segmented, Tag } from 'antd'
 import { GithubOutlined } from '@ant-design/icons'
 import { errorMessage, request, resourceKey } from '../../lib/api'
+import { appendProgressStep, type ProgressStepItem } from '../../lib/progress'
+import { OperationProgressList } from '../../components/operation-progress'
 import { CandidateSelection, Warnings } from '../../components/shared'
 
 function suggestedSelections(candidates: ComparedCandidate[]): Selection[] {
@@ -41,6 +43,7 @@ export function AddGithubDialog({
   const [preview, setPreview] = useState<GithubPreview | null>(null)
   const [chosen, setChosen] = useState<Selection[]>([])
   const [loading, setLoading] = useState(false)
+  const [progressSteps, setProgressSteps] = useState<ProgressStepItem[]>([])
 
   function buildRequestOptions() {
     return {
@@ -54,14 +57,19 @@ export function AddGithubDialog({
 
   function resetPreview() {
     setPreview(null)
+    setProgressSteps([])
   }
 
   async function advance() {
     setLoading(true)
+    setProgressSteps([])
+    const onProgress = (event: Parameters<typeof appendProgressStep>[1]) => {
+      setProgressSteps((prev) => appendProgressStep(prev, event))
+    }
     try {
       const opts = buildRequestOptions()
       if (!preview) {
-        const result = await request('preview-github', opts)
+        const result = await request('preview-github', opts, { onProgress })
         const importable = result.candidates.filter(
           (item) => item.status !== 'same',
         )
@@ -69,11 +77,15 @@ export function AddGithubDialog({
         setChosen(suggestedSelections(importable))
         return
       }
-      await request('add-github', {
-        ...opts,
-        revision: preview.revision,
-        selections: chosen,
-      })
+      await request(
+        'add-github',
+        {
+          ...opts,
+          revision: preview.revision,
+          selections: chosen,
+        },
+        { onProgress },
+      )
       onClose()
       message.success('已将 GitHub 资源导入中央仓库')
       await onDone()
@@ -219,6 +231,14 @@ export function AddGithubDialog({
           ]}
         />
       </Form>
+      {(loading || progressSteps.length > 0) && (
+        <div className="mb-3">
+          <OperationProgressList
+            steps={progressSteps}
+            title={preview ? '导入进度' : '拉取与解析进度'}
+          />
+        </div>
+      )}
       {preview && (
         <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 flex-wrap text-xs text-[var(--aw-text-muted)]">

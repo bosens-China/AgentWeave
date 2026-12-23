@@ -1,26 +1,188 @@
-import type { Resource } from '@agentweave/protocol'
+import type { Resource, SkillShadowConflict } from '@agentweave/protocol'
+import { lstat, readlink, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { actualPath, fingerprint, keyOf } from '../../files.js'
+import { actualPath, fingerprint, keyOf, optional } from '../../files.js'
+import { readPlugins } from '../../plugin/plugins.js'
 import { readSkills } from '../../skills.js'
-import type { NativeTarget, SectionPlan } from '../../types.js'
+import { syncHash } from '../ledger/sync-baseline.js'
+import type { NativeTarget, ResourceEntry, SectionPlan } from '../../types.js'
+
+type SkillEntry = ResourceEntry & { flat?: boolean }
+type SkillProvider = { plugin: string; resource: Resource; path?: string }
+
+export async function resolveSkillConflictProviders({
+  target,
+  provided,
+  syncKinds,
+  supportsNativePlugin,
+}: {
+  target: NativeTarget
+  provided: NonNullable<SectionPlan['provided']>
+  syncKinds: string[]
+  supportsNativePlugin: boolean
+}): Promise<NonNullable<SectionPlan['provided']>> {
+  if (syncKinds.includes('plugin') || !supportsNativePlugin) return provided
+  try {
+    const snapshot = await readPlugins(target)
+    const installed: NonNullable<SectionPlan['provided']> = [...provided]
+    for (const entry of snapshot.entries) {
+      if (entry.enabled === false) continue
+      const components =
+        'provided' in entry && Array.isArray(entry.provided)
+          ? entry.provided
+          : (entry.resource.components ?? [])
+      for (const component of components) {
+        if (component.kind === 'skill') {
+          installed.push({
+            plugin: entry.resource.name,
+            resource: component,
+            path: join(entry.path, 'skills', component.id),
+          })
+        }
+      }
+    }
+    return installed
+  } catch {
+    return provided
+  }
+}
+
+function matchesSkill(entry: Resource, provider: Resource): boolean {
+  return (
+    entry.id.toLowerCase() === provider.id.toLowerCase() ||
+    entry.name.toLowerCase() === provider.name.toLowerCase()
+  )
+}
+
+async function inspectSymlink(path: string): Promise<{
+  isSymlink: boolean
+  symlinkTarget?: string
+}> {
+  const info = await optional(lstat, path)
+  if (!info?.isSymbolicLink()) return { isSymlink: false }
+  const target =
+    (await optional((p) => realpath(p), path)) ??
+    (await optional((p) => readlink(p, 'utf8'), path)) ??
+    undefined
+  return { isSymlink: true, ...(target && { symlinkTarget: target }) }
+}
+
+function scheduleSkillDelete(
+  dup: SkillEntry,
+  section: SectionPlan,
+  scheduledDeletePaths: Set<string>,
+) {
+  if (scheduledDeletePaths.has(dup.path)) return
+  scheduledDeletePaths.add(dup.path)
+  section.changes.push({
+    action: 'delete',
+    key: keyOf(dup.resource),
+    name: dup.resource.name,
+    kind: 'skill',
+    beforeHash: dup.physicalHash,
+    path: dup.path,
+  })
+  section.operations.push({
+    path: dup.path,
+    expected: dup.expected,
+    beforeFingerprint: fingerprint({
+      files: dup.resource.files,
+      modes: dup.resource.modes ?? {},
+    }),
+    verifyTree: !dup.flat,
+  })
+}
+
+function formatShadowWarning(
+  conflict: SkillShadowConflict,
+  canCleanPrivate: boolean,
+): string {
+  const contentNote = conflict.sameContent ? '内容一致' : '内容不同'
+  const linkNote = conflict.isSymlink
+    ? `，外部软链接${conflict.symlinkTarget ? ` → ${conflict.symlinkTarget}` : ''}`
+    : ''
+  const actionNote = canCleanPrivate
+    ? '，默认保留；可勾选清理重复副本或传入 --clean-duplicates 移除私有目录副本'
+    : '，默认保留（共享目录可能被其他平台共用，请按需手动处理）'
+  return `${conflict.targetName} 的散装 Skill 目录 ${conflict.shadowedByPath} 与插件「${conflict.pluginName}」提供的 Skill「${conflict.skillName}」同名（${contentNote}${linkNote}）${actionNote}`
+}
 
 export async function planPrivateSkillDuplicates({
   target,
   snapshot,
+  shared = [],
   desired,
+  provided = [],
+  affected = new Map(),
   selective,
   cleanDuplicates,
   section,
   warnings,
+  skillConflicts = [],
 }: {
   target: NativeTarget
   snapshot: Awaited<ReturnType<typeof readSkills>>
+  shared?: SkillEntry[]
   desired: Map<string, Resource>
+  provided?: NonNullable<SectionPlan['provided']>
+  affected?: Map<string, string[]>
   selective: boolean
   cleanDuplicates: boolean
   section: SectionPlan
   warnings: string[]
+  skillConflicts?: SkillShadowConflict[]
 }): Promise<void> {
+  const scheduledDeletePaths = new Set(
+    section.changes
+      .filter((change) => change.action === 'delete')
+      .map((change) => change.path),
+  )
+  const pluginSkills: SkillProvider[] = provided.filter(
+    (provider) => provider.resource.kind === 'skill',
+  )
+  const seenConflicts = new Set<string>()
+
+  async function recordPluginConflicts(
+    entry: SkillEntry,
+    canCleanPrivate: boolean,
+  ): Promise<void> {
+    if (!pluginSkills.length || scheduledDeletePaths.has(entry.path)) return
+    const matched = pluginSkills.filter((provider) =>
+      matchesSkill(entry.resource, provider.resource),
+    )
+    if (!matched.length) return
+    if (cleanDuplicates && canCleanPrivate) {
+      scheduleSkillDelete(entry, section, scheduledDeletePaths)
+      return
+    }
+    const resolvedEntryPath = await actualPath(entry.path)
+    const { isSymlink, symlinkTarget } = await inspectSymlink(entry.path)
+    const entryHash = syncHash(entry.resource)
+    for (const provider of matched) {
+      if (
+        provider.path &&
+        resolvedEntryPath === (await actualPath(provider.path))
+      )
+        continue
+      const dedupeKey = `${provider.plugin.toLowerCase()}:${provider.resource.id.toLowerCase()}:${resolvedEntryPath}`
+      if (seenConflicts.has(dedupeKey)) continue
+      seenConflicts.add(dedupeKey)
+      const conflict: SkillShadowConflict = {
+        skillId: provider.resource.id,
+        skillName: provider.resource.name,
+        pluginName: provider.plugin,
+        targetId: target.id,
+        targetName: target.name,
+        shadowedByPath: entry.path,
+        sameContent: entryHash === syncHash(provider.resource),
+        isSymlink,
+        ...(symlinkTarget && { symlinkTarget }),
+      }
+      skillConflicts.push(conflict)
+      warnings.push(formatShadowWarning(conflict, canCleanPrivate))
+    }
+  }
+
   if (target.privateSkills) {
     const privateSnapshot = await readSkills(target.privateSkills, target)
     warnings.push(...privateSnapshot.warnings)
@@ -35,37 +197,36 @@ export async function planPrivateSkillDuplicates({
         sharedLocations.add(await actualPath(entry.path))
     }
     for (const dup of privateSnapshot.entries) {
-      if (!sharedSkillIds.has(dup.resource.id.toLowerCase())) continue
       const sharedPath = join(target.skills, dup.resource.id)
       const privatePath = await actualPath(dup.path)
-      if (
+      const sameAsShared =
         sharedLocations.has(privatePath) ||
         privatePath === (await actualPath(sharedPath))
-      )
-        continue
-      if (cleanDuplicates) {
-        section.changes.push({
-          action: 'delete',
-          key: keyOf(dup.resource),
-          name: dup.resource.name,
-          kind: 'skill',
-          beforeHash: dup.physicalHash,
-          path: dup.path,
-        })
-        section.operations.push({
-          path: dup.path,
-          expected: dup.expected,
-          beforeFingerprint: fingerprint({
-            files: dup.resource.files,
-            modes: dup.resource.modes ?? {},
-          }),
-          verifyTree: !dup.flat,
-        })
-      } else {
-        warnings.push(
-          `${target.name} 的私有目录 ${dup.path} 与共享目录 ${sharedPath} 存在同名 Skill「${dup.resource.name}」，可勾选清理重复副本`,
-        )
+      if (sharedSkillIds.has(dup.resource.id.toLowerCase()) && !sameAsShared) {
+        if (cleanDuplicates) {
+          scheduleSkillDelete(dup, section, scheduledDeletePaths)
+        } else {
+          warnings.push(
+            `${target.name} 的私有目录 ${dup.path} 与共享目录 ${sharedPath} 存在同名 Skill「${dup.resource.name}」，可勾选清理重复副本`,
+          )
+        }
       }
+      if (!sameAsShared) {
+        await recordPluginConflicts(dup, true)
+      }
+    }
+  }
+
+  if (pluginSkills.length) {
+    for (const entry of snapshot.entries) {
+      const isSharedPool =
+        target.usesSharedSkills === true ||
+        (affected.get(entry.path)?.length ?? 0) > 0
+      const isExplicitlyDesired = desired.has(entry.resource.id)
+      await recordPluginConflicts(entry, !isSharedPool && !isExplicitlyDesired)
+    }
+    for (const entry of shared) {
+      await recordPluginConflicts(entry, false)
     }
   }
 }

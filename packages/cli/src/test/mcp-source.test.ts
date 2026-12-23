@@ -343,8 +343,12 @@ test.each([
 test('reports all configuration conversion failures for one MCP and keeps its local entry', async () => {
   const { home } = await fixture()
   try {
-    const target = targetFor(await resolveTargets({ home }), 'antigravity')
-    const path = target.mcp!.path
+    const baseTarget = targetFor(await resolveTargets({ home }), 'antigravity')
+    const target = {
+      ...baseTarget,
+      mcp: { ...baseTarget.mcp!, variant: 'plain' },
+    }
+    const path = target.mcp.path
     await mkdir(target.root, { recursive: true })
     const raw = JSON.stringify({
       mcpServers: { sample: { command: 'keep-me' } },

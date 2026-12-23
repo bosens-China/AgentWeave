@@ -2,7 +2,11 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { encodeBase64 as b64, encodeJson } from '@agentweave/core'
+import { codexAgentManagedHeader } from '@agentweave/protocol/node'
 import { semanticTreeFingerprint } from '../adapters/canonical-fingerprint.js'
+import { canonicalizeImportedPlugin } from '../central/plugin/canonicalize.js'
+import { pluginFromFiles } from '../central/plugin/plugin.js'
 import { createService } from '../service/index.js'
 import { installFixtureAgents } from './installed-fixture.js'
 
@@ -103,6 +107,15 @@ describe('silent canonical import, MCP platform-option preservation, and strict-
       timeoutSeconds: 45,
       oauth: { clientId: 'agy-client' },
     })
+    const storedMcpComponent = stored.components?.find(
+      (item) => item.kind === 'mcp' && item.id === 'cloud',
+    )
+    expect(storedMcpComponent?.config?.options).toEqual({
+      antigravity: {
+        timeoutSeconds: 45,
+        oauth: { clientId: 'agy-client' },
+      },
+    })
 
     // 2. Immediate re-scan shows status === 'same' (zero false conflict!)
     const scan2 = await service.run('scan', { targetIds: ['antigravity'] })
@@ -111,12 +124,38 @@ describe('silent canonical import, MCP platform-option preservation, and strict-
     )
     expect(rescanned?.status).toBe('same')
 
-    // 3. Preview sync back to Antigravity is a clean no-op (formatting differences ignored!)
+    // 3. Preview sync back to Antigravity is a clean no-op
     const agyPlan = await service.run('preview-sync', {
       targetId: 'antigravity',
       kinds: ['plugin'],
     })
     expect(agyPlan.changes).toEqual([])
+
+    // 3b. Re-syncing to a clean Antigravity directory preserves Antigravity-specific MCP options and stays aligned
+    await rm(agyPlugin, { recursive: true, force: true })
+    const agyFreshPlan = await service.run('preview-sync', {
+      targetId: 'antigravity',
+      kinds: ['plugin'],
+    })
+    await service.run('apply-sync', {
+      targetId: 'antigravity',
+      kinds: ['plugin'],
+      revision: agyFreshPlan.revision,
+    })
+    const resyncedAgyMcp = JSON.parse(
+      await readFile(join(agyPlugin, 'mcp_config.json'), 'utf8'),
+    )
+    expect(resyncedAgyMcp.mcpServers.cloud).toEqual({
+      serverUrl: 'https://mcp.cloud.example/v1',
+      timeoutSeconds: 45,
+      oauth: { clientId: 'agy-client' },
+    })
+    const agyIdempotent = await service.run('preview-sync', {
+      targetId: 'antigravity',
+      kinds: ['plugin'],
+    })
+    expect(agyIdempotent.changes).toEqual([])
+    expect(agyIdempotent.choices ?? []).toEqual([])
 
     // 4. Sync to Cursor delivers Skills + MCP + conditional .mdc rule + Cursor hooks cleanly
     const cursorScope = { targetId: 'cursor', kinds: ['plugin'] }
@@ -169,5 +208,130 @@ describe('silent canonical import, MCP platform-option preservation, and strict-
     })
     expect(brokenA).not.toBe(validOne)
     expect(brokenA).not.toBe(brokenB)
+  })
+
+  it('canonicalizes both Codex v1.1 (agent-plugins.org schema) and legacy .codex-plugin/plugin.json plugins cleanly', () => {
+    const codexV11 = pluginFromFiles(
+      {
+        'plugin.json': encodeJson({
+          $schema: 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+          name: 'codex-v11',
+          version: '1.2.0',
+          description: 'Codex v1.1 pack',
+          extensions: {
+            'com.openai': {
+              hooks: './hooks/hooks.json',
+            },
+          },
+        }),
+        'skills/inspect/SKILL.md': b64(
+          '---\nname: inspect\ndescription: Inspect code\n---\nInspect.\n',
+        ),
+        'mcp.json': encodeJson({
+          $schema: 'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+          mcpServers: {
+            local: {
+              type: 'stdio',
+              command: 'node',
+              args: ['${PLUGIN_ROOT}/scripts/server.cjs'],
+            },
+          },
+        }),
+        'scripts/server.cjs': b64('console.log("ok")\n'),
+        'hooks/hooks.json': encodeJson({
+          hooks: {
+            PreToolUse: [
+              {
+                matcher: 'Bash',
+                hooks: [
+                  {
+                    type: 'command',
+                    command: '${PLUGIN_ROOT}/scripts/guard.sh',
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+        'scripts/guard.sh': b64('#!/bin/sh\necho "{}"\n'),
+        'codex-agents/reviewer.toml': b64(
+          [
+            codexAgentManagedHeader('codex-v11'),
+            'name = "reviewer"',
+            'description = "Reviews PRs"',
+            'model = "gpt-5.4"',
+            'model_reasoning_effort = "high"',
+            'developer_instructions = "Review carefully."',
+            '',
+            '[features]',
+            'shell_tool = false',
+          ].join('\n') + '\n',
+        ),
+      },
+      { 'scripts/guard.sh': 0o755 },
+      'codex',
+      true,
+    )!
+    // readManifest classifies agent-plugins.org $schema as portable
+    expect(codexV11.format).toBe('portable')
+
+    const normalizedV11 = canonicalizeImportedPlugin(codexV11)
+    expect(normalizedV11.format).toBe('portable')
+    expect(normalizedV11.sourceFormat).toBe('codex')
+    expect(normalizedV11.files).toHaveProperty('plugin.json')
+    expect(normalizedV11.files).toHaveProperty('hooks.json')
+    expect(normalizedV11.files).toHaveProperty('agents/reviewer.md')
+    expect(normalizedV11.files).not.toHaveProperty('hooks/hooks.json')
+    expect(normalizedV11.files).not.toHaveProperty('codex-agents/reviewer.toml')
+    const manifestV11 = JSON.parse(
+      Buffer.from(normalizedV11.files!['plugin.json'], 'base64').toString(
+        'utf8',
+      ),
+    )
+    expect(manifestV11.$schema).toBeUndefined()
+    expect(manifestV11.extensions).toBeUndefined()
+
+    const legacyCodex = pluginFromFiles(
+      {
+        '.codex-plugin/plugin.json': encodeJson({
+          name: 'codex-legacy',
+          version: '1.0.0',
+          description: 'Legacy Codex pack',
+        }),
+        'skills/inspect/SKILL.md': b64(
+          '---\nname: inspect\ndescription: Inspect code\n---\nInspect.\n',
+        ),
+        '.mcp.json': encodeJson({
+          mcpServers: {
+            docs: { url: 'https://example.com/mcp' },
+          },
+        }),
+        'codex-agents/auditor.toml': b64(
+          [
+            codexAgentManagedHeader('codex-legacy'),
+            'name = "auditor"',
+            'description = "Audits code"',
+            'developer_instructions = "Audit carefully."',
+          ].join('\n') + '\n',
+        ),
+      },
+      {},
+      'codex',
+      true,
+    )!
+    expect(legacyCodex.format).toBe('codex')
+
+    const normalizedLegacy = canonicalizeImportedPlugin(legacyCodex)
+    expect(normalizedLegacy.format).toBe('portable')
+    expect(normalizedLegacy.sourceFormat).toBe('codex')
+    expect(normalizedLegacy.files).toHaveProperty('plugin.json')
+    expect(normalizedLegacy.files).toHaveProperty('mcp.json')
+    expect(normalizedLegacy.files).toHaveProperty('agents/auditor.md')
+    expect(normalizedLegacy.files).not.toHaveProperty(
+      '.codex-plugin/plugin.json',
+    )
+    expect(normalizedLegacy.files).not.toHaveProperty(
+      'codex-agents/auditor.toml',
+    )
   })
 })

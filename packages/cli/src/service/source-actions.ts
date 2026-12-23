@@ -26,6 +26,11 @@ import { resolveTargets, targetFor } from '../adapters/targets.js'
 import type { createRepository } from '../central/index.js'
 import { requiredString, selectionsOf } from './helpers.js'
 import { slimCandidateResource } from './payload-slim.js'
+import {
+  reportProgress,
+  runProgressStep,
+  type ServiceRunOptions,
+} from './progress.js'
 
 type ActionName =
   | 'preview-github'
@@ -102,11 +107,25 @@ export function createSourceActions({
   mutate: <T>(fn: () => Promise<T>) => Promise<T>
 }) {
   return {
-    'preview-github': async (body) => {
-      const preview = await repository.previewGithub(
-        requiredString(body.url, 'GitHub 地址'),
-        githubOptionsFrom(body),
+    'preview-github': async (body, options) => {
+      const url = requiredString(body.url, 'GitHub 地址')
+      const startedAt = Date.now()
+      const preview = await runProgressStep(
+        options?.onProgress,
+        {
+          phase: 'acquire',
+          message: `拉取并解析 GitHub 来源 ${url}`,
+          successMessage: (result) =>
+            `已解析 GitHub 来源（发现 ${result.candidates.length} 项候选资源）`,
+        },
+        () => repository.previewGithub(url, githubOptionsFrom(body)),
       )
+      reportProgress(options?.onProgress, {
+        phase: 'done',
+        status: 'success',
+        message: 'GitHub 预览完成',
+        durationMs: Date.now() - startedAt,
+      })
       return {
         ...preview,
         candidates: preview.candidates.map((candidate) => ({
@@ -115,38 +134,88 @@ export function createSourceActions({
         })),
       }
     },
-    'add-github': (body) =>
-      mutate(() =>
-        repository.addGithub(
-          requiredString(body.url, 'GitHub 地址'),
-          selectionsOf(body.selections, true),
-          typeof body.revision === 'string' ? body.revision : undefined,
-          githubOptionsFrom(body),
-        ),
-      ),
+    'add-github': (body, options) =>
+      mutate(async () => {
+        const url = requiredString(body.url, 'GitHub 地址')
+        const startedAt = Date.now()
+        const source = await runProgressStep(
+          options?.onProgress,
+          {
+            phase: 'acquire',
+            message: `导入 GitHub 来源 ${url} 到中央仓库`,
+            successMessage: (result) =>
+              `已导入 ${result.keys.length} 项资源到中央仓库`,
+          },
+          () =>
+            repository.addGithub(
+              url,
+              selectionsOf(body.selections, true),
+              typeof body.revision === 'string' ? body.revision : undefined,
+              githubOptionsFrom(body),
+            ),
+        )
+        reportProgress(options?.onProgress, {
+          phase: 'done',
+          status: 'success',
+          message: 'GitHub 来源导入完成',
+          durationMs: Date.now() - startedAt,
+        })
+        return source
+      }),
     'check-github': () => repository.checkGithub(),
     'preview-github-update': (body) =>
       repository.previewGithubUpdate(requiredString(body.id, '来源标识')),
-    'sync-github': (body) =>
-      mutate(() =>
-        repository.syncGithub(
-          requiredString(body.id, '来源标识'),
-          body.replaceShared === undefined
-            ? undefined
-            : requiredString(body.replaceShared, '冲突确认'),
-          requiredString(body.token, 'GitHub 更新预览'),
-        ),
-      ),
+    'sync-github': (body, options) =>
+      mutate(async () => {
+        const id = requiredString(body.id, '来源标识')
+        const startedAt = Date.now()
+        const result = await runProgressStep(
+          options?.onProgress,
+          {
+            phase: 'acquire',
+            message: '拉取 GitHub 更新并写入中央仓库',
+          },
+          () =>
+            repository.syncGithub(
+              id,
+              body.replaceShared === undefined
+                ? undefined
+                : requiredString(body.replaceShared, '冲突确认'),
+              requiredString(body.token, 'GitHub 更新预览'),
+            ),
+        )
+        reportProgress(options?.onProgress, {
+          phase: 'done',
+          status: 'success',
+          message: 'GitHub 来源更新完成',
+          durationMs: Date.now() - startedAt,
+        })
+        return result
+      }),
     'list-adapters': () => readExternalAdapters(repositoryRoot),
     'save-adapter': (body) =>
       mutate(() => saveExternalAdapter(repositoryRoot, body.adapter)),
-    'install-adapter': (body) =>
-      mutate(() =>
-        installExternalAdapter(
-          repositoryRoot,
-          requiredString(body.from, '适配器路径'),
-        ),
-      ),
+    'install-adapter': (body, options) =>
+      mutate(async () => {
+        const from = requiredString(body.from, '适配器路径')
+        const startedAt = Date.now()
+        const saved = await runProgressStep(
+          options?.onProgress,
+          {
+            phase: 'acquire',
+            message: `校验并安装本地平台适配器 ${from}`,
+            successMessage: (adapter) => `已安装平台适配器 ${adapter.name}`,
+          },
+          () => installExternalAdapter(repositoryRoot, from),
+        )
+        reportProgress(options?.onProgress, {
+          phase: 'done',
+          status: 'success',
+          message: `平台适配器 ${saved.name} 安装完成`,
+          durationMs: Date.now() - startedAt,
+        })
+        return saved
+      }),
     'search-npm-adapters': (body) =>
       searchNpmAdapters({
         query: typeof body.query === 'string' ? body.query : '',
@@ -166,13 +235,27 @@ export function createSourceActions({
         size: typeof body.size === 'number' ? body.size : 20,
         repositoryRoot,
       }),
-    'install-npm-adapter': (body) =>
-      mutate(() =>
-        installNpmAdapter(
-          repositoryRoot,
-          requiredString(body.packageName, 'npm 适配器包名'),
-        ),
-      ),
+    'install-npm-adapter': (body, options) =>
+      mutate(async () => {
+        const packageName = requiredString(body.packageName, 'npm 适配器包名')
+        const startedAt = Date.now()
+        const saved = await runProgressStep(
+          options?.onProgress,
+          {
+            phase: 'acquire',
+            message: `下载并安装 npm 适配器 ${packageName}`,
+            successMessage: (adapter) => `已安装平台适配器 ${adapter.name}`,
+          },
+          () => installNpmAdapter(repositoryRoot, packageName),
+        )
+        reportProgress(options?.onProgress, {
+          phase: 'done',
+          status: 'success',
+          message: `平台适配器 ${saved.name} 安装完成`,
+          durationMs: Date.now() - startedAt,
+        })
+        return saved
+      }),
     'delete-adapter': (body) =>
       mutate(async () => {
         await deleteExternalAdapter(
@@ -222,6 +305,7 @@ export function createSourceActions({
   } satisfies {
     [A in Extract<ApiAction, ActionName>]: (
       body: Record<string, unknown>,
+      options?: ServiceRunOptions,
     ) => Promise<Api[A]['response']>
   }
 }

@@ -328,9 +328,8 @@ export function pluginFromFiles(
       ? 'mcp.json'
       : format === 'antigravity'
         ? (manifest.mcpServers ?? 'mcp_config.json')
-        : manifest.mcpServers === undefined
-          ? '.mcp.json'
-          : manifest.mcpServers
+        : (manifest.mcpServers ??
+          (format === 'cursor' ? ['.mcp.json', 'mcp.json'] : '.mcp.json'))
   for (const server of pluginMcp(
     files,
     mcp,

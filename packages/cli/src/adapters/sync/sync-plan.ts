@@ -1,4 +1,9 @@
-import type { Resource, SyncChange, SyncNotice } from '@agentweave/protocol'
+import type {
+  Resource,
+  SkillShadowConflict,
+  SyncChange,
+  SyncNotice,
+} from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { sharedConsumers } from '../shared-paths.js'
@@ -10,7 +15,10 @@ import {
   planSyncComponents,
   installedProviders,
 } from './components/sync-component-plan.js'
-import { prepareSharedSkills } from './components/sync-shared-skills.js'
+import {
+  createSkillDeletePolicy,
+  prepareSharedSkills,
+} from './components/sync-shared-skills.js'
 import { collectSectionChanges } from './sync-section-changes.js'
 import { finishSyncPlan } from './sync-plan-result.js'
 import {
@@ -19,7 +27,10 @@ import {
   prepareSelectedResources,
   selectSyncResources,
 } from './sync-selection.js'
-import { planPrivateSkillDuplicates } from './components/sync-private-skills.js'
+import {
+  planPrivateSkillDuplicates,
+  resolveSkillConflictProviders,
+} from './components/sync-private-skills.js'
 import { createSyncReaders } from './sync-readers.js'
 import {
   matchesBuiltinMcp,
@@ -82,6 +93,8 @@ export async function buildSyncPlan({
   const sharedCleanupPaths: string[] = []
   const changes: SyncChange[] = []
   const warnings: string[] = []
+  const skillConflicts: SkillShadowConflict[] = []
+  const codexAgents: Record<string, Record<string, string>> = {}
   // 其他平台的提示可能在同一批分发中变化，不能让已确认的写入计划失效。
   const advisoryWarnings: string[] = []
   const supportsNativePlugin = Boolean(
@@ -207,10 +220,6 @@ export async function buildSyncPlan({
         skipped,
         warnings,
       })
-      const activeTargetIds = new Set(
-        targets.filter((t) => t.detected).map((t) => t.id),
-      )
-      const targetNames = new Map(targets.map((t) => [t.id, t.name]))
       if (target.usesSharedSkills) {
         for (const [id, resource] of desired) {
           sharedLedger.markUsed(id, targetId, owners.get(keyOf(resource)))
@@ -220,55 +229,36 @@ export async function buildSyncPlan({
         target,
         snapshot,
         desired,
-        (entry) => {
-          if (!allow(entry)) return false
-          if (target.usesSharedSkills) {
-            const { tracked, stillUsedBy } = sharedLedger.release(
-              entry.resource.id,
-              targetId,
-              activeTargetIds,
-            )
-            if (!tracked && affected.get(entry.path)?.length && !cleanShared) {
-              sharedCleanupPaths.push(entry.path)
-              warnings.push(
-                '保留其他平台正在读取的未登记共享 Skill：' + entry.path,
-              )
-              return false
-            }
-            if (stillUsedBy.length && !cleanShared) {
-              sharedCleanupPaths.push(entry.path)
-              const otherNames = stillUsedBy
-                .map((id) => targetNames.get(id) ?? id)
-                .join('、')
-              warnings.push(
-                `共享 Skill「${entry.resource.name}」仍被 ${otherNames} 使用，已移除 ${target.name} 引用并保留文件：${entry.path}`,
-              )
-              return false
-            }
-            if (stillUsedBy.length && cleanShared) {
-              sharedLedger.drop(entry.resource.id)
-            }
-            return true
-          }
-          if (affected.get(entry.path)?.length) {
-            sharedCleanupPaths.push(entry.path)
-            if (!cleanShared) {
-              warnings.push('共享 Skill 默认保留：' + entry.path)
-              return false
-            }
-          }
-          return true
-        },
+        createSkillDeletePolicy({
+          target,
+          targets,
+          allow,
+          sharedLedger,
+          affected,
+          cleanShared,
+          sharedCleanupPaths,
+          warnings,
+        }),
         warnings,
       )
+      const conflictProviders = await resolveSkillConflictProviders({
+        target,
+        provided,
+        syncKinds,
+        supportsNativePlugin,
+      })
       await planPrivateSkillDuplicates({
         target,
         snapshot,
+        shared,
         desired,
+        provided: conflictProviders,
+        affected,
         selective,
         cleanDuplicates,
         section,
         warnings,
+        skillConflicts,
       })
       advisoryWarnings.push(
         ...(await sharedSkillWarnings(
@@ -342,6 +332,7 @@ export async function buildSyncPlan({
       for (const p of desired.values()) owners.set(keyOf(p), [p.name])
       installedProviders(provided, snapshot.entries, section.changes)
       provided.push(...(section.provided ?? []))
+      if (section.codexAgents) Object.assign(codexAgents, section.codexAgents)
       notices.push(...(section.notices ?? []))
     }
     await collectSectionChanges({
@@ -388,6 +379,8 @@ export async function buildSyncPlan({
     skipped,
     warnings,
     advisoryWarnings,
+    skillConflicts,
+    codexAgents,
     choices,
     sharedCleanupPaths,
     sharedPaths,

@@ -134,6 +134,12 @@ export function SyncPreviewTable({
     }
     for (const warning of plan.warnings) {
       if (isBuiltinOrRetainedWarning(warning)) continue
+      if (
+        (plan.skillConflicts?.length ?? 0) > 0 &&
+        warning.includes('散装 Skill 目录') &&
+        warning.includes('同名')
+      )
+        continue
       add('注意', warning, 'orange')
     }
     if (plan.affectedTargets.length > 1)

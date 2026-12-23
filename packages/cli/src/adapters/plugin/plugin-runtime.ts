@@ -37,18 +37,44 @@ function ancestors(directory: string) {
   return parents
 }
 
+const NATIVE_ROOT_VAR_EXACT = /^\$\{(?:CLAUDE_|CURSOR_)?PLUGIN_ROOT\}$/
+const NATIVE_ROOT_VAR_PREFIX = /^\$\{(?:CLAUDE_|CURSOR_)?PLUGIN_ROOT\}\//
+const ANY_ROOT_VAR_EXACT = /^\$\{(?:CLAUDE_|CURSOR_|COPILOT_)?PLUGIN_ROOT\}$/
+const ANY_ROOT_VAR_PREFIX = /^\$\{(?:CLAUDE_|CURSOR_|COPILOT_)?PLUGIN_ROOT\}\//
+
+function hasPathOrDir(files: Record<string, string>, path: string): boolean {
+  return (
+    Object.hasOwn(files, path) ||
+    Object.keys(files).some((p) => p.startsWith(path + '/'))
+  )
+}
+
+function hasNativePathOrDir(
+  nativeFiles: ReadonlySet<string>,
+  path: string,
+): boolean {
+  if (nativeFiles.has(path)) return true
+  const prefix = path + '/'
+  for (const file of nativeFiles) {
+    if (file.startsWith(prefix)) return true
+  }
+  return false
+}
+
 // Preserve paths within the package. A detached service receives an immutable
 // absolute root; a native package can use its client's plugin-root variable.
 export function relocateServer(
   plugin: Resource,
   item: Resource,
   root?: string,
+  options?: { nativeRootVariable?: string; nativeFiles?: ReadonlySet<string> },
 ) {
   const config = item.config
   if (item.kind !== 'mcp' || typeof config?.command !== 'string') return item
   const files = plugin.files ?? {}
   let cwd = '.'
   let used = false
+  let needsLauncher = false
   const packageDirs = new Set<string>()
   for (const settings of Object.values(
     object(config.options) ? config.options : {},
@@ -68,27 +94,46 @@ export function relocateServer(
       throw new Error('找不到包内工作目录 ' + settings.cwd)
     cwd = path
     used = true
+    needsLauncher = true
   }
   function relocate(value: string) {
-    if (/^\$\{(?:CLAUDE_|CURSOR_|COPILOT_)?PLUGIN_ROOT\}$/.test(value)) {
-      if (!root) throw new Error('需要独立分发包内运行目录')
+    if (ANY_ROOT_VAR_EXACT.test(value)) {
+      if (!root && !options?.nativeRootVariable)
+        throw new Error('需要独立分发包内运行目录')
       used = true
-      return root
+      if (!NATIVE_ROOT_VAR_EXACT.test(value)) needsLauncher = true
+      return root ?? value
     }
-    const relative = value
-      .replace(/^\$\{(?:CLAUDE_|CURSOR_|COPILOT_)?PLUGIN_ROOT\}\//, '')
-      .replace(/^\.\//, '')
+    if (ANY_ROOT_VAR_PREFIX.test(value)) {
+      const relative = value.replace(ANY_ROOT_VAR_PREFIX, '')
+      if (!validFilePath(relative) || !hasPathOrDir(files, relative))
+        throw new Error('找不到包内运行文件 ' + value)
+      if (!root && !options?.nativeRootVariable)
+        throw new Error('需要独立分发包内运行文件 ' + relative)
+      used = true
+      if (
+        !NATIVE_ROOT_VAR_PREFIX.test(value) ||
+        (options?.nativeFiles &&
+          !hasNativePathOrDir(options.nativeFiles, relative))
+      ) {
+        needsLauncher = true
+      }
+      packageDirs.add(posix.dirname(relative))
+      return root ? root + '/' + relative : value
+    }
+    const relative = value.replace(/^\.\//, '')
     const isReference =
       value !== relative ||
       Object.hasOwn(files, value) ||
       /^[\w.-]+\.(?:c?js|mjs|ts|py|sh)$/i.test(value) ||
       /^(?![-/$~{]|[a-z]+:)[\w.-]+\/.*\.(?:js|cjs|mjs|ts|py|sh)$/i.test(value)
     if (!isReference) return value
-    const path = value.startsWith('$') ? relative : posix.join(cwd, relative)
+    const path = posix.join(cwd, relative)
     if (!validFilePath(path) || !Object.hasOwn(files, path))
       throw new Error('找不到包内运行文件 ' + value)
     if (!root) throw new Error('需要独立分发包内运行文件 ' + relative)
     used = true
+    needsLauncher = true
     packageDirs.add(posix.dirname(path))
     return root + '/' + path
   }
@@ -103,8 +148,6 @@ export function relocateServer(
       )
     : undefined
   if (!used) return item
-  if (!root) throw new Error('需要独立分发包内运行文件')
-  runtimeTree(plugin)
   packageDirs.add(cwd)
   const manifests = new Set<string>()
   for (const directory of packageDirs) {
@@ -130,7 +173,10 @@ export function relocateServer(
         throw new Error('运行目录缺少依赖 ' + dep)
     }
   }
-  const options = Object.fromEntries(
+  if (options?.nativeRootVariable && !needsLauncher) return item
+  if (!root) throw new Error('需要独立分发包内运行文件')
+  runtimeTree(plugin)
+  const cleanedOptions = Object.fromEntries(
     Object.entries(object(config.options) ? config.options : {})
       .map(([id, settings]) => {
         if (!object(settings)) return [id, settings]
@@ -143,7 +189,7 @@ export function relocateServer(
     ...item,
     config: {
       ...config,
-      options,
+      options: cleanedOptions,
       command: process.execPath,
       args: [root + '/' + launcherFile, cwd, command, ...(args ?? [])],
       ...(env && { env }),

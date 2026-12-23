@@ -189,7 +189,12 @@ export function planSyncComponents({
 
 export function installedProviders(
   provided: NonNullable<SectionPlan['provided']>,
-  entries: { resource: Resource; enabled?: boolean; provided?: Resource[] }[],
+  entries: {
+    path?: string
+    resource: Resource
+    enabled?: boolean
+    provided?: Resource[]
+  }[],
   planned: SyncChange[],
 ) {
   const changed = new Set(planned.map((c) => c.key.toLowerCase()))
@@ -200,6 +205,13 @@ export function installedProviders(
     )
       continue
     for (const component of entry.provided ?? entry.resource.components ?? [])
-      provided.push({ plugin: entry.resource.name, resource: component })
+      provided.push({
+        plugin: entry.resource.name,
+        resource: component,
+        ...(entry.path &&
+          component.kind === 'skill' && {
+            path: join(entry.path, 'skills', component.id),
+          }),
+      })
   }
 }

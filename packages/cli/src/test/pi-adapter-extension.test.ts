@@ -102,11 +102,14 @@ it('exposes the unified Pi adapter out of the box with partial-plugin sync along
     readFile(join(home, '.agents/skills/review/SKILL.md')),
   ).rejects.toHaveProperty('code', 'ENOENT')
 
-  // MCP was automatically unpacked into ~/.pi/agent/mcp.json
+  // MCP was automatically unpacked into ~/.pi/agent/mcp.json with native Pi variant
   const mcpConfig = JSON.parse(
     await readFile(join(home, '.pi/agent/mcp.json'), 'utf8'),
   )
-  expect(mcpConfig.mcpServers.docs).toEqual({ url: 'https://example.test/mcp' })
+  expect(mcpConfig.mcpServers.docs).toEqual({
+    type: 'http',
+    url: 'https://example.test/mcp',
+  })
 
   // Re-preview is a clean no-op
   expect((await service.run('preview-sync', piScope)).changes).toEqual([])

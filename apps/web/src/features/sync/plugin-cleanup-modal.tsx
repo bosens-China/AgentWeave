@@ -2,6 +2,8 @@ import { useState } from 'react'
 import type { PluginCleanupResult } from '@agentweave/protocol'
 import { Alert, App, Button, Modal, Tag } from 'antd'
 import { DeleteOutlined } from '@ant-design/icons'
+import { OperationProgressList } from '../../components/operation-progress'
+import { appendProgressStep, type ProgressStepItem } from '../../lib/progress'
 import { errorMessage, request } from '../../lib/api'
 
 const REASON_LABEL: Record<string, string> = {
@@ -24,14 +26,24 @@ export function PluginCleanupModal({
 }) {
   const { message } = App.useApp()
   const [applying, setApplying] = useState(false)
+  const [progressSteps, setProgressSteps] = useState<ProgressStepItem[]>([])
   const [result, setResult] = useState<PluginCleanupResult | null>(null)
   const items = result?.items ?? preview?.items ?? []
   const warnings = result?.warnings ?? preview?.warnings ?? []
 
   async function handleApply() {
     setApplying(true)
+    setProgressSteps([])
     try {
-      const applied = await request('apply-plugin-cleanup', { dryRun: false })
+      const applied = await request(
+        'apply-plugin-cleanup',
+        { dryRun: false },
+        {
+          onProgress: (event) => {
+            setProgressSteps((prev) => appendProgressStep(prev, event))
+          },
+        },
+      )
       setResult(applied)
       if (applied.busyCount > 0) {
         message.warning(
@@ -50,6 +62,7 @@ export function PluginCleanupModal({
 
   function handleClose() {
     setResult(null)
+    setProgressSteps([])
     onClose()
   }
 
@@ -89,6 +102,9 @@ export function PluginCleanupModal({
         {warnings.map((warning) => (
           <Alert key={warning} type="warning" showIcon title={warning} />
         ))}
+        {progressSteps.length > 0 && (
+          <OperationProgressList steps={progressSteps} title="清理进度" />
+        )}
         <div className="flex flex-col gap-2 max-h-72 overflow-y-auto">
           {items.map((item) => (
             <div

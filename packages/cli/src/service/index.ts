@@ -1,8 +1,4 @@
 import type { Api, ApiAction, Resource } from '@agentweave/protocol'
-import {
-  applyPluginCleanup,
-  inspectPluginCleanup,
-} from '@agentweave/protocol/node'
 import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -13,12 +9,7 @@ import {
   matchesBuiltinMcp,
   readCodexBuiltinMcps,
 } from '../adapters/builtin/codex-builtin-mcp.js'
-import {
-  applySync,
-  listTargets,
-  previewSync,
-  scanTargets,
-} from '../adapters/index.js'
+import { listTargets, previewSync, scanTargets } from '../adapters/index.js'
 import { loadExternalAdaptersWithDiagnostics } from '../adapters/external/external.js'
 import {
   baselineSlot,
@@ -28,7 +19,8 @@ import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp/mcp-format.js'
 import { createRepository } from '../central/index.js'
 import { matching, resolveCandidateById } from '../central/resource.js'
 import { compareLocalSnapshot } from '../local-snapshot.js'
-import { buildBundlePlan, parseSyncArgs } from './bundle.js'
+import { type ServiceRunOptions } from './progress.js'
+import { createSyncActions } from './sync-actions.js'
 import {
   computeSyncStatuses,
   inboundCandidates,
@@ -37,7 +29,6 @@ import {
   recordBaselines,
   rememberBinding,
   RequestError,
-  requiredString,
   saveSettings as saveSettingsFile,
   selectionsOf,
   stringList,
@@ -51,6 +42,7 @@ import { watchRepository } from './watch.js'
 import { capabilities, checkUpdate } from './update.js'
 
 export { RequestError }
+export type { ServiceRunOptions }
 
 export function createService({
   home = homedir(),
@@ -84,18 +76,6 @@ export function createService({
     readSettings,
     saveSettings,
   })
-
-  const syncArgs = (body: Record<string, unknown>, emptyAllowed = false) =>
-    parseSyncArgs(home, repositoryRoot, body, emptyAllowed)
-
-  const bundlePlan = async (body: Record<string, unknown>) =>
-    buildBundlePlan({
-      home,
-      repositoryRoot,
-      repository,
-      body,
-      baselines: (await readSettings()).baselines,
-    })
 
   const actions = {
     capabilities,
@@ -266,128 +246,41 @@ export function createService({
         })
         return result
       }),
-    'set-profile': (body) =>
-      mutate(async () => {
-        const { targetId, kinds } = await syncArgs(body, true)
-        const settings = await readSettings()
-        const profiles = settings.profiles.filter(
-          (profile) => profile.targetId !== targetId,
-        )
-        if (kinds.length) profiles.push({ targetId, kinds })
-        await saveSettings({ ...settings, profiles })
-        return profiles
-      }),
-    'preview-sync': async (body) =>
-      previewSync({
-        ...(await syncArgs(body)),
-        baselines: (await readSettings()).baselines,
-        resources: await repository.list(),
-      }),
-    'apply-sync': (body) =>
-      mutate(async () => {
-        const args = await syncArgs(body)
-        const resources = await repository.list()
-        const settings = await readSettings()
-        const plan = await applySync({
-          ...args,
-          baselines: settings.baselines,
-          recordBaselines: recordBaselines(settings),
-          resources,
-          revision: requiredString(body.revision, '同步预览'),
-        })
-        if (plan.changes.length) {
-          const { candidates } = await scanTargets({
-            home,
-            repositoryRoot,
-            targetIds: [args.targetId],
-          })
-          for (const change of plan.changes) {
-            if (change.detail === 'runtime') continue
-            if (change.action === 'delete') {
-              settings.bindings = settings.bindings?.filter(
-                (b) =>
-                  !(
-                    b.targetId === args.targetId &&
-                    b.kind === change.kind &&
-                    b.id === change.key.slice(change.kind.length + 1)
-                  ),
-              )
-              continue
-            }
-            const found = candidates.find(
-              (c) => keyOf(c.resource) === change.key,
-            )
-            if (!found) continue
-            const top = resources.find((r) => keyOf(r) === change.key)
-            const owner = resources.find((r) =>
-              r.components?.some((c) => keyOf(c) === change.key),
-            )
-            const key =
-              args.keys?.find(
-                (k) => k === change.key || k.endsWith('/' + change.key),
-              ) ?? (top ? change.key : owner && keyOf(owner) + '/' + change.key)
-            if (key) rememberBinding(settings, found, key)
-          }
-        }
-        await saveSettings(settings)
-        return plan
-      }),
-    'preview-bundle': async (body) => (await bundlePlan(body)).result,
-    'apply-bundle': (body) =>
-      mutate(async () => {
-        const plan = await bundlePlan(body)
-        if (requiredString(body.revision, '分发预览') !== plan.result.revision)
-          throw new RequestError('npm 包或分发目标已变化，请重新预览。', 409)
-        if (plan.options && plan.sync) {
-          await plan.bundle.prepareRuntime()
-          await repository.import(plan.candidates, plan.selections)
-          try {
-            const settings = await readSettings()
-            await applySync({
-              ...plan.options,
-              revision: plan.sync.revision,
-              recordBaselines: recordBaselines(settings),
-            })
-            await saveSettings(settings)
-          } catch (error) {
-            throw new Error(
-              `已导入中央仓库，目标分发失败：${errorMessage(error)}`,
-              { cause: error },
-            )
-          }
-        }
-        return plan.result
-      }),
+    ...createSyncActions({
+      home,
+      repositoryRoot,
+      repository,
+      readSettings,
+      saveSettings,
+      mutate,
+    }),
     ...createSourceActions({ home, repositoryRoot, repository, mutate }),
-    'inspect-plugin-cleanup': (body) =>
-      inspectPluginCleanup({
-        home,
-        targetIds: Array.isArray(body.targetIds) ? (body.targetIds as string[]) : undefined,
-        plugins: Array.isArray(body.plugins) ? (body.plugins as string[]) : undefined,
-      }),
-    'apply-plugin-cleanup': (body) =>
-      applyPluginCleanup({
-        home,
-        targetIds: Array.isArray(body.targetIds) ? (body.targetIds as string[]) : undefined,
-        plugins: Array.isArray(body.plugins) ? (body.plugins as string[]) : undefined,
-        dryRun: body.dryRun === true,
-      }),
   } satisfies {
     [A in ApiAction]: (
       body: Record<string, unknown>,
+      options?: ServiceRunOptions,
     ) => Promise<Api[A]['response']>
   }
 
   function run<A extends ApiAction>(
     action: A,
     body?: Record<string, unknown>,
+    options?: ServiceRunOptions,
   ): Promise<Api[A]['response']>
-  function run(action: string, body?: unknown): Promise<unknown>
-  async function run(action: string, body: unknown = {}): Promise<unknown> {
+  function run(
+    action: string,
+    body?: unknown,
+    options?: ServiceRunOptions,
+  ): Promise<unknown>
+  async function run(
+    action: string,
+    body: unknown = {},
+    options?: ServiceRunOptions,
+  ): Promise<unknown> {
     if (!Object.hasOwn(actions, action))
       throw new RequestError('请求不存在。', 404)
     if (!object(body)) throw new RequestError('请求必须是 JSON 对象。')
-    return actions[action as ApiAction](body)
+    return actions[action as ApiAction](body, options)
   }
 
   return {

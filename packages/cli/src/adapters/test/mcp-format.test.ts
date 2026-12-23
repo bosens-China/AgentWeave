@@ -184,17 +184,87 @@ test('reads and writes Kimi native SSE, disable flag and token name', () => {
   ).toEqual({ url: config.url })
 })
 
-test('preserves Antigravity disable and Copilot SSE', () => {
+test('preserves Antigravity disable, env variable passthrough, and Copilot SSE', () => {
   const url = 'https://example.test/mcp'
+  const antigravity = targetFor('antigravity')
+  expect(
+    encodeServer(remoteResource({ enabled: false, url }), antigravity),
+  ).toEqual({ disabled: true, serverUrl: url })
   expect(
     encodeServer(
-      remoteResource({ enabled: false, url }),
-      targetFor('antigravity'),
+      remoteResource({
+        url: 'https://${HOST}/mcp',
+        headers: { 'X-Custom': '${CUSTOM_KEY}' },
+        envHeaders: { 'X-Team': 'TEAM_ID' },
+        bearerTokenEnvVar: 'API_TOKEN',
+      }),
+      antigravity,
     ),
-  ).toEqual({ disabled: true, serverUrl: url })
+  ).toEqual({
+    serverUrl: 'https://${HOST}/mcp',
+    headers: {
+      'X-Custom': '${CUSTOM_KEY}',
+      'X-Team': '${TEAM_ID}',
+      Authorization: 'Bearer ${API_TOKEN}',
+    },
+  })
+  const stdioWithEnv = remoteResource({
+    command: 'node',
+    args: ['${ENTRY}'],
+    env: { TOKEN: '${API_TOKEN}' },
+    envVars: ['PASS_VAR'],
+  })
+  const encodedStdio = encodeServer(stdioWithEnv, antigravity)
+  expect(encodedStdio).toEqual({
+    command: 'node',
+    args: ['${ENTRY}'],
+    env: { TOKEN: '${API_TOKEN}', PASS_VAR: '${PASS_VAR}' },
+  })
+  expect(
+    sameContent(
+      stdioWithEnv,
+      remoteResource(decodeServer(encodedStdio, antigravity)),
+    ),
+  ).toBe(true)
   expect(
     encodeServer(remoteResource({ type: 'sse', url }), targetFor('copilot')),
   ).toEqual({ type: 'sse', url, tools: ['*'] })
+})
+
+test('preserves portable MCP platform options without dropping or double-nesting them', () => {
+  const raw = {
+    url: 'https://mcp.cloud.example/v1',
+    options: {
+      antigravity: { timeoutSeconds: 45, oauth: { clientId: 'agy-client' } },
+      cursor: { customFlag: true },
+      empty: {},
+    },
+  }
+  const decodedEmptyTarget = decodeServer(raw, {
+    id: '',
+    name: 'MCP',
+    mcp: { variant: 'portable' },
+  })
+  expect(decodedEmptyTarget).toEqual({
+    url: 'https://mcp.cloud.example/v1',
+    options: {
+      antigravity: { timeoutSeconds: 45, oauth: { clientId: 'agy-client' } },
+      cursor: { customFlag: true },
+    },
+  })
+
+  const decodedNamedPortable = decodeServer(
+    { ...raw, extraField: 'kept' },
+    { id: 'portable', name: 'MCP', mcp: { variant: 'portable' } },
+  )
+  expect(decodedNamedPortable).toEqual({
+    url: 'https://mcp.cloud.example/v1',
+    options: {
+      antigravity: { timeoutSeconds: 45, oauth: { clientId: 'agy-client' } },
+      cursor: { customFlag: true },
+      portable: { extraField: 'kept' },
+    },
+  })
 })
 
 test('identifies the field with an unsupported reference and distinguishes missing runtime variables', () => {

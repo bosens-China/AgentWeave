@@ -9,6 +9,7 @@ import {
 } from '@agentweave/core'
 import type { PluginFormat, Resource } from '@agentweave/protocol'
 import { semanticTreeFingerprint } from '../../adapters/canonical-fingerprint.js'
+import { parse as parseToml } from 'smol-toml'
 import { parseDocument } from 'yaml'
 import { fingerprint } from '../../adapters/files.js'
 import { jsonAt, toText, pluginFromFiles } from './plugin.js'
@@ -27,10 +28,44 @@ function isBuiltinFormat(
 }
 
 const NATIVE_MANIFEST_BY_FORMAT: Record<BuiltinTargetId, string[]> = {
-  codex: ['.codex-plugin/plugin.json'],
-  claude: ['.claude-plugin/plugin.json'],
-  cursor: ['.cursor-plugin/plugin.json'],
-  antigravity: [],
+  codex: [
+    BUILTIN_COMPILE_SPECS.codex.manifestPath,
+    '.codex-plugin/plugin.json',
+  ],
+  claude: [BUILTIN_COMPILE_SPECS.claude.manifestPath],
+  cursor: [BUILTIN_COMPILE_SPECS.cursor.manifestPath],
+  antigravity: [BUILTIN_COMPILE_SPECS.antigravity.manifestPath],
+}
+
+function resolveCanonicalSourceFormat(
+  resource: Resource,
+): BuiltinTargetId | null {
+  if (isBuiltinFormat(resource.format)) return resource.format
+  if (resource.format !== 'portable' || !resource.files) return null
+  if (resource.sourceFormat === 'codex') return 'codex'
+  if (
+    Object.hasOwn(resource.files, 'hooks/hooks.json') ||
+    Object.keys(resource.files).some(
+      (path) => path.startsWith('codex-agents/') && path.endsWith('.toml'),
+    )
+  ) {
+    return 'codex'
+  }
+  try {
+    const root = jsonAt(resource.files, 'plugin.json')
+    if (
+      root &&
+      typeof root.extensions === 'object' &&
+      root.extensions !== null &&
+      !Array.isArray(root.extensions) &&
+      'com.openai' in root.extensions
+    ) {
+      return 'codex'
+    }
+  } catch {
+    return null
+  }
+  return null
 }
 
 function hasSiblingPlatformManifest(
@@ -39,28 +74,107 @@ function hasSiblingPlatformManifest(
 ): boolean {
   for (const [format, paths] of Object.entries(NATIVE_MANIFEST_BY_FORMAT)) {
     if (format === sourceFormat) continue
-    if (paths.some((p) => Object.hasOwn(files, p))) return true
+    if (paths.some((p) => p !== 'plugin.json' && Object.hasOwn(files, p)))
+      return true
   }
   return false
 }
 
 // 只忽略编译器补齐的清单默认值和排版差异。其余文件、权限、配置必须往返一致。
 function nativeFingerprint(tree: CoreTree, format: BuiltinTargetId): string {
-  const manifestPath = NATIVE_MANIFEST_BY_FORMAT[format][0] ?? 'plugin.json'
-  const manifest = jsonAt(tree.files, manifestPath)
-  if (!manifest) throw new Error('缺少原生插件清单')
+  const manifestPath = NATIVE_MANIFEST_BY_FORMAT[format].find((p) =>
+    Object.hasOwn(tree.files, p),
+  )
+  const manifest = manifestPath ? jsonAt(tree.files, manifestPath) : null
+  if (!manifestPath || !manifest) throw new Error('缺少原生插件清单')
   const files = { ...tree.files }
+  const canonicalManifestPath = BUILTIN_COMPILE_SPECS[format].manifestPath
   const defaults = {
     version: '1.0.0',
     description: manifest.name,
+    ...(format === 'antigravity' && {
+      $schema: 'https://antigravity.google/schemas/v1/plugin.json',
+    }),
+    ...(format === 'codex' &&
+      BUILTIN_COMPILE_SPECS.codex.manifestSchema && {
+        $schema: BUILTIN_COMPILE_SPECS.codex.manifestSchema,
+      }),
     ...(format === 'cursor' &&
       Object.keys(files).some((p) => p.startsWith('skills/')) && {
         skills: './skills/',
       }),
   }
-  files[manifestPath] = Buffer.from(
+  if (manifestPath !== canonicalManifestPath) {
+    delete files[manifestPath]
+  }
+  files[canonicalManifestPath] = Buffer.from(
     JSON.stringify({ ...defaults, ...manifest }),
   ).toString('base64')
+  if (format === 'codex') {
+    const mcpPath = Object.hasOwn(files, 'mcp.json')
+      ? 'mcp.json'
+      : Object.hasOwn(files, '.mcp.json')
+        ? '.mcp.json'
+        : undefined
+    if (mcpPath) {
+      const doc = jsonAt(files, mcpPath)
+      if (
+        doc &&
+        typeof doc.mcpServers === 'object' &&
+        doc.mcpServers !== null &&
+        !Array.isArray(doc.mcpServers)
+      ) {
+        const servers = Object.fromEntries(
+          Object.entries(doc.mcpServers as Record<string, unknown>).map(
+            ([id, entry]) => {
+              if (
+                entry &&
+                typeof entry === 'object' &&
+                !Array.isArray(entry) &&
+                !Object.hasOwn(entry, 'type')
+              ) {
+                const rec = entry as Record<string, unknown>
+                return [
+                  id,
+                  {
+                    ...rec,
+                    type: rec.url ? 'streamable-http' : 'stdio',
+                  },
+                ]
+              }
+              return [id, entry]
+            },
+          ),
+        )
+        if (mcpPath !== 'mcp.json') delete files[mcpPath]
+        files['mcp.json'] = Buffer.from(
+          JSON.stringify({
+            ...(BUILTIN_COMPILE_SPECS.codex.mcpSchema && {
+              $schema: BUILTIN_COMPILE_SPECS.codex.mcpSchema,
+            }),
+            ...doc,
+            mcpServers: servers,
+          }),
+        ).toString('base64')
+      }
+    }
+    for (const [path, bytes] of Object.entries(files)) {
+      if (!/^codex-agents\/[^/]+\.toml$/.test(path)) continue
+      try {
+        const parsed = parseToml(
+          toText(bytes).replace(/\r\n/g, '\n'),
+        ) as Record<string, unknown>
+        if (typeof parsed.developer_instructions === 'string') {
+          parsed.developer_instructions = parsed.developer_instructions
+            .replace(/\r\n/g, '\n')
+            .replace(/^\n+|\n+$/gu, '')
+        }
+        files[path] = Buffer.from(fingerprint(parsed)).toString('base64')
+      } catch {
+        // Keep raw bytes when TOML is malformed.
+      }
+    }
+  }
   for (const [path, bytes] of Object.entries(files)) {
     if (!/^(agents|rules)\/[^/]+\.mdc?$/.test(path)) continue
     const raw = toText(bytes).replace(/\r\n/g, '\n')
@@ -86,8 +200,8 @@ function nativeFingerprint(tree: CoreTree, format: BuiltinTargetId): string {
  */
 export function canonicalizeImportedPlugin(resource: Resource): Resource {
   if (resource.kind !== 'plugin' || !resource.files) return resource
-  if (!isBuiltinFormat(resource.format)) return resource
-  const sourceFormat = resource.format
+  const sourceFormat = resolveCanonicalSourceFormat(resource)
+  if (!sourceFormat) return resource
   if (hasSiblingPlatformManifest(resource.files, sourceFormat)) {
     return resource
   }
@@ -163,7 +277,8 @@ export function pluginsSemanticallyEqual(
     [right, left],
   ]
   for (const [candidate, other] of pairs) {
-    if (candidate.format !== 'portable' || !isBuiltinFormat(other.format)) {
+    const otherFormat = resolveCanonicalSourceFormat(other)
+    if (candidate.format !== 'portable' || !otherFormat) {
       continue
     }
     try {
@@ -175,7 +290,7 @@ export function pluginsSemanticallyEqual(
       extracted.meta.name = candidate.id
       const compiled = compilePlugin(
         extracted,
-        BUILTIN_COMPILE_SPECS[other.format],
+        BUILTIN_COMPILE_SPECS[otherFormat],
       )
       if (
         semanticTreeFingerprint(compiled.tree) ===
@@ -197,7 +312,10 @@ export function pluginsSemanticallyEqual(
   }
 
   // Both are native (e.g. same plugin discovered on two platforms) -> compare canonical forms
-  if (isBuiltinFormat(left.format) && isBuiltinFormat(right.format)) {
+  if (
+    resolveCanonicalSourceFormat(left) &&
+    resolveCanonicalSourceFormat(right)
+  ) {
     const leftCanon = canonicalizeImportedPlugin(left)
     const rightCanon = canonicalizeImportedPlugin(right)
     if (

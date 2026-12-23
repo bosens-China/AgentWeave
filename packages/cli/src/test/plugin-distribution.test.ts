@@ -257,6 +257,105 @@ it('launches a converted package MCP outside its installation directory', async 
   ).toBe('runtime-ok')
 })
 
+it('rewrites ${PLUGIN_ROOT} directly for native plugin targets without wrapping in .agentweave-runtime', () => {
+  const portable = pluginFromFiles(
+    {
+      'plugin.json': encode(JSON.stringify({ name: 'native-root-kit' })),
+      'skills/review/SKILL.md': encode(skill('native-root')),
+      'mcp.json': encode(
+        JSON.stringify({
+          mcpServers: {
+            local: {
+              command: 'node',
+              args: [
+                '${PLUGIN_ROOT}/scripts/server.cjs',
+                '--root',
+                '${PLUGIN_ROOT}',
+              ],
+              env: {
+                ASSETS_DIR: '${PLUGIN_ROOT}/assets',
+                API_TOKEN: '${API_TOKEN}',
+              },
+            },
+          },
+        }),
+      ),
+      'scripts/server.cjs': encode('console.log("native-ok")\n'),
+      'assets/info.json': encode('{"ok":true}\n'),
+    },
+    {},
+    'portable',
+    true,
+  )!
+
+  const targets = [
+    {
+      id: 'codex',
+      name: 'Codex',
+      kind: 'codex' as const,
+      mcpFile: 'mcp.json',
+      rootVar: '${PLUGIN_ROOT}',
+      tokenVar: '${API_TOKEN}',
+      expectedType: 'stdio',
+    },
+    {
+      id: 'claude',
+      name: 'Claude Code',
+      kind: 'claude' as const,
+      mcpFile: '.mcp.json',
+      rootVar: '${CLAUDE_PLUGIN_ROOT}',
+      tokenVar: '${API_TOKEN}',
+      expectedType: undefined,
+    },
+    {
+      id: 'cursor',
+      name: 'Cursor',
+      kind: 'cursor' as const,
+      mcpFile: 'mcp.json',
+      rootVar: '${CURSOR_PLUGIN_ROOT}',
+      tokenVar: '${env:API_TOKEN}',
+      expectedType: undefined,
+    },
+    {
+      id: 'antigravity',
+      name: 'Antigravity',
+      kind: 'antigravity' as const,
+      mcpFile: 'mcp_config.json',
+      rootVar: '${PLUGIN_ROOT}',
+      tokenVar: '${API_TOKEN}',
+      expectedType: undefined,
+    },
+  ]
+
+  for (const spec of targets) {
+    const warnings: string[] = []
+    const converted = convertPlugin(
+      portable,
+      { id: spec.id, name: spec.name, plugin: { kind: spec.kind } },
+      warnings,
+    )
+    expect(
+      Object.keys(converted.files).some((p) =>
+        p.startsWith('.agentweave-runtime/'),
+      ),
+    ).toBe(false)
+    expect(converted.files).toHaveProperty('scripts/server.cjs')
+    expect(converted.files).toHaveProperty('assets/info.json')
+    const server = JSON.parse(
+      Buffer.from(converted.files[spec.mcpFile], 'base64').toString('utf8'),
+    ).mcpServers.local
+    expect(server).toMatchObject({
+      command: 'node',
+      args: [`${spec.rootVar}/scripts/server.cjs`, '--root', spec.rootVar],
+      env: {
+        ASSETS_DIR: `${spec.rootVar}/assets`,
+        API_TOKEN: spec.tokenVar,
+      },
+      ...(spec.expectedType && { type: spec.expectedType }),
+    })
+  }
+})
+
 it('keeps a conflicting standalone skill and delivers the rest when the package would shadow it', async () => {
   const existing = await file(
     '.gemini/config/skills/review/SKILL.md',

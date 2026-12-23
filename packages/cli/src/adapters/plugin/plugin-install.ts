@@ -1,6 +1,8 @@
 import { execFileCrossPlatform } from '@agentweave/protocol/node'
+import type { OperationProgressReporter } from '@agentweave/protocol'
 import { agentExecutable } from '../installed.js'
 import { errorMessage } from '../../errors.js'
+import { stripCodexAgentPaths } from './codex-agents.js'
 import type { NativeTarget, PluginOperation, Tree } from '../types.js'
 import { lstat, mkdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -92,8 +94,10 @@ function marketplaceFiles(
   kind: keyof typeof marketPath,
   market: string,
   id: string,
-  payload: Tree,
+  rawPayload: Tree,
 ): Tree {
+  const payload =
+    kind === 'codex' ? stripCodexAgentPaths(rawPayload) : rawPayload
   const source = `./plugins/${id}`
   const manifest =
     kind === 'codex'
@@ -165,6 +169,7 @@ async function assertNativeRoot(target: NativeTarget) {
 export async function applyPluginOperations(
   target: NativeTarget,
   operations: PluginOperation[],
+  options?: { onProgress?: OperationProgressReporter },
 ) {
   if (!operations.length) return
   const plugin = target.plugin
@@ -191,8 +196,49 @@ export async function applyPluginOperations(
   const root = join(plugin.root, 'plugins/agentweave-marketplaces')
   let completed = 0
   try {
-    for (const operation of operations) {
-      await applyOne(operation)
+    for (let index = 0; index < operations.length; index += 1) {
+      const operation = operations[index]
+      const verb = !operation.payload
+        ? '卸载'
+        : operation.current
+          ? '更新'
+          : '安装'
+      const stepMessage = `${verb}插件 ${operation.id}`
+      const startedAt = Date.now()
+      options?.onProgress?.({
+        phase: 'step',
+        status: 'start',
+        message: stepMessage,
+        targetId: target.id,
+        targetName: target.name,
+        current: index + 1,
+        total: operations.length,
+      })
+      try {
+        await applyOne(operation)
+      } catch (error) {
+        options?.onProgress?.({
+          phase: 'step',
+          status: 'error',
+          message: stepMessage,
+          targetId: target.id,
+          targetName: target.name,
+          current: index + 1,
+          total: operations.length,
+          durationMs: Date.now() - startedAt,
+        })
+        throw error
+      }
+      options?.onProgress?.({
+        phase: 'step',
+        status: 'success',
+        message: stepMessage,
+        targetId: target.id,
+        targetName: target.name,
+        current: index + 1,
+        total: operations.length,
+        durationMs: Date.now() - startedAt,
+      })
       completed += 1
     }
   } catch (error) {

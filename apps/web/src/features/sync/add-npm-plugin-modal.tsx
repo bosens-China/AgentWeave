@@ -16,6 +16,8 @@ import {
   FolderOpenOutlined,
   SearchOutlined,
 } from '@ant-design/icons'
+import { OperationProgressList } from '../../components/operation-progress'
+import { appendProgressStep, type ProgressStepItem } from '../../lib/progress'
 import { errorMessage, request } from '../../lib/api'
 
 export function AddNpmPluginModal({
@@ -36,6 +38,7 @@ export function AddNpmPluginModal({
   const [loading, setLoading] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
   const [installingPkg, setInstallingPkg] = useState<string | null>(null)
+  const [progressSteps, setProgressSteps] = useState<ProgressStepItem[]>([])
 
   const search = useCallback(async (keyword: string) => {
     setLoading(true)
@@ -92,10 +95,17 @@ export function AddNpmPluginModal({
     const cleaned = packageName.trim()
     if (!cleaned) return
     setInstallingPkg(cleaned)
+    setProgressSteps([])
     try {
-      const saved = await request('install-npm-adapter', {
-        packageName: cleaned,
-      })
+      const saved = await request(
+        'install-npm-adapter',
+        { packageName: cleaned },
+        {
+          onProgress: (event) => {
+            setProgressSteps((prev) => appendProgressStep(prev, event))
+          },
+        },
+      )
       message.success(`已安装平台适配器 ${saved.name}`)
       await onInstalled()
       await search(query)
@@ -110,10 +120,20 @@ export function AddNpmPluginModal({
     const cleaned = localPath.trim()
     if (!cleaned) return
     setInstallingLocal(true)
+    setProgressSteps([])
     try {
-      const saved = await request('install-adapter', { from: cleaned })
+      const saved = await request(
+        'install-adapter',
+        { from: cleaned },
+        {
+          onProgress: (event) => {
+            setProgressSteps((prev) => appendProgressStep(prev, event))
+          },
+        },
+      )
       message.success(`已安装平台适配器 ${saved.name}`)
       setLocalPath('')
+      setProgressSteps([])
       await onInstalled()
       onClose()
     } catch (error) {
@@ -129,24 +149,36 @@ export function AddNpmPluginModal({
       trimmedQuery,
     )
 
+  const handleClose = () => {
+    setProgressSteps([])
+    onClose()
+  }
+
   return (
     <Modal
       open={open}
       title="添加平台适配器"
-      onCancel={onClose}
-      footer={<Button onClick={onClose}>关闭</Button>}
+      onCancel={handleClose}
+      footer={<Button onClick={handleClose}>关闭</Button>}
       width={560}
       destroyOnHidden
     >
       <div className="flex flex-col gap-3 pt-1">
         <Segmented<'npm' | 'local'>
           value={tab}
-          onChange={setTab}
+          onChange={(next) => {
+            setTab(next)
+            setProgressSteps([])
+          }}
           options={[
             { value: 'npm', label: 'npm 包安装' },
             { value: 'local', label: '本地路径安装' },
           ]}
         />
+
+        {progressSteps.length > 0 && (
+          <OperationProgressList steps={progressSteps} title="安装进度" />
+        )}
 
         {tab === 'local' ? (
           <div className="flex flex-col gap-3 pt-1">

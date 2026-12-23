@@ -7,13 +7,16 @@ import {
 import type { openComponentLedger } from '../sync/ledger/component-ledger.js'
 import { hasRuntimePluginDriver } from '../external/external.js'
 import { fingerprint, keyOf, pathState, readTree } from '../files.js'
+import { stripCodexAgentPaths } from './codex-agents.js'
 import { convertPlugin, planPlugins, readPlugins } from './plugins.js'
 import { legacyPluginHash, syncHash } from '../sync/ledger/sync-baseline.js'
 import type { NativeTarget } from '../types.js'
 
 function projectPackage(resource: Resource, target: NativeTarget) {
   try {
-    const tree = convertPlugin(resource, target, [])
+    const rawTree = convertPlugin(resource, target, [])
+    const tree =
+      target.plugin?.kind === 'codex' ? stripCodexAgentPaths(rawTree) : rawTree
     if (target.plugin?.kind === 'custom') {
       return pluginFromFilesWithSpec(tree.files, tree.modes, target.plugin.spec)
     }
@@ -26,6 +29,15 @@ function projectPackage(resource: Resource, target: NativeTarget) {
 
 function matchesPackage(installed: Resource, projected: Resource) {
   return syncHash(installed) === syncHash(projected)
+}
+
+function packageResource(resource: Resource, target: NativeTarget): Resource {
+  if (target.plugin?.kind !== 'codex' || !resource.files) return resource
+  const stripped = stripCodexAgentPaths({
+    files: resource.files,
+    modes: resource.modes ?? {},
+  })
+  return { ...resource, files: stripped.files, modes: stripped.modes }
 }
 
 export async function planNativeDelivery({
@@ -145,8 +157,9 @@ export async function planNativeDelivery({
   const keepInstalled = new Set<string>()
   for (const entry of snapshot.entries) {
     const key = keyOf(entry.resource)
-    const hash = syncHash(entry.resource)
-    const legacy = legacyPluginHash(entry.resource)
+    const pkg = packageResource(entry.resource, target)
+    const hash = syncHash(pkg)
+    const legacy = legacyPluginHash(pkg)
     const pending = ledger.pending.get(key)
     if (pending && (pending.hash === hash || pending.hash === legacy)) {
       pending.hash = hash
@@ -200,7 +213,13 @@ export async function planNativeDelivery({
     }
     const projectedPackage = projected.get(plugin.id)
     if (!projectedPackage) continue
-    if (existing && matchesPackage(existing.resource, projectedPackage))
+    if (
+      existing &&
+      matchesPackage(
+        packageResource(existing.resource, target),
+        projectedPackage,
+      )
+    )
       continue
     if (existing) {
       const oldComponents = existing.resource.components ?? []
@@ -277,7 +296,11 @@ export async function planNativeDelivery({
     candidates
       .filter((p) => {
         const converted = projected.get(p.id)
-        return packaged.has(p.id) && converted && matchesPackage(p, converted)
+        return (
+          packaged.has(p.id) &&
+          converted &&
+          matchesPackage(packageResource(p, target), converted)
+        )
       })
       .map((p) => p.id),
   )

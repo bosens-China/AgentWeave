@@ -367,7 +367,7 @@ it('preserves plugin data and resolves hook aliases in management sync', async (
     warnings,
   )
   expect(
-    JSON.parse(decodeBase64(tree.files['.mcp.json'])).mcpServers.docs,
+    JSON.parse(decodeBase64(tree.files['mcp.json'])).mcpServers.docs,
   ).toMatchObject({
     args: ['${PLUGIN_DATA}/db'],
     env: { DATA: '${PLUGIN_DATA}', TOKEN: '${env:DOCS_TOKEN}' },
@@ -379,6 +379,20 @@ it('preserves plugin data and resolves hook aliases in management sync', async (
   expect(warnings.filter((w) => w.includes('PLUGIN_DATA'))).toEqual([
     expect.stringContaining('用户缓存目录'),
   ])
+
+  const claudeWarnings: string[] = []
+  const claudeTree = convertPlugin(
+    input,
+    { id: 'claude', name: 'Claude Code', plugin: { kind: 'claude' } },
+    claudeWarnings,
+  )
+  expect(
+    JSON.parse(decodeBase64(claudeTree.files['.mcp.json'])).mcpServers.docs,
+  ).toMatchObject({
+    args: ['${CLAUDE_PLUGIN_DATA}/db'],
+    env: { DATA: '${CLAUDE_PLUGIN_DATA}', TOKEN: '${DOCS_TOKEN}' },
+  })
+  expect(claudeWarnings.filter((w) => w.includes('PLUGIN_DATA'))).toEqual([])
   await save(input)
   const preview = await sync()
   expect(preview.warnings.join()).toContain('用户缓存目录')

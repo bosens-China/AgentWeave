@@ -9,6 +9,7 @@ import { semanticTreeFingerprint } from '../canonical-fingerprint.js'
 import { checkName, fingerprint, keyOf, pathState } from '../files.js'
 import { executable, nativeName } from './plugin-install.js'
 import { convertPlugin, packagePayload } from './plugin-convert.js'
+import { splitCodexAgentFiles, stripCodexAgentPaths } from './codex-agents.js'
 import type { readPlugins } from './plugins.js'
 import type {
   NativeTarget,
@@ -42,6 +43,7 @@ export async function planPlugins(
   const skipped: Record<string, string> = {}
   const aligned: NonNullable<SectionPlan['aligned']> = []
   const provided: NonNullable<SectionPlan['provided']> = []
+  const codexAgents: Record<string, Record<string, string>> = {}
   const notices = snapshot.unreadableProtected.filter(
     (n) => !selective || desired.has(n.name),
   )
@@ -81,12 +83,23 @@ export async function planPlugins(
         skipped[keyOf(resource)] = reason
         continue
       }
-      const payload = convertPlugin(resource, target, warnings)
-      const beforeFingerprint = fingerprint(
-        current ? packagePayload(current.resource) : null,
-      )
-      const semanticBefore = current
-        ? semanticTreeFingerprint(packagePayload(current.resource))
+      const rawPayload = convertPlugin(resource, target, warnings)
+      const split =
+        kind === 'codex'
+          ? splitCodexAgentFiles(rawPayload)
+          : { pluginPayload: rawPayload, agentFiles: {} }
+      const payload = split.pluginPayload
+      if (Object.keys(split.agentFiles).length) {
+        codexAgents[resource.id] = split.agentFiles
+      }
+      const currentTree = current
+        ? kind === 'codex'
+          ? stripCodexAgentPaths(packagePayload(current.resource))
+          : packagePayload(current.resource)
+        : null
+      const beforeFingerprint = fingerprint(currentTree)
+      const semanticBefore = currentTree
+        ? semanticTreeFingerprint(currentTree)
         : null
       const semanticAfter = semanticTreeFingerprint(payload)
       const delivered =
@@ -167,10 +180,12 @@ export async function planPlugins(
           )
           continue
         }
-        const beforeFingerprint = fingerprint(packagePayload(current.resource))
-        const semanticBefore = semanticTreeFingerprint(
-          packagePayload(current.resource),
-        )
+        const currentTree =
+          kind === 'codex'
+            ? stripCodexAgentPaths(packagePayload(current.resource))
+            : packagePayload(current.resource)
+        const beforeFingerprint = fingerprint(currentTree)
+        const semanticBefore = semanticTreeFingerprint(currentTree)
         const change: SectionPlan['changes'][number] = {
           beforeHash: semanticBefore,
           contentHash: fingerprint([
@@ -216,6 +231,7 @@ export async function planPlugins(
     operations,
     pluginOperations,
     provided,
+    ...(Object.keys(codexAgents).length && { codexAgents }),
     aligned,
     notices,
     ...(Object.keys(skipped).length && { skipped }),

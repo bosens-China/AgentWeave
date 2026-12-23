@@ -22,6 +22,7 @@ import {
   readTree,
 } from '../files.js'
 import { safeNativeId } from './plugin-install.js'
+import { attachManagedCodexAgents, readCodexAgentsDir } from './codex-agents.js'
 import {
   codexBuiltinMarkets,
   isCodexBuiltinMarket,
@@ -179,6 +180,31 @@ async function readInventory(target: NativeTarget) {
   return { records, warnings, builtins }
 }
 
+function stripIdenticalCodexCompatManifest(
+  resource: Awaited<ReturnType<typeof readPlugin>>,
+  kind: PluginLocation['kind'],
+) {
+  if (
+    kind !== 'codex' ||
+    !resource?.files ||
+    !Object.hasOwn(resource.files, 'plugin.json') ||
+    !Object.hasOwn(resource.files, '.codex-plugin/plugin.json') ||
+    resource.files['plugin.json'] !==
+      resource.files['.codex-plugin/plugin.json']
+  ) {
+    return resource
+  }
+  const files = { ...resource.files }
+  delete files['.codex-plugin/plugin.json']
+  const modes = resource.modes ? { ...resource.modes } : undefined
+  if (modes) delete modes['.codex-plugin/plugin.json']
+  return {
+    ...resource,
+    files,
+    ...(modes && Object.keys(modes).length ? { modes } : { modes: undefined }),
+  }
+}
+
 // Some built-in install caches omit the Skills shipped in the desktop bundle.
 async function readInstalledPlugin(
   home: string,
@@ -204,7 +230,10 @@ async function readInstalledPlugin(
   try {
     return {
       path: record.path,
-      resource: await readPlugin(record.path, options),
+      resource: stripIdenticalCodexCompatManifest(
+        await readPlugin(record.path, options),
+        pluginLocation.kind,
+      ),
     }
   } catch (error) {
     if (!(error instanceof MissingPluginSkillsError) || !record.bundledPath)
@@ -280,6 +309,10 @@ export async function readPlugins(
     key: 'plugin:' + name,
     path: target.plugin!.root,
   }))
+  const codexAgentFiles =
+    pluginLocation.kind === 'codex' && records.length
+      ? await readCodexAgentsDir(pluginLocation.root)
+      : []
   for (const record of records.sort((a, b) => sorted(a.path, b.path))) {
     try {
       const { resource, path } = await readInstalledPlugin(
@@ -290,11 +323,22 @@ export async function readPlugins(
       )
       if (resource) {
         checkName(resource.id)
+        let hydrated =
+          pluginLocation.kind === 'codex'
+            ? attachManagedCodexAgents(resource, codexAgentFiles)
+            : resource
+        if (
+          pluginLocation.kind === 'codex' &&
+          hydrated.format === 'portable' &&
+          !hydrated.sourceFormat
+        ) {
+          hydrated = { ...hydrated, sourceFormat: 'codex' }
+        }
         entries.push({
           ...record,
           path,
           expected: await pathState(path),
-          resource,
+          resource: hydrated,
         })
       } else if (record.nativeId) throw new Error('无法识别插件清单')
     } catch (error) {

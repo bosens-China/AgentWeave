@@ -1,5 +1,6 @@
-import { Alert, Checkbox, Empty, Modal, Spin } from 'antd'
+import { Alert, Checkbox, Empty, Modal, Spin, Tag } from 'antd'
 import type { Target, TargetSyncStatus } from '@agentweave/protocol'
+import { OperationProgressList } from '../../../components/operation-progress'
 import type { SyncRequest } from '../sync-shared'
 import { useSyncDialog } from './use-sync-dialog'
 import { SyncPreviewTable } from './sync-preview-table'
@@ -24,6 +25,7 @@ export function SyncDialog({
     selectedIds,
     setSelectedIds,
     applying,
+    progressSteps,
     decisions,
     setDecisions,
     setRetryCount,
@@ -56,6 +58,8 @@ export function SyncDialog({
     actionablePreviews.length > 1
       ? `确认同步到 ${actionablePreviews.length} 个平台`
       : '确认同步'
+  const allSkillConflicts =
+    previews?.flatMap(({ plan }) => plan?.skillConflicts ?? []) ?? []
 
   return (
     <Modal
@@ -116,6 +120,9 @@ export function SyncDialog({
 
       {!previewing && previews && (
         <div className="flex flex-col gap-4 max-h-[48vh] overflow-y-auto pr-1">
+          {progressSteps.length > 0 && (
+            <OperationProgressList steps={progressSteps} title="同步执行进度" />
+          )}
           {previews.map(({ targetId, targetName, plan }) => {
             const decision = decisions[targetId] ?? {}
             const update = (patch: typeof decision) =>
@@ -132,20 +139,41 @@ export function SyncDialog({
             const showCleanShared = Boolean(
               plan?.sharedCleanupPaths?.length || decision.cleanShared,
             )
-            if (!showCleanShared && !choices.length) return null
+            const showCleanDuplicates = Boolean(
+              decision.cleanDuplicates ||
+              plan?.warnings.some((warning) =>
+                warning.includes('清理重复副本'),
+              ),
+            )
+            if (!showCleanShared && !showCleanDuplicates && !choices.length)
+              return null
             return (
               <div key={targetId} className="flex flex-col gap-1">
                 {showCleanShared && (
                   <Checkbox
+                    disabled={applying}
                     checked={!!decision.cleanShared}
                     onChange={(e) => update({ cleanShared: e.target.checked })}
                   >
                     {targetName} · 清理预览中的共享资源
                   </Checkbox>
                 )}
+                {showCleanDuplicates && (
+                  <Checkbox
+                    disabled={applying}
+                    checked={!!decision.cleanDuplicates}
+                    onChange={(e) =>
+                      update({ cleanDuplicates: e.target.checked })
+                    }
+                  >
+                    {targetName} · 清理私有目录撞名重复 Skill 副本（保留共享池
+                    Skill）
+                  </Checkbox>
+                )}
                 {choices.map((key) => (
                   <Checkbox
                     key={key}
+                    disabled={applying}
                     checked={decision.preferComponents?.includes(key) ?? false}
                     onChange={(e) => {
                       const leaf = key.includes('/')
@@ -167,6 +195,55 @@ export function SyncDialog({
               </div>
             )
           })}
+          {allSkillConflicts.length > 0 && (
+            <Alert
+              type="warning"
+              showIcon
+              title={`检测到 ${allSkillConflicts.length} 项插件 Skill 与本机散装 Skill 同名冲突（默认保留）`}
+              description={
+                <div className="flex flex-col gap-1.5 text-xs">
+                  {allSkillConflicts.map((conflict) => (
+                    <div
+                      key={`${conflict.targetId}:${conflict.pluginName}:${conflict.skillId}:${conflict.shadowedByPath}`}
+                      className="flex flex-col gap-0.5"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-medium">
+                          {conflict.targetName} · 插件 {conflict.pluginName} ·{' '}
+                          {conflict.skillName}
+                        </span>
+                        <Tag
+                          variant="filled"
+                          color={conflict.sameContent ? 'default' : 'orange'}
+                          className="m-0! text-[11px]"
+                        >
+                          {conflict.sameContent ? '内容一致' : '内容不同'}
+                        </Tag>
+                        {conflict.isSymlink && (
+                          <Tag
+                            variant="filled"
+                            color="purple"
+                            className="m-0! text-[11px]"
+                          >
+                            外部软链接
+                          </Tag>
+                        )}
+                      </div>
+                      <div className="font-mono text-[var(--aw-text-muted)] wrap-anywhere">
+                        {conflict.shadowedByPath}
+                        {conflict.symlinkTarget
+                          ? ` → ${conflict.symlinkTarget}`
+                          : ''}
+                      </div>
+                    </div>
+                  ))}
+                  <div className="text-[var(--aw-text-muted)]">
+                    默认保留本机散装目录文件，不会自动删除；如需移除私有目录中的重复副本，可勾选上方清理选项。
+                  </div>
+                </div>
+              }
+            />
+          )}
           {previews.some(({ plan }) =>
             plan?.warnings.some((warning) => warning.includes('新增 MCP')),
           ) && (

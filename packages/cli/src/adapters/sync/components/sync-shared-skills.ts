@@ -1,8 +1,72 @@
 import type { Resource } from '@agentweave/protocol'
 import { basename, dirname, join } from 'node:path'
 import { actualPath, keyOf } from '../../files.js'
+import type { NativeTarget } from '../../types.js'
 import { syncHash } from '../ledger/sync-baseline.js'
 import type { Entry, openComponentLedger } from '../ledger/component-ledger.js'
+import type { SharedSkillsLedger } from '../ledger/shared-skills-ledger.js'
+
+export function createSkillDeletePolicy({
+  target,
+  targets,
+  allow,
+  sharedLedger,
+  affected,
+  cleanShared,
+  sharedCleanupPaths,
+  warnings,
+}: {
+  target: NativeTarget
+  targets: NativeTarget[]
+  allow: (entry: Entry) => boolean
+  sharedLedger: SharedSkillsLedger
+  affected: Map<string, string[]>
+  cleanShared: boolean
+  sharedCleanupPaths: string[]
+  warnings: string[]
+}) {
+  const activeTargetIds = new Set(
+    targets.filter((t) => t.detected).map((t) => t.id),
+  )
+  const targetNames = new Map(targets.map((t) => [t.id, t.name]))
+  return (entry: Entry) => {
+    if (!allow(entry)) return false
+    if (target.usesSharedSkills) {
+      const { tracked, stillUsedBy } = sharedLedger.release(
+        entry.resource.id,
+        target.id,
+        activeTargetIds,
+      )
+      if (!tracked && affected.get(entry.path)?.length && !cleanShared) {
+        sharedCleanupPaths.push(entry.path)
+        warnings.push('保留其他平台正在读取的未登记共享 Skill：' + entry.path)
+        return false
+      }
+      if (stillUsedBy.length && !cleanShared) {
+        sharedCleanupPaths.push(entry.path)
+        const otherNames = stillUsedBy
+          .map((id) => targetNames.get(id) ?? id)
+          .join('、')
+        warnings.push(
+          `共享 Skill「${entry.resource.name}」仍被 ${otherNames} 使用，已移除 ${target.name} 引用并保留文件：${entry.path}`,
+        )
+        return false
+      }
+      if (stillUsedBy.length && cleanShared) {
+        sharedLedger.drop(entry.resource.id)
+      }
+      return true
+    }
+    if (affected.get(entry.path)?.length) {
+      sharedCleanupPaths.push(entry.path)
+      if (!cleanShared) {
+        warnings.push('共享 Skill 默认保留：' + entry.path)
+        return false
+      }
+    }
+    return true
+  }
+}
 
 export async function prepareSharedSkills({
   desired,

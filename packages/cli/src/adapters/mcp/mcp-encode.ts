@@ -22,7 +22,12 @@ export function encodeServer(
   target: McpTarget,
   previous: unknown = {},
   warnings: string[] = [],
-  plugin?: { rootVariable?: string; detachedOwners?: string[] },
+  plugin?: {
+    rootVariable?: string
+    dataVariable?: string
+    disabledField?: 'disabled' | 'enabled'
+    detachedOwners?: string[]
+  },
 ): Record<string, unknown> {
   const config = comparableMcpConfig(resource.config)
   const { variant } = target.mcp ?? {}
@@ -37,19 +42,29 @@ export function encodeServer(
     problems.add(
       `该目标无法转换 ${transport === 'sse' ? 'SSE' : transport} 配置`,
     )
-  const disabledKey = [
-    'antigravity',
-    'cline',
-    'kiro',
-    'windsurf',
-    'opencode-v2',
-    'devin',
-  ].includes(variant)
-    ? 'disabled'
-    : null
-  const enabledKey = ['opencode', 'codex', 'pi', 'kimi'].includes(variant)
-    ? 'enabled'
-    : null
+  const disabledKey =
+    plugin?.disabledField === 'disabled'
+      ? 'disabled'
+      : plugin?.disabledField === 'enabled'
+        ? null
+        : [
+              'antigravity',
+              'cline',
+              'kiro',
+              'windsurf',
+              'opencode-v2',
+              'devin',
+            ].includes(variant)
+          ? 'disabled'
+          : null
+  const enabledKey =
+    plugin?.disabledField === 'enabled'
+      ? 'enabled'
+      : plugin?.disabledField === 'disabled'
+        ? null
+        : ['opencode', 'codex', 'pi', 'kimi'].includes(variant)
+          ? 'enabled'
+          : null
   if (config.enabled === false && !disabledKey && !enabledKey)
     problems.add('字段 enabled：该目标无法表达已禁用的设置')
   const options = object(config.options) ? config.options : {}
@@ -87,7 +102,8 @@ export function encodeServer(
     const src = portableVariable(value)
     return src.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (reference, name) => {
       if (plugin && isPluginPathVariable(name)) {
-        if (name === 'PLUGIN_DATA') {
+        if (name === 'PLUGIN_DATA' || name === 'CLAUDE_PLUGIN_DATA') {
+          if (plugin.dataVariable) return plugin.dataVariable
           for (const owner of plugin.detachedOwners ?? []) {
             warnPluginData(owner, target.name, warnings)
           }
@@ -108,6 +124,9 @@ export function encodeServer(
   if (config.enabled === false) {
     if (disabledKey) encoded[disabledKey] = true
     if (enabledKey) encoded[enabledKey] = false
+  }
+  if (config.variables !== undefined) {
+    encoded.variables = config.variables
   }
   if (local) {
     const args = strings(config.args, 'args')?.map((value, index) =>
@@ -137,7 +156,11 @@ export function encodeServer(
       if (Object.keys(environment).length) encoded.env = environment
       if (codex && vars) encoded.env_vars = vars
       if (variant === 'copilot') encoded.type = 'local'
-      if (['claude', 'pi', 'cline'].includes(variant)) encoded.type = 'stdio'
+      if (
+        ['pi', 'cline'].includes(variant) ||
+        (variant === 'claude' && !plugin?.disabledField)
+      )
+        encoded.type = 'stdio'
     }
   } else {
     const headers = stringMap(config.headers, (value, key) =>

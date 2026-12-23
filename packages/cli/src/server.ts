@@ -1,6 +1,9 @@
 import type { HttpBindings } from '@hono/node-server'
 import { WebSocketServer, WebSocket } from 'ws'
-import type { SocketResponse } from '@agentweave/protocol'
+import type {
+  OperationProgressReporter,
+  SocketResponse,
+} from '@agentweave/protocol'
 import { object } from './adapters/files.js'
 import { errorMessage, errorCode } from './errors.js'
 import { once } from 'node:events'
@@ -51,7 +54,11 @@ function localHosts(port: number | undefined) {
 
 export async function startServer(
   service: {
-    run: (action: string, body: unknown) => Promise<unknown>
+    run: (
+      action: string,
+      body: unknown,
+      options?: { onProgress?: OperationProgressReporter },
+    ) => Promise<unknown>
     watchChanges: (changed: () => void) => Promise<() => void>
   },
   { port = 10107, dev = false, uiRoot = defaultUiRoot } = {},
@@ -171,7 +178,12 @@ export async function startServer(
             !['save-resource', 'save-scan-source'].includes(msg.action)
           )
             throw new RequestError('请求超过 32 MiB', 413)
-          const result = await service.run(msg.action, msg.payload)
+          const requestId = id
+          const result = await service.run(msg.action, msg.payload, {
+            onProgress: (progress) => {
+              send(ws, { id: requestId, event: 'progress', progress })
+            },
+          })
           send(ws, { id, result })
         } catch (error) {
           if (id === undefined) {

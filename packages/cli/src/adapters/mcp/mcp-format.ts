@@ -45,9 +45,11 @@ export const managedFields = new Set([
   'bearerTokenEnvVar',
   'enabled',
   'disabled',
+  'variables',
 ])
 
 export const envFormats: Record<string, (name: string) => string> = {
+  antigravity: (name) => `\${${name}}`,
   opencode: (name) => `{env:${name}}`,
   'opencode-v2': (name) => `{env:${name}}`,
   pi: (name) => `\${${name}}`,
@@ -314,10 +316,21 @@ export function decodeServer(raw: unknown, target: McpTarget) {
   const bearerTokenEnvVar = raw.bearer_token_env_var ?? raw.bearerTokenEnvVar
   const enabled =
     raw.enabled === false || raw.disabled === true ? false : undefined
-  const options = Object.fromEntries(
+  const variables = raw.variables !== undefined ? raw.variables : undefined
+  const treatOptionsAsPortable = !target.id || variant === 'portable'
+  const preservedOptions: Record<string, Record<string, unknown>> = {}
+  if (treatOptionsAsPortable && object(raw.options)) {
+    for (const [platform, settings] of Object.entries(raw.options)) {
+      if (object(settings) && Object.keys(settings).length) {
+        preservedOptions[platform] = settings
+      }
+    }
+  }
+  const extraOptions = Object.fromEntries(
     Object.entries(raw).filter(
       ([name, value]) =>
         !managedFields.has(name) &&
+        !(treatOptionsAsPortable && name === 'options') &&
         !(['devin', 'kimi'].includes(variant) && name === 'transport') &&
         !(
           variant === 'copilot' &&
@@ -328,6 +341,12 @@ export function decodeServer(raw: unknown, target: McpTarget) {
         ),
     ),
   )
+  if (target.id && Object.keys(extraOptions).length) {
+    preservedOptions[target.id] = {
+      ...(preservedOptions[target.id] ?? {}),
+      ...extraOptions,
+    }
+  }
   return normalizeMcpConfig({
     command:
       typeof command === 'string' && command
@@ -342,9 +361,9 @@ export function decodeServer(raw: unknown, target: McpTarget) {
     bearerTokenEnvVar,
     type,
     enabled,
-    options:
-      target.id && Object.keys(options).length
-        ? { [target.id]: options }
-        : undefined,
+    variables,
+    options: Object.keys(preservedOptions).length
+      ? preservedOptions
+      : undefined,
   })
 }

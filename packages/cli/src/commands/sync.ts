@@ -208,6 +208,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       status: 'applied' | 'unchanged' | 'failed'
       changes?: SyncChange[]
       warnings?: string[]
+      skillConflicts?: SyncPlan['skillConflicts']
       error?: string
     }> = []
     for (const { targetId, plan } of previews) {
@@ -217,6 +218,9 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
           status: 'unchanged',
           changes: [],
           warnings: plan.warnings,
+          ...(plan.skillConflicts?.length && {
+            skillConflicts: plan.skillConflicts,
+          }),
         })
       }
     }

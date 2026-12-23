@@ -30,7 +30,8 @@ export function GithubSourcesPage({
   onChanged: () => void | Promise<void>
 }) {
   const navigate = useNavigate()
-  const { previewingSource, previewGithubUpdate } = useGithubUpdate(onChanged)
+  const { previewingSource, previewGithubUpdate, updateModal } =
+    useGithubUpdate(onChanged)
   const statusById = new Map(githubStatus.map((row) => [row.id, row]))
 
   return (
@@ -176,6 +177,7 @@ export function GithubSourcesPage({
           })}
         </div>
       )}
+      {updateModal}
     </div>
   )
 }

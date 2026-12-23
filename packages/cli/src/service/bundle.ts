@@ -1,10 +1,70 @@
-import type { BundlePlan, ResourceKind } from '@agentweave/protocol'
+import type {
+  BundlePlan,
+  Resource,
+  ResourceKind,
+  SyncPlan,
+} from '@agentweave/protocol'
 import type { SyncBaselines } from '../adapters/types.js'
 import { fingerprint, keyOf } from '../adapters/files.js'
-import { listTargets, previewSync } from '../adapters/index.js'
+import { listTargets, previewSync, scanTargets } from '../adapters/index.js'
 import type { createRepository } from '../central/index.js'
 import { readNpmBundle } from '../central/npm-bundle.js'
-import { RequestError, requiredString, stringList } from './helpers.js'
+import {
+  rememberBinding,
+  RequestError,
+  requiredString,
+  stringList,
+  type Settings,
+} from './helpers.js'
+
+export async function updateSyncBindings({
+  home,
+  repositoryRoot,
+  targetId,
+  keys,
+  resources,
+  plan,
+  settings,
+}: {
+  home: string
+  repositoryRoot: string
+  targetId: string
+  keys?: string[]
+  resources: Resource[]
+  plan: SyncPlan
+  settings: Settings
+}) {
+  if (!plan.changes.length) return
+  const { candidates } = await scanTargets({
+    home,
+    repositoryRoot,
+    targetIds: [targetId],
+  })
+  for (const change of plan.changes) {
+    if (change.detail === 'runtime') continue
+    if (change.action === 'delete') {
+      settings.bindings = settings.bindings?.filter(
+        (b) =>
+          !(
+            b.targetId === targetId &&
+            b.kind === change.kind &&
+            b.id === change.key.slice(change.kind.length + 1)
+          ),
+      )
+      continue
+    }
+    const found = candidates.find((c) => keyOf(c.resource) === change.key)
+    if (!found) continue
+    const top = resources.find((r) => keyOf(r) === change.key)
+    const owner = resources.find((r) =>
+      r.components?.some((c) => keyOf(c) === change.key),
+    )
+    const key =
+      keys?.find((k) => k === change.key || k.endsWith('/' + change.key)) ??
+      (top ? change.key : owner && keyOf(owner) + '/' + change.key)
+    if (key) rememberBinding(settings, found, key)
+  }
+}
 
 function deliveryChoices(body: Record<string, unknown>) {
   return {

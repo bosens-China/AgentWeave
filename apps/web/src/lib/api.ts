@@ -1,10 +1,16 @@
 import type {
   Api,
   ApiAction,
+  OperationProgressReporter,
   Resource,
   SocketRequest,
   SocketResponse,
 } from '@agentweave/protocol'
+
+export type RequestOptions = {
+  signal?: AbortSignal
+  onProgress?: OperationProgressReporter
+}
 
 let socket: WebSocket | undefined
 let reconnect: ReturnType<typeof setTimeout> | undefined
@@ -14,6 +20,7 @@ const pending = new Map<
   string,
   {
     socket: WebSocket
+    onProgress?: OperationProgressReporter
     resolve: (value: unknown) => void
     reject: (error: Error) => void
   }
@@ -41,6 +48,9 @@ function connect() {
     }
     if ('event' in message) {
       if (message.event === 'workspace-changed') notifyChange()
+      else if (message.event === 'progress') {
+        pending.get(message.id)?.onProgress?.(message.progress)
+      }
       return
     }
     const request = pending.get(message.id)
@@ -73,8 +83,16 @@ export function onWorkspaceChange(listener: () => void) {
 export function request<A extends ApiAction>(
   action: A,
   payload?: Api[A]['request'],
-  signal?: AbortSignal,
+  signalOrOptions?: AbortSignal | RequestOptions,
 ): Promise<Api[A]['response']> {
+  const signal =
+    signalOrOptions instanceof AbortSignal
+      ? signalOrOptions
+      : signalOrOptions?.signal
+  const onProgress =
+    signalOrOptions instanceof AbortSignal
+      ? undefined
+      : signalOrOptions?.onProgress
   return new Promise((resolve, reject) => {
     signal?.throwIfAborted()
     const ws = connect()
@@ -104,6 +122,7 @@ export function request<A extends ApiAction>(
     }
     pending.set(id, {
       socket: ws,
+      onProgress,
       resolve: (value) => {
         finish()
         resolve(value as Api[A]['response'])

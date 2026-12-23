@@ -250,6 +250,20 @@ export function convertPlugin(
     }
   }
 
+  const nativeFiles = new Set<string>()
+  for (const skill of source.skills) {
+    for (const rel of Object.keys(skill.files)) {
+      if (rel === 'agents/openai.yaml' && targetSpec.id !== 'codex') continue
+      nativeFiles.add(`skills/${skill.id}/${rel}`)
+    }
+  }
+  for (const rel of Object.keys(source.assets?.files ?? {})) {
+    nativeFiles.add(rel)
+  }
+  for (const rel of Object.keys(source.platforms[targetSpec.id]?.files ?? {})) {
+    nativeFiles.add(rel)
+  }
+
   const compiled = compilePlugin(source, targetSpec, {
     encodeServer: ({ id, config, target: spec, warnings: compileWarnings }) => {
       const item: Resource = componentMap.get(id) ?? {
@@ -267,13 +281,20 @@ export function convertPlugin(
         resource,
         item,
         spec.rootVariable && `${spec.rootVariable}/.agentweave-runtime`,
+        spec.rootVariable
+          ? { nativeRootVariable: spec.rootVariable, nativeFiles }
+          : undefined,
       )
       const encoded = encodeServer(
         resolved,
         { id: target.id, name: target.name, mcp: { variant } },
         {},
         compileWarnings,
-        { rootVariable: spec.rootVariable },
+        {
+          rootVariable: spec.rootVariable,
+          ...(spec.dataVariable && { dataVariable: spec.dataVariable }),
+          disabledField: spec.portableMcpTypes ? 'enabled' : 'disabled',
+        },
       )
       if (spec.portableMcpTypes) {
         if (item.config?.type === 'sse')
