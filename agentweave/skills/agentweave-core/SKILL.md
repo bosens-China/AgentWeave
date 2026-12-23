@@ -298,6 +298,8 @@ npx @agentweave/install cleanup [-t AGENT ...] [-p NAME ...] [--all] [--dry-run]
 | `-y, --yes`            | 非交互跳过确认直接写入（AI Agent / 脚本 / CI 必传）                                                                 |
 | `--json`               | 输出结构化 JSON，便于程序或 AI 解析                                                                                 |
 
+安装时，`--all` 和交互输入 `all` 只选择已检测到且支持安装的平台。官方平台按可执行程序或桌面应用识别。仅有配置目录时，如需预置配置，请用 `-t` 明确指定目标。
+
 > **自动路由规则**：仅传 `owner/repo`（不带 `--ref` 与 `--release`）时，安装器会先免限流试探 GitHub Release 标准直链 `agentweave-dist.tar.gz`，命中则直接解包安装，404 自动回退到 `git clone --depth 1` 主分支。
 
 ```sh
