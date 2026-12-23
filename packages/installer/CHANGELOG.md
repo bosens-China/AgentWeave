@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.6.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.6.0...install-v0.6.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **install:** 统一平台检测与全部安装的选择范围，修正检测进度计数 ([bbf5518](https://github.com/bosens-China/AgentWeave/commit/bbf5518bfffd981cf49e40139ae7b74129f659ed))
+* 修复 Codex 子智能体转换并保护升级和卸载时的用户文件 ([77a31eb](https://github.com/bosens-China/AgentWeave/commit/77a31eb32be20f895316b9f7bf75f227f86db38b))
+
 ## [0.6.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.5.2...install-v0.6.0) (2026-12-23)
 
 
