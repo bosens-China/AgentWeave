@@ -37,7 +37,7 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
   - **Claude Code**（`claude`）：`~/.claude/skills`、`~/.claude.json`、`~/.claude/CLAUDE.md`、原生 CLI 插件（支持 `${PLUGIN_DATA}` 自动映射至 `${CLAUDE_PLUGIN_DATA}`）。
   - **Cursor**（`cursor`）：共享技能池 `~/.agents/skills`、`~/.cursor/mcp.json`、`~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true` 头与区块）、本地目录插件 `~/.cursor/plugins/local/`（子智能体保留 `readonly` 与 `model`；插件 MCP 输出 `mcp.json` 并兼容读取旧版 `.mcp.json`）。
   - **Antigravity**（`antigravity`）：`~/.gemini/config/skills`、`~/.gemini/config/mcp_config.json`、`~/.gemini/GEMINI.md`、目录插件 `~/.gemini/config/plugins/`（原生 `plugin.json` 附官方 v1 `$schema`，标准 MCP 透传 `variables`）。
-  - **Pi**（`pi`）：有限支持（`partial`）；支持 `PI_CODING_AGENT_DIR` 环境变量覆盖默认根目录 `~/.pi/agent`；共享技能池 `~/.agents/skills`、`~/.pi/agent/mcp.json`（使用原生 `pi` MCP 变体，支持 `enabled: false` 且拒绝不支持的旧版 SSE）、`~/.pi/agent/AGENTS.override.md` / `AGENTS.md`，本地包交付 Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes`（自动写入 `package.json` 的 `pi` 字段并支持深度合并），MCP 自动拆包补发，不强行合成声明式 `hooks.json` 或子智能体。
+  - **Pi**（`pi`）：有限支持（`partial`）；支持 `PI_CODING_AGENT_DIR` 环境变量覆盖默认根目录 `~/.pi/agent`；共享技能池 `~/.agents/skills`、`~/.pi/agent/mcp.json`（使用原生 `pi` MCP 变体，支持 `enabled: false`、拒绝不支持的旧版 SSE、校验服务名仅允许 `[A-Za-z0-9_-]`，且省略 stdio 的 `envVars` 及同名 `${VAR}` 透传以避免未设置变量触发 Pi 拒启）、`~/.pi/agent/AGENTS.override.md` / `AGENTS.md`，本地包交付 Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes`（自动写入 `package.json` 的 `pi` 字段并支持深度合并），MCP 自动拆包补发，不强行合成声明式 `hooks.json` 或子智能体。
 - **纯 TypeScript 外部平台插件扩展**：
   - Core 与 Web / CLI 共用适配器协议，支持通过 `defineAdapter` 扩展私有或自定义平台，运行时通过 `jiti` 直接加载 TypeScript 入口。
   - 按插件能力分为三档：`full`（完整目录插件，声明 `pluginSpec` 或提供自定义驱动）、`partial`（部分插件，如本地包交付 Skills、MCP 自动拆包补发）、`none`（自动拆包分发 Skills 与 MCP，按 `parent` 追踪归属）。
