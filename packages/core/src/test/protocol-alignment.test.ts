@@ -106,6 +106,34 @@ describe('Multi-platform 2026 protocol alignment (Lane A)', () => {
           'pi',
         ),
       ).toThrow(/Pi 不支持 SSE/u)
+
+      expect(
+        encodeStandardMcpForVariant(
+          'memory_1',
+          {
+            command: 'memory-mcp',
+            envVars: ['OPTIONAL_CACHE_DIR'],
+            env: {
+              FIXED: 'yes',
+              SAME_NAME: '${SAME_NAME}',
+              RENAMED: '${SOURCE_VAR}',
+            },
+          },
+          'pi',
+        ),
+      ).toEqual({
+        type: 'stdio',
+        command: 'memory-mcp',
+        env: { FIXED: 'yes', RENAMED: '${SOURCE_VAR}' },
+      })
+
+      expect(() =>
+        encodeStandardMcpForVariant(
+          'Astro docs',
+          { command: 'npx', args: ['-y', 'astro-docs'] },
+          'pi',
+        ),
+      ).toThrow(/不符合 Pi 规范/u)
     })
 
     it('emits overridePaths in install plan and cleans both AGENTS files on uninstall', async () => {

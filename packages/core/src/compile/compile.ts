@@ -1,6 +1,6 @@
 import { checkPluginData } from './plugin-data.js'
 import { deepMergeRecords } from '../adapter.js'
-import { encodeStandardMcpForVariant } from '../mcp.js'
+import { encodeStandardMcpForVariant } from '../mcp-encode.js'
 import {
   compileAgentForTarget,
   compileAgentToCodexToml,
