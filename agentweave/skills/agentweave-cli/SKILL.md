@@ -42,7 +42,7 @@ description: Use the AgentWeave management CLI (`@agentweave/cli` / `agentweave`
    - MCP：`store/mcp.json`（中立标准 JSON 格式，支持 `stdio`、`streamable-http`、`sse`）
    - 插件：`store/plugins/<id>/`（导入常规内置平台插件时自动无感归一化为标准协议，并将平台专有 MCP 字段保入 `options.<targetId>`；同语义且语法合法的 JSON 缩进/键序与换行差异不会触发误报漂移）
    - 外部平台适配器：`adapters/<id>/`（支持纯 TS 与已编译 `.js`/`.mjs` npm 包）
-3. **非交互调用优先 `--json`**：读取、扫描、预览类命令统一加 `--json`，便于准确提取 `id`、`revision`、`changes`、`issues`、`missing`。
+3. **非交互调用优先 `--json`**：读取、扫描、预览与执行类命令统一加 `--json`，便于准确提取 `id`、`revision`、`changes`、`skillConflicts`、`issues`、`missing`。耗时命令（`sync --apply`、`github preview/add/sync`、`adapter add`、`plugin cleanup`）在交互终端下自动输出实时步骤进度，非 TTY 自动降级为逐行日志，传 `--json` 时全程静默以保证纯 JSON 输出。
 4. **先预览，再写入**：`sync`、`rules sync`、`rules clean`、`distribute`、`github sync`、`save --overwrite`、`remove`、`source save` 默认安全预览或要求确认；AI Agent 非交互执行时先预览，再显式传 `--apply --yes` 或 `--yes`。
 5. **内置与扩展平台标识**：
    - 官方内置 5 大平台：`codex`、`claude`、`cursor`、`antigravity`、`pi`（统一注册于仓库 `adapters/`）
@@ -95,8 +95,8 @@ agentweave source save <SCAN_ID> --file <LOCAL_FILE> [--path <REL_PATH>] --revis
 - **插件（`/plugins`）** 与 **独立 Skills / MCP（`/resources`）** 是相互独立的分发通道：
   - 导入后若插件仍是原生格式，先检查清单、钩子匹配条件、MCP 设置和文件权限。往返转换会改变这些内容时，管理端会保留原包。
   - 同步前检查规则写入预览。管理端只静态读取配置，无法确认规则开关时跳过写入。拆包插件仍在使用的规则不属于卸载残留。遇到 MCP 冲突时先选择提供方，再重新预览。
-  - 分发插件（`sync ... plugin`）时，支持插件的平台按原生/部分插件安装（自动编译跨平台 `rules/`、`agents/` 与标准 `hooks.json`；Codex / Claude Code / Pi 等无原生插件规则的平台会自动把混合插件的 `rules/` 降级写入全局规则区块 `<!-- agentweave:<pluginId>:start/end -->`，并在规则移除或插件删除时自动清理），无插件概念的平台（如 OpenCode）自动把插件内 Skills/MCP 拆包写入全局目录；
-  - 预览插件同步时检查兼容提醒。MCP 和 Hooks 中的 `${PLUGIN_DATA}` 会原样保留，宿主管理目录。若目标不支持，请提醒作者在脚本中准备备用缓存路径。标准 Hooks 的 `@shell|@file|@mcp` 等工具别名按平台转换，缺少映射或目标格式不支持 `matcher` 时，处理器会对所有工具触发。确认脚本已检查 `tool_name` 后再同步。
+  - 分发插件（`sync ... plugin`）时，支持插件的平台按原生/部分插件安装（自动编译跨平台 `rules/`、`agents/` 与标准 `hooks.json`；Codex 的 `agents/*.md` 会编译为受管 `.toml` 安全写入 `$CODEX_HOME/agents/` 而不覆写用户自建文件；Codex / Claude Code / Pi 等无原生插件规则的平台会自动把混合插件的 `rules/` 降级写入全局规则区块 `<!-- agentweave:<pluginId>:start/end -->`，并在规则移除或插件删除时自动清理），无插件概念的平台（如 OpenCode）自动把插件内 Skills/MCP 拆包写入全局目录；
+  - 预览插件同步时检查兼容提醒与 `skillConflicts`：MCP 和 Hooks 中的 `${PLUGIN_DATA}` 会按目标声明保留或映射（Claude Code 自动映射为 `${CLAUDE_PLUGIN_DATA}`），若目标不支持则提醒作者准备备用缓存路径；标准 Hooks 的 `@shell|@file|@mcp` 等工具别名按平台转换，缺少映射或目标格式不支持 `matcher` 时处理器对所有工具触发；若目标散装技能目录存在与插件包同名的 Skill，`skillConflicts` 与警告会标明遮蔽路径、内容是否一致及外部软链接并默认保留，需要清理私有目录副本时显式传入 `--clean-duplicates`。
   - 分发独立 Skills / MCP（`sync ... skill mcp`）时，直接写入全局目录/配置，若覆盖了此前插件拆包写入的同名项完全允许（后写生效），不再跨通道拦截或处理插件与全局副本重复。
 
 ```sh
@@ -168,7 +168,7 @@ agentweave sync --all --target codex --target cursor --apply --yes --json
 #   --prefer-component plugin:<P>/skill:<S>     (单平台：同批多插件拆包同名组件冲突时选择版本)
 #   --prefer-component-on <AGENT>=<KEY>         (多平台)
 #   --clean-shared / --clean-shared-on <AGENT>  (允许清理其他平台仍在引用的共享技能)
-#   --clean-duplicates / --clean-duplicates-on <AGENT>  (清理平台私有目录与 ~/.agents/skills 的重复副本)
+#   --clean-duplicates / --clean-duplicates-on <AGENT>  (清理平台私有目录与共享池/插件自带 Skill 撞名的重复散装副本，默认不清理)
 
 # 预览或清理已核实的旧插件、临时目录与遗留空目录残留（支持逗号分隔多平台/多插件）
 agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] --dry-run --json

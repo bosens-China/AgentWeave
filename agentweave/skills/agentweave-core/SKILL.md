@@ -70,7 +70,7 @@ my-plugin-repo/
 
 - `name` 使用小写字母、数字和连字符（kebab-case）。
 - 可选声明构建期兼容约束：`protocolVersion`（整数，当前支持 `1 | 2`）与 `agentweave`（或 `engines.agentweave`，npm SemVer 范围如 `">=0.4.0"`）；不满足当前 `@agentweave/core` 版本时构建直接报错阻断，编译输出到各目标平台原生清单时自动剥离这两个构建期字段。
-- 编译到 Antigravity 时自动保留官方 v1 schema 字段（`$schema`、`name`、`version`、`description`、`author`、`license`、`keywords`、`skills`、`extensions` 等）。
+- 编译到 **Codex** 时遵循 Agent Plugins `1.1.0` schema，OpenAI 专属展示与 hooks 入口收敛至 `extensions["com.openai"]`，不写入封闭顶层；编译到 **Antigravity** 时自动补齐官方 v1 `$schema` 并保留允许字段（`$schema`、`name`、`version`、`description`、`author`、`license`、`keywords`、`skills`、`extensions` 等）。
 
 ### 编写中立 `agentweave/mcp.json`
 
@@ -98,8 +98,8 @@ my-plugin-repo/
 }
 ```
 
-- 插件内部脚本路径统一用 `${PLUGIN_ROOT}/...`（构建时自动映射为 Claude `${CLAUDE_PLUGIN_ROOT}`、Cursor `${CURSOR_PLUGIN_ROOT}`、Codex/Antigravity `${PLUGIN_ROOT}`），持久化数据目录可用 `${PLUGIN_DATA}`（不会被误转为环境变量语法）；敏感密钥统一用 `${ENV_NAME}` + `envVars`，严禁硬编码明文密钥。
-- 把 `${PLUGIN_ROOT}` 当作只读目录。升级时插件代码可能被替换。缓存、索引和用户状态放进宿主提供的 `${PLUGIN_DATA}`，AgentWeave 不创建或清理该目录。目标未声明支持时，构建和同步会提醒你在脚本中准备备用路径，示例见 [场景手册](references/scenarios.md)。[Claude Code](https://code.claude.com/docs/en/plugins/manifest-reference) 使用 `${CLAUDE_PLUGIN_DATA}`，可在脚本中读取。
+- 插件内部脚本路径统一用 `${PLUGIN_ROOT}/...`（构建时自动映射为 Claude `${CLAUDE_PLUGIN_ROOT}`、Cursor `${CURSOR_PLUGIN_ROOT}`、Codex/Antigravity `${PLUGIN_ROOT}`），持久化数据目录统一用 `${PLUGIN_DATA}`（Claude Code 自动映射为 `${CLAUDE_PLUGIN_DATA}`，不会被误转为环境变量语法）；支持透传 `variables` 用户配置字段；敏感密钥统一用 `${ENV_NAME}` + `envVars`，严禁硬编码明文密钥。
+- 把 `${PLUGIN_ROOT}` 当作只读目录。升级时插件代码可能被替换。缓存、索引和用户状态放进宿主提供的 `${PLUGIN_DATA}`，AgentWeave 不创建或清理该目录。Codex、Antigravity 与 Claude Code（自动映射为 `${CLAUDE_PLUGIN_DATA}`）均已原生支持；目标未声明支持（如 Cursor）或拆包分发时，构建和同步会提醒你在脚本中准备备用路径，示例见 [场景手册](references/scenarios.md)。
 
 ### 编写 `agentweave/rules/*.md`
 
@@ -127,7 +127,7 @@ alwaysApply: false
 
 ### 编写 `agentweave/agents/*.md` 与 `agentweave/hooks.json`
 
-- **子智能体（`agents/*.md`）**：frontmatter 支持通用字段 `name`、`description`、`model`（`inherit` / `fast` / `balanced` / `powerful`）与 `readonly: true`，构建时自动翻译为 Claude（`haiku`/`sonnet`/`opus`、`disallowedTools`）、Antigravity（`flash_lite`/`flash`/`pro`、`commandExecutionPolicy: off`、`tools`）及 Cursor/Codex 对应格式。
+- **子智能体（`agents/*.md`）**：frontmatter 支持通用字段 `name`、`description`、`model`（`inherit` / `fast` / `balanced` / `powerful` 或具体模型名）与 `readonly: true`，构建时自动翻译为 Claude（`haiku`/`sonnet`/`opus`、`disallowedTools`）、Antigravity（`flash_lite`/`flash`/`pro`、`commandExecutionPolicy: off`、`tools`）、Cursor（保留 `readonly` 与 `model`）及 Codex 受管 `.toml`（写入 `codex-agents/<id>.toml`，由 `copy-files` 安全安装至 `$CODEX_HOME/agents/` 且不覆写用户自建文件）。
 - **标准运行期生命周期钩子（`hooks.json`）**：对齐 Agent Plugins 1.1.0 的 5 个通用事件（`SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`Stop`）：
 
 ```json
@@ -224,7 +224,7 @@ agentweave pack ./dist --out ./agentweave-dist.tar.gz
 构建产物：
 
 - `<outDir>/<targetId>/<pluginName>/`：各平台可直接消费的成品包；
-- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）；
+- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-files`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）；
 - `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：平铺 `outDir` 内容并附带 `.agentweave-source/<pluginName>/` 预构建标准快照层的 POSIX `.tar.gz` Release 归档（保留 `+x` 权限，拒绝符号链接，既供终端用户直装，也供上游聚合仓免重编消费）。
 
 ---
@@ -273,7 +273,7 @@ export default defineAdapter({
 
 ## 4. 独立安装器 CLI（`npx @agentweave/install`）
 
-多目标安装结束后，先检查退出码和 `--json` 返回的 `results`、`failures` 与 `cleanupPending`。失败时逐项报告平台、插件和原因，仅重试失败的目标。重复安装会比较目录文件和执行位（忽略未随产物交付的 `.DS_Store`、`__pycache__`），版本号相同也可能需要更新；Windows 下若目录正被宿主监听占用（`EPERM`/`EBUSY`），安装器会自动回退为可回滚的原地增量文件同步（无需关闭 Agent），并提示当前会话可能需要重新加载；若遗留被占用的旧目录或空目录，会在 `cleanupPending: true` 中标出，可稍后运行 `cleanup` 清理。
+多目标安装结束后，先检查退出码和 `--json` 返回的 `results`、`failures`、`skillConflicts` 与 `cleanupPending`。交互终端下会自动展示零依赖原生步骤进度（非 TTY 降级为逐行日志，`--json` 全程静默以保证纯 JSON 输出）。若目标平台的散装技能目录存在与插件内同名的 Skill，安装器绝不删除原文件，而是在 `warnings` 与 `skillConflicts` 中标出遮蔽路径、内容差异与外部软链接供用户自行决定。失败时逐项报告平台、插件和原因，仅重试失败的目标。重复安装会比较目录文件和执行位（忽略未随产物交付的 `.DS_Store`、`__pycache__`），版本号相同也可能需要更新；Windows 下若目录正被宿主监听占用（`EPERM`/`EBUSY`），安装器会自动回退为可回滚的原地增量文件同步（无需关闭 Agent），并提示当前会话可能需要重新加载；若遗留被占用的旧目录或空目录，会在 `cleanupPending: true` 中标出，可稍后运行 `cleanup` 清理。
 
 用户或 AI 在任意终端无需安装 `@agentweave/core` 或第三方适配器，即可消费构建产物完成全局安装。支持**主分支 / 指定分支 / GitHub Releases** 三种分发模式：
 

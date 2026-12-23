@@ -118,11 +118,11 @@ npx @agentweave/install ./dist -t cursor -t antigravity -y
 
 官方内置 5 平台的全局落盘行为：
 
-- **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包；插件含 `rules/*.md` 且开启降级（默认开启）时，自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入 `~/.codex/AGENTS.md`（或 `AGENTS.override.md`）。
-- **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包；插件含 `rules/*.md` 时默认降级写入 `~/.claude/CLAUDE.md` 规则区块。
-- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（`rules/*.md` 已自动转为 `.mdc`，支持通用 YAML frontmatter 及旧版 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`；`hooks.json` 自动编译为 `hooks/hooks.json` 并替换为 `${CURSOR_PLUGIN_ROOT}`）。
-- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；常驻规则合并为 `rules/AGENTS.md`，含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`；`hooks.json` 自动转为分组格式并使用相对 `./` 路径）。
-- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：有限支持——Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes` 自动登记进 `package.json` 的 `pi` 字段并打包复制到 `~/.pi/agent/agentweave-packages/<pluginName>`、注册 `settings.json`，MCP 自动拆包合并到 `~/.pi/agent/mcp.json`，`rules/*.md` 默认降级写入 `~/.pi/agent/AGENTS.md` 规则区块；不强行合成声明式 `hooks.json` 或子智能体。
+- **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包（遵循 Agent Plugins `1.1.0` schema，OpenAI 专属元数据收敛至 `extensions["com.openai"]`）；插件含 `agents/*.md` 时自动编译为受管 `.toml` 并通过 `copy-files` 安全写入 `$CODEX_HOME/agents/`（不覆写用户自建文件，卸载同步清理）；含 `rules/*.md` 且开启降级（默认开启）时，自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入 `~/.codex/AGENTS.md`（或 `AGENTS.override.md`）。
+- **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包（`${PLUGIN_DATA}` 自动映射至 `${CLAUDE_PLUGIN_DATA}`）；插件含 `rules/*.md` 时默认降级写入 `~/.claude/CLAUDE.md` 规则区块。
+- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（插件 MCP 输出 `mcp.json` 并兼容读取 `.mcp.json`；子智能体保留 `readonly` 与 `model`；`rules/*.md` 自动转为 `.mdc`，支持通用 YAML frontmatter 及旧版 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`；`hooks.json` 自动编译为 `hooks/hooks.json` 并替换为 `${CURSOR_PLUGIN_ROOT}`）。
+- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；`plugin.json` 自动附官方 v1 `$schema`，MCP 透传 `variables`；常驻规则合并为 `rules/AGENTS.md`，含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`；`hooks.json` 自动转为分组格式并使用相对 `./` 路径）。
+- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：有限支持，支持 `PI_CODING_AGENT_DIR` 覆盖默认 `~/.pi/agent`——Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes` 自动登记进 `package.json` 的 `pi` 字段并打包复制到 `{{piRoot}}/agentweave-packages/<pluginName>`、注册 `settings.json`，MCP 按原生 `pi` 变体自动拆包合并到 `{{piRoot}}/mcp.json`（支持 `enabled: false`，拒绝不支持的旧版 SSE），`rules/*.md` 默认降级写入 `{{piRoot}}/AGENTS.override.md` 或 `AGENTS.md` 规则区块；不强行合成声明式 `hooks.json` 或子智能体。
   - 使用管理端同步到 Pi 时，即使插件没有 Skill，也可以只提供 `.pi/extensions/`。扩展若引用 `../scripts/helper.js`，请将依赖放在 `agentweave/scripts/helper.js`。同步后检查本地包中的脚本和 `package.json` 的 `pi.extensions`，再次预览应无变更。
 
 ---
