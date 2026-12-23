@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.5.2...install-v0.6.0) (2026-12-23)
+
+
+### Features
+
+* **install:** 支持受管单文件安装、插件 Skill 撞名提醒与零依赖终端步骤进度 ([92c2ca8](https://github.com/bosens-China/AgentWeave/commit/92c2ca8ce7a0477b1930f5c42c7cc4db304b4e56))
+
 ## [0.5.2](https://github.com/bosens-China/AgentWeave/compare/install-v0.5.1...install-v0.5.2) (2026-12-17)
 
 

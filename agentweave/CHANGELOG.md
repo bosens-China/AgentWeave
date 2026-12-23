@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.8.0...plugin-v0.9.0) (2026-12-23)
+
+
+### Features
+
+* **plugin:** 同步五大平台协议对齐、Skill 撞名治理与步骤进度能力至官方 Skills ([5fa18b0](https://github.com/bosens-China/AgentWeave/commit/5fa18b06fe866ab9b471b2635f746e3e7b35d52c))
+
 ## [0.8.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.7.0...plugin-v0.8.0) (2026-12-16)
 
 
