@@ -37,7 +37,7 @@ flowchart LR
 
 ### 安装到本机 Agent
 
-安装到全部已检测平台：
+使用 `--all` 安装到本机已检测到的平台。官方平台按可执行程序或桌面应用识别，仅保留配置目录不会触发安装。
 
 ```sh
 npx @agentweave/install bosens-China/AgentWeave --all
@@ -87,6 +87,8 @@ npm install -g @agentweave/cli
 
 - **Web 界面**：运行 `agentweave ui` 启动本地管理台（默认 `http://127.0.0.1:10107`），集中管理插件、Skills、MCP、全局规则、本机发现、GitHub 来源和外部适配器；同步、GitHub 拉取与适配器安装过程通过本地 WebSocket 实时展示步骤进度，并在同步预览中提示插件 Skill 与散装目录撞名冲突。
 - **管理型 CLI**：与 Web 界面保持 1:1 功能一致。所有写入操作默认先预览差异再确认执行，耗时命令在交互终端输出实时步骤进度，查询和预览命令均支持 `--json`（静默纯 JSON 输出），适合人机共用。
+
+同步时，插件自带的 Skill 与本机散装 Skill 撞名，默认保留两份。先在预览中核对路径。使用 `--clean-duplicates` 时，只清理本次选择范围内的私有副本，保留共享池中的文件。插件信息读取不完整时，系统会提示并跳过本次散装 Skill 清理。
 
 常用命令：
 

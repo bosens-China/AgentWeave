@@ -32,8 +32,9 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 
 ## 内置平台与纯 TypeScript 外部平台插件
 
+- 管理端和独立安装器只通过可执行程序或桌面应用识别官方平台。安装时，`--all` 和交互输入 `all` 只选择检测到且支持安装的平台。未检测到时可以用 `--target` 指定目标。
 - **官方适配器（统一收口于 `adapters/`）**：在根级私有 workspace 包 `adapters/`（`@agentweave/adapters`，零第三方依赖）内分为两个目录——**核心内置 4 平台 `adapters/builtin/`**（Codex、Claude Code、Cursor、Antigravity，默认构建目标、完整插件支持）与**官方外展平台 `adapters/extended/`**（Pi 及后续按需收录的外展平台，有限支持），每个平台以 4 阶段纯 TypeScript 能力对象（`paths` / `resolvePaths`、`build`、`installer`、`manage`）声明能力，由 `adapters/index.ts` 集中注册。`@agentweave/core`、`@agentweave/install` 与 `@agentweave/cli` 三端按需消费并在 `tsdown` 构建时内联打包，不单独向 npm 发布适配器包：
-  - **Codex**（`codex`）：共享技能池 `~/.agents/skills`、`~/.codex/config.toml`、`~/.codex/AGENTS.md`（含 `AGENTS.override.md`）、原生 CLI 插件（遵循 Agent Plugins `1.1.0` schema，OpenAI 专属元数据收敛至 `extensions["com.openai"]`）；标准 `agents/*.md` 编译为受管 `.toml` 文件安全写入 `$CODEX_HOME/agents/`（带 `# managed-by: agentweave:<pluginName>` 标记，不覆写用户自建文件，卸载与升级自动清理过期项）。
+  - **Codex**（`codex`）：共享技能池 `~/.agents/skills`、`~/.codex/config.toml`、`~/.codex/AGENTS.md`（含 `AGENTS.override.md`）、原生 CLI 插件（遵循 Agent Plugins `1.1.0` schema，OpenAI 专属元数据收敛至 `extensions["com.openai"]`）；即使清单带有 `$schema`，管理端也会将标准 `agents/*.md` 编译为 `$CODEX_HOME/agents/*.toml`，并保留用户自建文件。升级与卸载只清理首行标有 `# managed-by: agentweave:<pluginName>` 的过期 TOML 文件，跳过符号链接和 `.toml.bak` 备份。
   - **Claude Code**（`claude`）：`~/.claude/skills`、`~/.claude.json`、`~/.claude/CLAUDE.md`、原生 CLI 插件（支持 `${PLUGIN_DATA}` 自动映射至 `${CLAUDE_PLUGIN_DATA}`）。
   - **Cursor**（`cursor`）：共享技能池 `~/.agents/skills`、`~/.cursor/mcp.json`、`~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true` 头与区块）、本地目录插件 `~/.cursor/plugins/local/`（子智能体保留 `readonly` 与 `model`；插件 MCP 输出 `mcp.json` 并兼容读取旧版 `.mcp.json`）。
   - **Antigravity**（`antigravity`）：`~/.gemini/config/skills`、`~/.gemini/config/mcp_config.json`、`~/.gemini/GEMINI.md`、目录插件 `~/.gemini/config/plugins/`（原生 `plugin.json` 附官方 v1 `$schema`，标准 MCP 透传 `variables`）。
@@ -57,7 +58,7 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
   - 已导入且内容一致的资源（`status === 'same'`）与平台内置项在 Web 本机发现中完全隐藏、不提供显示开关。
   - 同步预览表隐藏所有「保留」项与平台内置项，且内置项不参与同步；「注意」仅保留真正需人工留意的风险（如超字符上限、缺环境变量、新增 MCP、不支持 hooks 等）。
 - **共享技能池（`~/.agents/skills`）**：后台自动通过引用账本（`~/.agentweave/distribution/shared-skills.json`）维护跨平台共享引用，避免单平台移除误删其他平台正在使用的 Skill。
-- **插件 Skill 与散装 Skill 撞名治理**：插件包自带 Skill 与本机散装目录（共享池 `~/.agents/skills` 或平台私有目录如 `~/.pi/agent/skills`）同名且指向不同实体时，默认共同保留、绝不静默删改用户或外部工具文件；独立安装器与管理端同步预览均输出明确遮蔽告警与结构化 `skillConflicts`（标明内容差异与外部软链接），管理端支持用户主动勾选清理私有目录重复副本（默认不勾选，绝不误删其他平台仍在引用的共享技能）。
+- **插件 Skill 与散装 Skill 撞名治理**：插件包自带 Skill 与本机散装目录（共享池 `~/.agents/skills` 或平台私有目录如 `~/.pi/agent/skills`）同名且指向不同实体时，默认共同保留、绝不静默删改用户或外部工具文件；独立安装器与管理端同步预览均输出明确遮蔽告警与结构化 `skillConflicts`（标明内容差异与外部软链接）。全量同步和单独同步 Skill 都适用此保护。若部分插件读取失败，或单独同步 Skill 时无法读取插件列表，仍可写入独立 Skill。系统会提示并跳过本次散装 Skill 清理。用户主动勾选清理重复副本时，管理端仅清理本次选中范围内的私有副本，保留共享池中的文件。
 - **三端统一真实步骤进度（面向人类与 AI 分层）**：远程拉取、原生 CLI 安装、批量同步、GitHub 导入/更新、适配器安装与残留清理均通过统一的 `OperationProgressEvent` 上报真实步骤与耗时（不伪造百分比）；交互终端（TTY 且非 `--json`）使用零外部依赖原生 spinner 与阶段定格，非 TTY 降级为无控制符的逐行日志，`--json` 模式在 `stdout` 与 `stderr` 全程静默以保证脚本和 AI 零干扰解析；Web UI 复用现有 `/ws` 通道按请求 ID 实时展示逐项步骤清单。
 
 ### 同步与导入保护
