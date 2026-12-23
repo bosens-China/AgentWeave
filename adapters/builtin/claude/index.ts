@@ -57,8 +57,8 @@ export const claudeAdapter = definePlatformAdapter({
       mcpPath: '.mcp.json',
       mcpVariant: 'claude',
       rootVariable: '${CLAUDE_PLUGIN_ROOT}',
-      // Claude exposes CLAUDE_PLUGIN_DATA, not the portable PLUGIN_DATA name.
-      supportsPluginData: false,
+      dataVariable: '${CLAUDE_PLUGIN_DATA}',
+      supportsPluginData: true,
       supportsAgents: true,
       rulesFormat: 'none',
       hooksFormat: 'claude',

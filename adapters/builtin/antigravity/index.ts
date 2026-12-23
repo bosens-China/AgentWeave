@@ -67,6 +67,7 @@ export const antigravityAdapter = definePlatformAdapter({
     pluginSpec: {
       installDir: '{{antigravityRoot}}/plugins',
       manifestPath: 'plugin.json',
+      manifestSchema: 'https://antigravity.google/schemas/v1/plugin.json',
       mcpPath: 'mcp_config.json',
       mcpVariant: 'antigravity',
       rootVariable: '${PLUGIN_ROOT}',

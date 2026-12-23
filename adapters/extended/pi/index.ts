@@ -7,6 +7,7 @@ import {
   assertSafePluginName,
   pathExists,
   removeInstructionBlockFromFiles,
+  resolveEnvRoot,
 } from '@agentweave/protocol/node'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
@@ -68,29 +69,33 @@ export const piAdapter = definePlatformAdapter({
     usesSharedSkills: true,
     privateSkills: '~/.pi/agent/skills',
     flatSkills: true,
-    instructions: '~/.pi/agent/AGENTS.md',
+    instructions: ['~/.pi/agent/AGENTS.override.md', '~/.pi/agent/AGENTS.md'],
     mcp: {
       path: '~/.pi/agent/mcp.json',
       key: 'mcpServers',
       format: 'jsonc',
-      variant: 'standard',
+      variant: 'pi',
     },
   },
   resolvePaths(home) {
     const resolvedHome = resolve(home)
-    const root = join(resolvedHome, '.pi/agent')
+    const root = resolveEnvRoot(
+      resolvedHome,
+      'PI_CODING_AGENT_DIR',
+      '.pi/agent',
+    )
     return {
       root,
       skills: join(resolvedHome, '.agents/skills'),
       usesSharedSkills: true,
       privateSkills: join(root, 'skills'),
       flatSkills: true,
-      instructions: join(root, 'AGENTS.md'),
+      instructions: [join(root, 'AGENTS.override.md'), join(root, 'AGENTS.md')],
       mcp: {
         path: join(root, 'mcp.json'),
         key: 'mcpServers',
         format: 'jsonc',
-        variant: 'standard',
+        variant: 'pi',
       },
     }
   },
@@ -99,7 +104,10 @@ export const piAdapter = definePlatformAdapter({
     compile(source) {
       const files: Record<string, string> = {}
       const modes: Record<string, number> = {}
-      const warnings: string[] = [...(source.warnings ?? [])]
+      const warnings: string[] = [...new Set(source.warnings ?? [])]
+      const pushWarning = (message: string) => {
+        if (!warnings.includes(message)) warnings.push(message)
+      }
       for (const skill of source.skills ?? []) {
         const prefix = `skills/${skill.id}/`
         for (const [rel, data] of Object.entries(skill.files ?? {})) {
@@ -118,12 +126,12 @@ export const piAdapter = definePlatformAdapter({
         }
       }
       if ((source.agents ?? []).length) {
-        warnings.push(
+        pushWarning(
           `${source.meta.name} → Pi：该平台不支持插件子智能体，已跳过 ${source.agents.length} 项`,
         )
       }
       if (source.hooks && Object.keys(source.hooks.hooks ?? {}).length) {
-        warnings.push(
+        pushWarning(
           `${source.meta.name} → Pi：该平台不支持声明式 hooks.json（如需运行期拦截请提供 .pi/extensions/ 扩展）`,
         )
       }
@@ -131,7 +139,7 @@ export const piAdapter = definePlatformAdapter({
         const fallback = source.config?.rules?.fallbackToInstructions !== false
         if (!fallback) {
           const ruleNames = source.rules.map((r) => r.filename).join('、')
-          warnings.push(
+          pushWarning(
             `${source.meta.name} → Pi：该平台不支持插件级规则，构建产物不会包含 rules（${ruleNames}）`,
           )
         }
@@ -162,12 +170,12 @@ export const piAdapter = definePlatformAdapter({
       const rulesStep =
         hasPiPackagePayload || mcpStep ? buildRulesFallbackStep() : null
       if (hasPiPackagePayload) {
-        const dest = `~/.pi/agent/${PACKAGE_FOLDER}/{{pluginName}}`
+        const dest = `{{piRoot}}/${PACKAGE_FOLDER}/{{pluginName}}`
         steps.push(
           { type: 'copy-dir', to: dest },
           {
             type: 'register-json-array',
-            path: '~/.pi/agent/settings.json',
+            path: '{{piRoot}}/settings.json',
             key: 'packages',
             value: dest,
           },
@@ -187,10 +195,12 @@ export const piAdapter = definePlatformAdapter({
     async uninstall(ctx) {
       const safeName = assertSafePluginName(ctx.pluginName)
       const home = resolve(ctx.home)
-      const piRoot = join(home, '.pi/agent')
+      const defaultPiRoot = join(home, '.pi/agent')
+      const piRoot = resolveEnvRoot(home, 'PI_CODING_AGENT_DIR', '.pi/agent')
       const pkgDir = join(piRoot, PACKAGE_FOLDER, safeName)
       const tildeRef = `~/.pi/agent/${PACKAGE_FOLDER}/${safeName}`
       const settingsPath = join(piRoot, 'settings.json')
+      const overridePath = join(piRoot, 'AGENTS.override.md')
       const agentsPath = join(piRoot, 'AGENTS.md')
 
       const paths: string[] = []
@@ -216,7 +226,12 @@ export const piAdapter = definePlatformAdapter({
             const matchesEntry = (entry: unknown) => {
               const src = sourceOf(entry)
               if (!src) return false
-              if (src === tildeRef || src === pkgDir) return true
+              if (
+                src === pkgDir ||
+                (piRoot === defaultPiRoot && src === tildeRef)
+              ) {
+                return true
+              }
               const expanded =
                 src.startsWith('~/') || src.startsWith('~\\')
                   ? join(home, src.slice(2))
@@ -254,7 +269,7 @@ export const piAdapter = definePlatformAdapter({
       }
 
       const blockResult = await removeInstructionBlockFromFiles(
-        [agentsPath],
+        [overridePath, agentsPath],
         safeName,
         ctx.dryRun,
       )
@@ -265,10 +280,12 @@ export const piAdapter = definePlatformAdapter({
       }
       warnings.push(...blockResult.warnings)
       const mcpPath = join(piRoot, 'mcp.json')
+      const mcpDisplayPath =
+        piRoot === defaultPiRoot ? '~/.pi/agent/mcp.json' : mcpPath
       if (found && ctx.mode !== 'inspect' && (await pathExists(mcpPath))) {
         if (recordedMcpServers === undefined) {
           warnings.push(
-            '如该插件曾拆包写入 ~/.pi/agent/mcp.json，请按需手动检查并移除对应 MCP 项',
+            `如该插件曾拆包写入 ${mcpDisplayPath}，请按需手动检查并移除对应 MCP 项`,
           )
         } else if (recordedMcpServers.length > 0) {
           let pendingNames = recordedMcpServers
@@ -293,7 +310,7 @@ export const piAdapter = definePlatformAdapter({
           }
           if (pendingNames.length > 0) {
             warnings.push(
-              `该插件曾拆包写入 ~/.pi/agent/mcp.json（${pendingNames.join('、')}），请按需手动检查并移除对应 MCP 项`,
+              `该插件曾拆包写入 ${mcpDisplayPath}（${pendingNames.join('、')}），请按需手动检查并移除对应 MCP 项`,
             )
           }
         }

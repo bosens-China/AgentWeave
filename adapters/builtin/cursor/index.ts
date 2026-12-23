@@ -61,7 +61,7 @@ export const cursorAdapter = definePlatformAdapter({
     pluginSpec: {
       installDir: '~/.cursor/plugins/local',
       manifestPath: '.cursor-plugin/plugin.json',
-      mcpPath: '.mcp.json',
+      mcpPath: 'mcp.json',
       mcpVariant: 'cursor',
       rootVariable: '${CURSOR_PLUGIN_ROOT}',
       supportsPluginData: false,

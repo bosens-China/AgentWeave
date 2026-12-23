@@ -3,12 +3,15 @@ import antigravityAdapter, {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
 } from './builtin/antigravity/index.js'
 import claudeAdapter from './builtin/claude/index.js'
-import codexAdapter from './builtin/codex/index.js'
+import codexAdapter, {
+  CODEX_ALLOWED_MANIFEST_FIELDS,
+} from './builtin/codex/index.js'
 import cursorAdapter from './builtin/cursor/index.js'
 import piAdapter from './extended/pi/index.js'
 
 export {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
+  CODEX_ALLOWED_MANIFEST_FIELDS,
   antigravityAdapter,
   claudeAdapter,
   codexAdapter,
