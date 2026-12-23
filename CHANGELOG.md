@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.11.2](https://github.com/bosens-China/AgentWeave/compare/cli-v0.11.1...cli-v0.11.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **cli:** 保护与插件同名的共享 Skill 并限制重复副本清理范围 ([12e1b99](https://github.com/bosens-China/AgentWeave/commit/12e1b9937cd36282b7567bf211b2fdd4d8a53839))
+* 修复 Codex 子智能体转换并保护升级和卸载时的用户文件 ([77a31eb](https://github.com/bosens-China/AgentWeave/commit/77a31eb32be20f895316b9f7bf75f227f86db38b))
+
 ## [0.11.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.11.0...cli-v0.11.1) (2026-12-23)
 
 

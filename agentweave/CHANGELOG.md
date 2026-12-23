@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.9.1...plugin-v0.9.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **plugin:** 同步平台检测、Codex 子智能体和 Skill 清理规则 ([81e111a](https://github.com/bosens-China/AgentWeave/commit/81e111a7d4093d2601084009040b26c5c7e543b8))
+
 ## [0.9.1](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.9.0...plugin-v0.9.1) (2026-12-23)
 
 
