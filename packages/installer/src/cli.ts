@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import {
   collectDetectedTargets,
+  detectedInstallTargets,
   promptForInstallTargets,
 } from './cli-targets.js'
 import { runCleanupCli } from './cleanup-cli.js'
@@ -197,7 +198,7 @@ export async function runInstallerCli(
     report({
       phase: 'detect',
       status: 'success',
-      message: `已检测 ${targetList.length} 个平台`,
+      message: `已检测 ${targetList.filter((item) => item.detected).length} 个平台`,
       durationMs: Date.now() - detectStartedAt,
     })
 
@@ -207,14 +208,7 @@ export async function runInstallerCli(
     if (explicitTargets.length) {
       chosenTargets = explicitTargets
     } else if (values.all) {
-      chosenTargets = targetList
-        .filter((item) => item.detected && item.supported)
-        .map((item) => item.summary.targetId)
-      if (!chosenTargets.length) {
-        throw new Error(
-          '未检测到任何本机已安装且支持声明式安装的目标平台，请使用 --target 显式指定',
-        )
-      }
+      chosenTargets = detectedInstallTargets(targetList)
     } else {
       if (!interactive || values.json) {
         throw new Error(

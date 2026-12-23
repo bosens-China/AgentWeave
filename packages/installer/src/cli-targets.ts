@@ -51,6 +51,20 @@ export async function collectDetectedTargets(
   return [...targetInfoById.values()]
 }
 
+export function detectedInstallTargets(
+  targetList: DetectedTargetOption[],
+): string[] {
+  const targets = targetList
+    .filter((item) => item.detected && item.supported)
+    .map((item) => item.summary.targetId)
+  if (!targets.length) {
+    throw new Error(
+      '未检测到任何本机已安装且支持声明式安装的目标平台，请使用 --target 显式指定',
+    )
+  }
+  return targets
+}
+
 export async function promptForInstallTargets(options: {
   manifest: BuildManifest
   targetList: DetectedTargetOption[]
@@ -80,16 +94,7 @@ export async function promptForInstallTargets(options: {
     log('已取消安装。')
     return null
   }
-  if (/^all$/i.test(answer)) {
-    const detectedSupported = targetList
-      .filter((item) => item.detected && item.supported)
-      .map((item) => item.summary.targetId)
-    return detectedSupported.length
-      ? detectedSupported
-      : targetList
-          .filter((item) => item.supported)
-          .map((item) => item.summary.targetId)
-  }
+  if (/^all$/i.test(answer)) return detectedInstallTargets(targetList)
   const tokens = [...new Set(answer.split(/[,，\s]+/u).filter(Boolean))]
   return [
     ...new Set(

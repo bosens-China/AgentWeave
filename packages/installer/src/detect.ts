@@ -1,3 +1,4 @@
+import { PLATFORM_ADAPTERS } from '@agentweave/adapters'
 import type { BuildTargetInstallPlan } from '@agentweave/protocol'
 import { constants } from 'node:fs'
 import { access, lstat, realpath, stat } from 'node:fs/promises'
@@ -317,35 +318,41 @@ export async function detectInstalledTarget(
   home: string,
 ): Promise<boolean> {
   const absHome = resolve(home)
-  const commands = plan?.detectCommands ?? []
+  const official = PLATFORM_ADAPTERS.find((adapter) => adapter.id === targetId)
+  const commands = official?.detect?.commands ?? plan?.detectCommands ?? []
   if (commands.length && (await findExecutable(commands, absHome))) {
     return true
   }
 
-  if (process.platform === 'darwin') {
-    const appMap: Record<string, string | undefined> = {
+  if (official) {
+    const apps: Record<string, string> = {
       codex: 'Codex',
       cursor: 'Cursor',
       antigravity: 'Antigravity',
     }
-    const appName = appMap[targetId]
-    if (appName) {
+    const app = apps[targetId]
+    if (!app) return false
+    if (process.platform === 'darwin') {
       for (const base of [
         join(absHome, 'Applications'),
         ...(absHome === resolve(homedir()) ? ['/Applications'] : []),
       ]) {
+        const plist = join(base, app + '.app/Contents/Info.plist')
         if (
-          await pathExists(join(base, `${appName}.app/Contents/Info.plist`))
-        ) {
+          await stat(plist).then(
+            (info) => info.isFile(),
+            () => false,
+          )
+        )
           return true
-        }
       }
     }
-  }
-
-  if (targetId === 'codex' || targetId === 'claude' || targetId === 'pi') {
-    const builtinRoot = await resolveBuiltinTargetRoot(targetId, absHome)
-    if (await pathExists(builtinRoot)) return true
+    return (
+      process.platform === 'win32' &&
+      isExecutableFile(
+        join(absHome, 'AppData/Local/Programs', app, app + '.exe'),
+      )
+    )
   }
 
   const candidates = plan?.detectPaths?.length

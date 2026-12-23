@@ -3,7 +3,8 @@ import { BUILD_MANIFEST_FILE, type BuildManifest } from '@agentweave/protocol'
 import { mkdir, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { detectInstalledTarget } from '../detect.js'
 import {
   installFromBuildManifest,
   loadBuildArtifacts,
@@ -15,7 +16,75 @@ import {
   exec,
 } from './installer-fixture.js'
 
+async function installFixtureCommands(home: string) {
+  const bin = join(home, '.local/bin')
+  await mkdir(bin, { recursive: true })
+  for (const name of ['cursor', 'pi']) {
+    await writeFile(
+      join(bin, process.platform === 'win32' ? name + '.cmd' : name),
+      '',
+      { mode: 0o755 },
+    )
+  }
+}
+
 describe('@agentweave/install standalone build-artifact installer', () => {
+  it('ignores residual official config directories for automatic selection, including a custom Pi root', async () => {
+    const dir = await makeTempDir()
+    const home = join(dir, 'home')
+    const piRoot = join(dir, 'old-pi')
+    await mkdir(home)
+    await mkdir(piRoot)
+    vi.stubEnv('HOME', home)
+    vi.stubEnv('USERPROFILE', home)
+    vi.stubEnv('PI_CODING_AGENT_DIR', piRoot)
+    vi.stubEnv('PATH', '')
+    try {
+      expect(await detectInstalledTarget('pi', undefined, home)).toBe(false)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+    const repo = join(dir, 'repo')
+    await createAndBuildPluginRepo(repo)
+    for (const path of ['.cursor', '.gemini/config', '.pi/agent'])
+      await mkdir(join(home, path), { recursive: true })
+    expect(
+      await detectInstalledTarget(
+        'custom',
+        {
+          targetName: 'Custom',
+          method: 'package',
+          supported: true,
+          steps: [],
+          detectPaths: ['~/.cursor'],
+        },
+        home,
+      ),
+    ).toBe(true)
+    const opts = { home, log: () => {} }
+    await expect(
+      runInstallerCli({
+        ...opts,
+        argv: [repo, '--all', '--dry-run'],
+        interactive: false,
+      }),
+    ).rejects.toThrow('未检测到')
+    await expect(
+      runInstallerCli({
+        ...opts,
+        argv: [repo, '--dry-run'],
+        interactive: true,
+        prompt: async () => 'all',
+      }),
+    ).rejects.toThrow('未检测到')
+    const explicit = await runInstallerCli({
+      ...opts,
+      argv: [repo, '-t', 'pi', '--dry-run'],
+      interactive: false,
+    })
+    expect(explicit?.results.map((item) => item.targetId)).toEqual(['pi'])
+  })
+
   it('installs built plugin packages to Cursor, Antigravity, and Pi purely from agentweave-build.json and rejects non-plugin platforms (OpenCode)', async () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'repo')
@@ -112,8 +181,7 @@ describe('@agentweave/install standalone build-artifact installer', () => {
     const dir = await makeTempDir()
     const repo = join(dir, 'remote-repo')
     const home = join(dir, 'home')
-    await mkdir(join(home, '.cursor'), { recursive: true })
-    await mkdir(join(home, '.pi/agent'), { recursive: true })
+    await installFixtureCommands(home)
 
     await createAndBuildPluginRepo(repo)
 
@@ -304,8 +372,7 @@ describe('@agentweave/install standalone build-artifact installer', () => {
     const dir = await makeTempDir()
     const buildDir = join(dir, 'multi-dist')
     const home = join(dir, 'home')
-    await mkdir(join(home, '.cursor'), { recursive: true })
-    await mkdir(join(home, '.pi/agent'), { recursive: true })
+    await installFixtureCommands(home)
 
     await mkdir(join(buildDir, 'alpha/cursor'), { recursive: true })
     await writeFile(join(buildDir, 'alpha/cursor/a.txt'), 'alpha-cursor')
