@@ -4,50 +4,56 @@ import { join } from 'node:path'
 import { actualPath, fingerprint, keyOf, optional } from '../../files.js'
 import { readPlugins } from '../../plugin/plugins.js'
 import { readSkills } from '../../skills.js'
+import { installedProviders } from './sync-component-plan.js'
 import { syncHash } from '../ledger/sync-baseline.js'
 import type { NativeTarget, ResourceEntry, SectionPlan } from '../../types.js'
 
 type SkillEntry = ResourceEntry & { flat?: boolean }
-type SkillProvider = { plugin: string; resource: Resource; path?: string }
+type SkillProvider = NonNullable<SectionPlan['provided']>[number]
 
 export async function resolveSkillConflictProviders({
   target,
   provided,
   syncKinds,
   supportsNativePlugin,
+  pluginReadIncomplete,
+  selectedKeys,
+  warnings,
 }: {
   target: NativeTarget
-  provided: NonNullable<SectionPlan['provided']>
+  provided: SkillProvider[]
   syncKinds: string[]
   supportsNativePlugin: boolean
-}): Promise<NonNullable<SectionPlan['provided']>> {
-  if (syncKinds.includes('plugin') || !supportsNativePlugin) return provided
-  try {
-    const snapshot = await readPlugins(target)
-    const installed: NonNullable<SectionPlan['provided']> = [...provided]
-    for (const entry of snapshot.entries) {
-      if (entry.enabled === false) continue
-      const components =
-        'provided' in entry && Array.isArray(entry.provided)
-          ? entry.provided
-          : (entry.resource.components ?? [])
-      for (const component of components) {
-        if (component.kind === 'skill') {
-          installed.push({
-            plugin: entry.resource.name,
-            resource: component,
-            path: join(entry.path, 'skills', component.id),
-          })
-        }
-      }
+  pluginReadIncomplete: boolean
+  selectedKeys?: ReadonlySet<string>
+  warnings: string[]
+}) {
+  const providers = [...provided]
+  if (!syncKinds.includes('plugin') && supportsNativePlugin) {
+    const snapshot = await readPlugins(target).catch(() => null)
+    if (snapshot) {
+      warnings.push(...snapshot.warnings)
+      installedProviders(providers, snapshot.entries, [])
     }
-    return installed
-  } catch {
-    return provided
+    pluginReadIncomplete = !snapshot || snapshot.warnings.length > 0
   }
+  if (pluginReadIncomplete) {
+    warnings.push(`${target.name} 的插件信息读取不完整，已跳过散装 Skill 清理`)
+  }
+  const pluginSkills = providers.filter(({ plugin, resource }) => {
+    if (resource.kind !== 'skill') return false
+    if (!selectedKeys) return true
+    const key = keyOf(resource)
+    return (
+      selectedKeys.has(key) ||
+      selectedKeys.has('plugin:' + plugin) ||
+      selectedKeys.has('plugin:' + plugin + '/' + key)
+    )
+  })
+  return { pluginSkills, canClean: !pluginReadIncomplete }
 }
 
-function matchesSkill(entry: Resource, provider: Resource): boolean {
+export function matchesSkill(entry: Resource, provider: Resource): boolean {
   return (
     entry.id.toLowerCase() === provider.id.toLowerCase() ||
     entry.name.toLowerCase() === provider.name.toLowerCase()
@@ -112,7 +118,7 @@ export async function planPrivateSkillDuplicates({
   snapshot,
   shared = [],
   desired,
-  provided = [],
+  pluginSkills,
   affected = new Map(),
   selective,
   cleanDuplicates,
@@ -124,7 +130,7 @@ export async function planPrivateSkillDuplicates({
   snapshot: Awaited<ReturnType<typeof readSkills>>
   shared?: SkillEntry[]
   desired: Map<string, Resource>
-  provided?: NonNullable<SectionPlan['provided']>
+  pluginSkills: SkillProvider[]
   affected?: Map<string, string[]>
   selective: boolean
   cleanDuplicates: boolean
@@ -137,9 +143,6 @@ export async function planPrivateSkillDuplicates({
       .filter((change) => change.action === 'delete')
       .map((change) => change.path),
   )
-  const pluginSkills: SkillProvider[] = provided.filter(
-    (provider) => provider.resource.kind === 'skill',
-  )
   const seenConflicts = new Set<string>()
 
   async function recordPluginConflicts(
@@ -151,10 +154,6 @@ export async function planPrivateSkillDuplicates({
       matchesSkill(entry.resource, provider.resource),
     )
     if (!matched.length) return
-    if (cleanDuplicates && canCleanPrivate) {
-      scheduleSkillDelete(entry, section, scheduledDeletePaths)
-      return
-    }
     const resolvedEntryPath = await actualPath(entry.path)
     const { isSymlink, symlinkTarget } = await inspectSymlink(entry.path)
     const entryHash = syncHash(entry.resource)
@@ -164,6 +163,10 @@ export async function planPrivateSkillDuplicates({
         resolvedEntryPath === (await actualPath(provider.path))
       )
         continue
+      if (cleanDuplicates && canCleanPrivate) {
+        scheduleSkillDelete(entry, section, scheduledDeletePaths)
+        return
+      }
       const dedupeKey = `${provider.plugin.toLowerCase()}:${provider.resource.id.toLowerCase()}:${resolvedEntryPath}`
       if (seenConflicts.has(dedupeKey)) continue
       seenConflicts.add(dedupeKey)

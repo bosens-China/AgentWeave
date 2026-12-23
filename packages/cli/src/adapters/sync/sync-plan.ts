@@ -118,6 +118,7 @@ export async function buildSyncPlan({
   const notices: SyncNotice[] = []
   const updates: Record<string, SyncBaselines[string] | null> = {}
   const consumers = sharedConsumers(targets, target)
+  let pluginReadIncomplete = false
   const provided: NonNullable<SectionPlan['provided']> = []
   const plugins = resources
     .filter((r) => r.kind === 'plugin')
@@ -225,6 +226,15 @@ export async function buildSyncPlan({
           sharedLedger.markUsed(id, targetId, owners.get(keyOf(resource)))
         }
       }
+      const { pluginSkills, canClean } = await resolveSkillConflictProviders({
+        target,
+        provided,
+        syncKinds,
+        supportsNativePlugin,
+        pluginReadIncomplete,
+        selectedKeys: selective ? selectedKeys : undefined,
+        warnings,
+      })
       section = await planSkills(
         target,
         snapshot,
@@ -233,6 +243,7 @@ export async function buildSyncPlan({
           target,
           targets,
           allow,
+          pluginSkills: canClean ? pluginSkills : null,
           sharedLedger,
           affected,
           cleanShared,
@@ -241,21 +252,15 @@ export async function buildSyncPlan({
         }),
         warnings,
       )
-      const conflictProviders = await resolveSkillConflictProviders({
-        target,
-        provided,
-        syncKinds,
-        supportsNativePlugin,
-      })
       await planPrivateSkillDuplicates({
         target,
         snapshot,
         shared,
         desired,
-        provided: conflictProviders,
+        pluginSkills,
         affected,
         selective,
-        cleanDuplicates,
+        cleanDuplicates: cleanDuplicates && canClean,
         section,
         warnings,
         skillConflicts,
@@ -323,6 +328,7 @@ export async function buildSyncPlan({
         },
       })
       const { snapshot } = native
+      pluginReadIncomplete = snapshot.warnings.length > 0
       section = native.section
       entries = snapshot.entries
       for (const key of native.retiring) retiring.add(key)

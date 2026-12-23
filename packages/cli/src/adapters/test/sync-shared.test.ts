@@ -167,6 +167,7 @@ it('supports shared ~/.agents/skills pool for external JSON adapters', async () 
 it('allows skill distribution when the separate plugin registry is unreadable', async () => {
   await mkdir(join(home, '.codex'), { recursive: true })
   await writeFile(join(home, '.codex/config.toml'), '[incomplete')
+  await installSkill(join(home, '.agents/skills'), 'local')
   const standaloneSkill = await installSkill(join(home, 'tmp-src'), 'review')
   const options: SyncOptions = {
     home,
@@ -174,7 +175,15 @@ it('allows skill distribution when the separate plugin registry is unreadable', 
     kinds: ['skill'],
     resources: [standaloneSkill],
   }
-  await sync(options)
+  const plan = await sync({
+    ...options,
+    cleanShared: true,
+    cleanDuplicates: true,
+  })
+  expect(plan.warnings.join(' ')).toContain('已跳过散装 Skill 清理')
+  expect(
+    await readFile(join(home, '.agents/skills/local/SKILL.md'), 'utf8'),
+  ).toContain('Check')
   expect(
     await readFile(join(home, '.agents/skills/review/SKILL.md'), 'utf8'),
   ).toContain('Check')
@@ -182,6 +191,39 @@ it('allows skill distribution when the separate plugin registry is unreadable', 
     '[incomplete',
   )
 })
+
+it.each([{ kinds: ['skill'] }, { kinds: ['plugin', 'skill'] }] as const)(
+  'keeps loose Skills when Pi cannot read a registered package during $kinds sync',
+  async ({ kinds }) => {
+    const root = join(home, '.pi/agent')
+    const skills = join(home, '.agents/skills')
+    await installSkill(skills, 'local')
+    await installSkill(join(root, 'skills'), 'review')
+    await writeFile(
+      join(root, 'settings.json'),
+      JSON.stringify({ packages: ['./missing-kit'] }),
+    )
+    const plan = await sync({
+      home,
+      targetId: 'pi',
+      kinds: [...kinds],
+      resources: [await installSkill(join(home, 'tmp-src'), 'review')],
+      cleanDuplicates: true,
+      cleanShared: true,
+    })
+    expect(plan.changes.map((change) => change.action)).not.toContain('delete')
+    expect(plan.warnings.join(' ')).toContain('missing-kit')
+    expect(plan.warnings.join(' ')).toContain('已跳过散装 Skill 清理')
+    expect(
+      await readFile(join(root, 'skills/review/SKILL.md'), 'utf8'),
+    ).toContain('Check')
+    for (const id of ['local', 'review']) {
+      expect(await readFile(join(skills, id, 'SKILL.md'), 'utf8')).toContain(
+        'Check',
+      )
+    }
+  },
+)
 
 async function installSkill(directory: string, id: string) {
   const text = `---\nname: ${id}\ndescription: Review\n---\nCheck\n`

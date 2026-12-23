@@ -15,8 +15,8 @@ import { createService } from '../service/index.js'
 import { runCli } from '../cli-runner.js'
 import { installFixtureAgents } from './installed-fixture.js'
 
-const skillDoc = (body: string) =>
-  `---\nname: review\ndescription: Review diff\n---\n${body}\n`
+const skillDoc = (body: string, id = 'review') =>
+  `---\nname: ${id}\ndescription: Review diff\n---\n${body}\n`
 
 let home: string
 let root: string
@@ -33,11 +33,11 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-async function savePlugin(body = 'Plugin v1') {
+async function savePlugin(body = 'Plugin v1', id = 'review') {
   const plugin = pluginFromFiles(
     {
-      '.cursor-plugin/plugin.json': encodeJson({ name: 'review-kit' }),
-      'skills/review/SKILL.md': b64(skillDoc(body)),
+      '.cursor-plugin/plugin.json': encodeJson({ name: id + '-kit' }),
+      ['skills/' + id + '/SKILL.md']: b64(skillDoc(body, id)),
     },
     {},
     'cursor',
@@ -48,6 +48,64 @@ async function savePlugin(body = 'Plugin v1') {
 }
 
 describe('plugin skill vs loose skill shadow conflicts', () => {
+  it('protects a loose shared skill during full and skill-only reconciliation with no other readers', async () => {
+    await rm(
+      join(
+        home,
+        '.local/bin',
+        process.platform === 'win32' ? 'codex.cmd' : 'codex',
+      ),
+    )
+    await savePlugin()
+    const dir = join(home, '.agents/skills/review')
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, 'SKILL.md'), skillDoc('Local changes'))
+    for (const kinds of [['plugin', 'skill'], ['skill']] as const) {
+      const scope = { targetId: 'cursor', kinds: [...kinds] }
+      const plan = await service.run('preview-sync', scope)
+      expect(plan.changes.some((change) => change.path === dir)).toBe(false)
+      expect(plan.skillConflicts).toContainEqual(
+        expect.objectContaining({ shadowedByPath: dir, sameContent: false }),
+      )
+      await service.run('apply-sync', { ...scope, revision: plan.revision })
+      expect(await readFile(join(dir, 'SKILL.md'), 'utf8')).toBe(
+        skillDoc('Local changes'),
+      )
+    }
+  })
+
+  it('limits duplicate cleanup to the selected plugin, including already installed providers', async () => {
+    await savePlugin()
+    const scope = { targetId: 'cursor', kinds: ['plugin'] as ['plugin'] }
+    const first = await service.run('preview-sync', scope)
+    await service.run('apply-sync', { ...scope, revision: first.revision })
+    await savePlugin('Other plugin', 'other')
+    for (const id of ['review', 'other']) {
+      const dir = join(home, '.cursor/skills', id)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'SKILL.md'), skillDoc('Local', id))
+    }
+    const args = { ...scope, keys: ['plugin:other-kit'], cleanDuplicates: true }
+    const plan = await service.run('preview-sync', args)
+    expect(
+      plan.changes.filter((c) => c.action === 'delete').map((c) => c.key),
+    ).toEqual(['skill:other'])
+    await service.run('apply-sync', { ...args, revision: plan.revision })
+    expect(
+      await readFile(join(home, '.cursor/skills/review/SKILL.md'), 'utf8'),
+    ).toBe(skillDoc('Local'))
+    await expect(
+      readFile(join(home, '.cursor/skills/other/SKILL.md')),
+    ).rejects.toMatchObject({ code: 'ENOENT' })
+    const selected = await service.run('preview-sync', {
+      ...args,
+      keys: ['plugin:review-kit'],
+    })
+    expect(selected.changes).toContainEqual(
+      expect.objectContaining({ action: 'delete', key: 'skill:review' }),
+    )
+  })
+
   it('detects privateSkills conflict, keeps by default, and cleans when cleanDuplicates is enabled', async () => {
     await savePlugin('Plugin v1')
     const privateDir = join(home, '.cursor/skills/review')

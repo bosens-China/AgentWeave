@@ -2,6 +2,7 @@ import type { Resource } from '@agentweave/protocol'
 import { basename, dirname, join } from 'node:path'
 import { actualPath, keyOf } from '../../files.js'
 import type { NativeTarget } from '../../types.js'
+import { matchesSkill } from './sync-private-skills.js'
 import { syncHash } from '../ledger/sync-baseline.js'
 import type { Entry, openComponentLedger } from '../ledger/component-ledger.js'
 import type { SharedSkillsLedger } from '../ledger/shared-skills-ledger.js'
@@ -10,6 +11,7 @@ export function createSkillDeletePolicy({
   target,
   targets,
   allow,
+  pluginSkills,
   sharedLedger,
   affected,
   cleanShared,
@@ -19,6 +21,7 @@ export function createSkillDeletePolicy({
   target: NativeTarget
   targets: NativeTarget[]
   allow: (entry: Entry) => boolean
+  pluginSkills: { resource: Resource }[] | null
   sharedLedger: SharedSkillsLedger
   affected: Map<string, string[]>
   cleanShared: boolean
@@ -30,7 +33,10 @@ export function createSkillDeletePolicy({
   )
   const targetNames = new Map(targets.map((t) => [t.id, t.name]))
   return (entry: Entry) => {
-    if (!allow(entry)) return false
+    if (!pluginSkills || !allow(entry)) return false
+    const providedByPlugin = pluginSkills.some(({ resource }) =>
+      matchesSkill(entry.resource, resource),
+    )
     if (target.usesSharedSkills) {
       const { tracked, stillUsedBy } = sharedLedger.release(
         entry.resource.id,
@@ -55,7 +61,7 @@ export function createSkillDeletePolicy({
       if (stillUsedBy.length && cleanShared) {
         sharedLedger.drop(entry.resource.id)
       }
-      return true
+      return cleanShared || !providedByPlugin
     }
     if (affected.get(entry.path)?.length) {
       sharedCleanupPaths.push(entry.path)
@@ -63,8 +69,9 @@ export function createSkillDeletePolicy({
         warnings.push('共享 Skill 默认保留：' + entry.path)
         return false
       }
+      return true
     }
-    return true
+    return !providedByPlugin
   }
 }
 
