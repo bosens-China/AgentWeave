@@ -98,6 +98,7 @@ my-plugin-repo/
 }
 ```
 
+- 跨平台 MCP 服务名建议使用 `[A-Za-z0-9_-]`（Pi 平台会严格校验并拒绝包含空格或特殊字符的名称）。
 - 插件内部脚本路径统一用 `${PLUGIN_ROOT}/...`（构建时自动映射为 Claude `${CLAUDE_PLUGIN_ROOT}`、Cursor `${CURSOR_PLUGIN_ROOT}`、Codex/Antigravity `${PLUGIN_ROOT}`），持久化数据目录统一用 `${PLUGIN_DATA}`（Claude Code 自动映射为 `${CLAUDE_PLUGIN_DATA}`，不会被误转为环境变量语法）；支持透传 `variables` 用户配置字段；敏感密钥统一用 `${ENV_NAME}` + `envVars`，严禁硬编码明文密钥。
 - 把 `${PLUGIN_ROOT}` 当作只读目录。升级时插件代码可能被替换。缓存、索引和用户状态放进宿主提供的 `${PLUGIN_DATA}`，AgentWeave 不创建或清理该目录。Codex、Antigravity 与 Claude Code（自动映射为 `${CLAUDE_PLUGIN_DATA}`）均已原生支持；目标未声明支持（如 Cursor）或拆包分发时，构建和同步会提醒你在脚本中准备备用路径，示例见 [场景手册](references/scenarios.md)。
 
