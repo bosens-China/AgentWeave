@@ -3,7 +3,7 @@ import type { TargetCompileSpec } from '../types.js'
 
 // Only a complete top-level alternative can be an alias. Leave literal pipes,
 // character classes and groups in an author's regex untouched.
-function alternatives(pattern: string): string[] {
+export function alternatives(pattern: string): string[] {
   const parts: string[] = []
   let start = 0
   let depth = 0

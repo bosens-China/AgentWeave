@@ -1,9 +1,11 @@
+import { resolvePlatformAdapter } from '@agentweave/adapters'
 import {
   isPortableHookEvent,
   type PortableHookEvent,
   type StandardHookHandler,
   type StandardHooksConfig,
 } from '@agentweave/protocol'
+import { alternatives } from './hook-matchers.js'
 
 const CURSOR_TO_PORTABLE: Record<string, PortableHookEvent> = {
   sessionStart: 'SessionStart',
@@ -22,15 +24,19 @@ const ANTIGRAVITY_TO_PORTABLE: Record<string, PortableHookEvent> = {
 }
 
 const ROOT_VARS = ['${CLAUDE_PLUGIN_ROOT}', '${CURSOR_PLUGIN_ROOT}']
+const DATA_VARS = ['${CLAUDE_PLUGIN_DATA}']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeRootVar(text: string): string {
+function normalizePluginVars(text: string): string {
   let result = text
   for (const variable of ROOT_VARS) {
     result = result.split(variable).join('${PLUGIN_ROOT}')
+  }
+  for (const variable of DATA_VARS) {
+    result = result.split(variable).join('${PLUGIN_DATA}')
   }
   return result
 }
@@ -48,6 +54,73 @@ const TOOL_HOOK_EVENTS = new Set<PortableHookEvent>([
   'PostToolUse',
 ])
 
+const ALIAS_TOKEN_PATTERN = /^@[a-zA-Z][\w-]*$/
+
+function restoreToolMatcherAliases(
+  rawMatcher: string,
+  sourcePlatform: string,
+): string {
+  const aliasMap =
+    resolvePlatformAdapter(sourcePlatform)?.build?.pluginSpec?.hookToolAliases
+  if (!aliasMap) return rawMatcher
+
+  const aliasEntries = Object.entries(aliasMap)
+    .filter(([, pattern]) => Boolean(pattern?.trim()))
+    .map(([name, pattern]) => ({
+      alias: `@${name}`,
+      parts: alternatives(pattern),
+    }))
+    .sort((a, b) => b.parts.length - a.parts.length)
+  if (!aliasEntries.length) return rawMatcher
+
+  const rawParts = alternatives(rawMatcher)
+  const restoredParts: string[] = []
+  let changed = false
+  let index = 0
+  while (index < rawParts.length) {
+    let matched = false
+    for (const entry of aliasEntries) {
+      const len = entry.parts.length
+      if (index + len > rawParts.length) continue
+      let allEqual = true
+      for (let offset = 0; offset < len; offset++) {
+        if (rawParts[index + offset] !== entry.parts[offset]) {
+          allEqual = false
+          break
+        }
+      }
+      if (allEqual) {
+        restoredParts.push(entry.alias)
+        index += len
+        changed = true
+        matched = true
+        break
+      }
+    }
+    if (!matched) {
+      restoredParts.push(rawParts[index])
+      index += 1
+    }
+  }
+  if (!changed) return rawMatcher
+
+  const candidate = restoredParts.join('|')
+  const reexpanded: string[] = []
+  for (const part of alternatives(candidate)) {
+    const trimmed = part.trim()
+    if (!ALIAS_TOKEN_PATTERN.test(trimmed)) {
+      reexpanded.push(part)
+      continue
+    }
+    const name = trimmed.slice(1)
+    if (!Object.hasOwn(aliasMap, name) || !aliasMap[name]?.trim()) {
+      return rawMatcher
+    }
+    reexpanded.push(aliasMap[name])
+  }
+  return reexpanded.join('|') === rawMatcher ? candidate : rawMatcher
+}
+
 function extractHandlerObject(
   raw: unknown,
   sourcePlatform: string,
@@ -61,14 +134,14 @@ function extractHandlerObject(
   const rawCommand = raw.command.trim()
   const command =
     sourcePlatform === 'antigravity'
-      ? restoreAntigravityRelativePaths(normalizeRootVar(rawCommand))
-      : normalizeRootVar(rawCommand)
+      ? restoreAntigravityRelativePaths(normalizePluginVars(rawCommand))
+      : normalizePluginVars(rawCommand)
 
   const handler: StandardHookHandler = { command }
   if (Array.isArray(raw.args)) {
     if (!raw.args.every((item) => typeof item === 'string')) return null
     if (raw.args.length) {
-      handler.args = raw.args.map((item) => normalizeRootVar(item))
+      handler.args = raw.args.map((item) => normalizePluginVars(item))
     }
   }
 
@@ -80,7 +153,7 @@ function extractHandlerObject(
     // Non-tool lifecycle events do not support portable matchers; keep native hooks verbatim.
     if (!TOOL_HOOK_EVENTS.has(event)) return null
     if (!(sourcePlatform === 'antigravity' && rawMatcher === '.*')) {
-      handler.matcher = rawMatcher
+      handler.matcher = restoreToolMatcherAliases(rawMatcher, sourcePlatform)
     }
   }
 

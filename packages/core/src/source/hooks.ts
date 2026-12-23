@@ -14,6 +14,8 @@ const ROOT_VARS = [
   '${PLUGIN_ROOT}',
 ]
 
+const DATA_VARS = ['${CLAUDE_PLUGIN_DATA}', '${PLUGIN_DATA}']
+
 const CURSOR_EVENT_MAP: Record<PortableHookEvent, string> = {
   SessionStart: 'sessionStart',
   UserPromptSubmit: 'beforeSubmitPrompt',
@@ -34,24 +36,37 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeRootVar(text: string): string {
+function normalizePluginVars(text: string): string {
   let result = text
   for (const variable of ROOT_VARS) {
     if (variable !== '${PLUGIN_ROOT}') {
       result = result.split(variable).join('${PLUGIN_ROOT}')
     }
   }
+  for (const variable of DATA_VARS) {
+    if (variable !== '${PLUGIN_DATA}') {
+      result = result.split(variable).join('${PLUGIN_DATA}')
+    }
+  }
   return result
 }
 
-function replaceRootVar(text: string, targetRootVar: string): string {
-  const normalized = normalizeRootVar(text)
-  if (targetRootVar === '.') {
-    return normalized
-      .replaceAll('${PLUGIN_ROOT}/', './')
-      .replaceAll('${PLUGIN_ROOT}', '.')
+function replacePluginVars(
+  text: string,
+  targetRootVar: string,
+  targetDataVar?: string,
+): string {
+  const normalized = normalizePluginVars(text)
+  let result =
+    targetRootVar === '.'
+      ? normalized
+          .replaceAll('${PLUGIN_ROOT}/', './')
+          .replaceAll('${PLUGIN_ROOT}', '.')
+      : normalized.replaceAll('${PLUGIN_ROOT}', targetRootVar)
+  if (targetDataVar) {
+    result = result.replaceAll('${PLUGIN_DATA}', targetDataVar)
   }
-  return normalized.replaceAll('${PLUGIN_ROOT}', targetRootVar)
+  return result
 }
 
 function quoteShellArg(arg: string): string {
@@ -62,11 +77,12 @@ function quoteShellArg(arg: string): string {
 function buildCommandString(
   handler: StandardHookHandler,
   targetRootVar: string,
+  targetDataVar?: string,
 ): string {
-  const cmd = replaceRootVar(handler.command, targetRootVar)
+  const cmd = replacePluginVars(handler.command, targetRootVar, targetDataVar)
   if (!handler.args?.length) return cmd
   const formattedArgs = handler.args.map((arg) =>
-    quoteShellArg(replaceRootVar(arg, targetRootVar)),
+    quoteShellArg(replacePluginVars(arg, targetRootVar, targetDataVar)),
   )
   return `${cmd} ${formattedArgs.join(' ')}`
 }
@@ -80,7 +96,7 @@ function parseSingleHandler(
   if (typeof raw.command !== 'string' || !raw.command.trim()) return null
 
   const handler: StandardHookHandler = {
-    command: normalizeRootVar(raw.command.trim()),
+    command: normalizePluginVars(raw.command.trim()),
   }
 
   if (
@@ -88,7 +104,7 @@ function parseSingleHandler(
     raw.args.every((item) => typeof item === 'string')
   ) {
     if (raw.args.length) {
-      handler.args = raw.args.map((item) => normalizeRootVar(item))
+      handler.args = raw.args.map((item) => normalizePluginVars(item))
     }
   }
 
@@ -227,7 +243,7 @@ export function compileHooksForTarget(
         const extras = handler.options?.[target.id] ?? {}
         bucket.push({
           type: 'command',
-          command: buildCommandString(handler, rootVar),
+          command: buildCommandString(handler, rootVar, target.dataVariable),
           ...(handler.timeout !== undefined && { timeout: handler.timeout }),
           ...extras,
         })
@@ -256,7 +272,7 @@ export function compileHooksForTarget(
       outHooks[cursorEvent] = handlers.map((handler) => {
         const extras = handler.options?.[target.id] ?? {}
         return {
-          command: buildCommandString(handler, rootVar),
+          command: buildCommandString(handler, rootVar, target.dataVariable),
           ...((event === 'PreToolUse' || event === 'PostToolUse') &&
             handler.matcher && { matcher: handler.matcher }),
           ...(handler.timeout !== undefined && { timeout: handler.timeout }),
@@ -283,7 +299,7 @@ export function compileHooksForTarget(
           const extras = handler.options?.[target.id] ?? {}
           bucket.push({
             type: 'command',
-            command: buildCommandString(handler, '.'),
+            command: buildCommandString(handler, '.', target.dataVariable),
             ...(handler.timeout !== undefined && { timeout: handler.timeout }),
             ...extras,
           })
@@ -298,7 +314,7 @@ export function compileHooksForTarget(
           const extras = handler.options?.[target.id] ?? {}
           return {
             type: 'command',
-            command: buildCommandString(handler, '.'),
+            command: buildCommandString(handler, '.', target.dataVariable),
             ...(handler.timeout !== undefined && { timeout: handler.timeout }),
             ...extras,
           }
@@ -316,9 +332,11 @@ export function compileHooksForTarget(
   const outHooks: Record<string, unknown[]> = {}
   for (const [event, handlers] of events) {
     outHooks[event] = handlers.map((handler) => ({
-      command: replaceRootVar(handler.command, rootVar),
+      command: replacePluginVars(handler.command, rootVar, target.dataVariable),
       ...(handler.args?.length && {
-        args: handler.args.map((arg) => replaceRootVar(arg, rootVar)),
+        args: handler.args.map((arg) =>
+          replacePluginVars(arg, rootVar, target.dataVariable),
+        ),
       }),
     }))
   }

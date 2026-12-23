@@ -1,5 +1,5 @@
 import { ADAPTER_CORE_HELPERS, type UnifiedAdapter } from '../adapter.js'
-import { compilePlugin } from '../compile/compile.js'
+import { EmptyTargetPluginError, compilePlugin } from '../compile/compile.js'
 import { buildEncodedMcpEntries } from '../compile/install-plan.js'
 import {
   compileSpecFromExternal,
@@ -20,7 +20,7 @@ function compileUnpackAdapter(
 ): CompileResult {
   const files: Record<string, string> = {}
   const modes: Record<string, number> = {}
-  const warnings: string[] = []
+  const warnings: string[] = [...(source.warnings ?? [])]
 
   for (const skill of source.skills) {
     const prefix = `skills/${skill.id}/`
@@ -40,6 +40,7 @@ function compileUnpackAdapter(
       adapter.mcp.variant ?? 'standard',
       adapter.id,
       warnings,
+      adapter.name,
     )
     if (Object.keys(encoded).length) {
       files['mcp.json'] = encodeJson({
@@ -59,7 +60,12 @@ function compileUnpackAdapter(
   }
 
   if (!Object.keys(files).length) {
-    throw new Error(`${adapter.name} 没有可构建的 Skills 或 MCP 组件`)
+    throw new EmptyTargetPluginError(
+      adapter.id,
+      adapter.name,
+      `${adapter.name} 没有可构建的 Skills 或 MCP 组件`,
+      warnings,
+    )
   }
   return {
     tree: Object.keys(modes).length ? { files, modes } : { files },

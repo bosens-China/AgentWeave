@@ -42,8 +42,10 @@ export function checkPluginData(
       )
     })
   }
+  const defaultMcpPaths =
+    target.mcpPath === 'mcp.json' ? ['mcp.json', '.mcp.json'] : target.mcpPath
   if (
-    usesPluginData(manifest?.mcpServers ?? target.mcpPath) ||
+    usesPluginData(manifest?.mcpServers ?? defaultMcpPaths) ||
     usesPluginData(manifest?.hooks ?? hooksPath)
   ) {
     warnPluginData(plugin, target.name, warnings)

@@ -11,12 +11,42 @@ import { encodeStandardMcpForVariant } from '../mcp.js'
 import { formatRulesForInstructionBlock } from '../source/source.js'
 import type { BuildTargetPlugin, PluginSource } from '../types.js'
 
+function pushUniqueWarning(warnings: string[], message: string): void {
+  if (!warnings.includes(message)) warnings.push(message)
+}
+
+function normalizeTargetInstallPath(targetId: string, rawPath: string): string {
+  if (targetId === 'pi') {
+    if (rawPath === '~/.pi/agent') return '{{piRoot}}'
+    if (rawPath.startsWith('~/.pi/agent/')) {
+      return `{{piRoot}}/${rawPath.slice('~/.pi/agent/'.length)}`
+    }
+  }
+  return rawPath
+}
+
+function mcpEntriesUsePluginRoot(
+  entries: Record<string, Record<string, unknown>>,
+): boolean {
+  return Object.values(entries).some(
+    (config) =>
+      (typeof config.command === 'string' &&
+        config.command.includes('${PLUGIN_ROOT}')) ||
+      (Array.isArray(config.args) &&
+        config.args.some(
+          (arg) => typeof arg === 'string' && arg.includes('${PLUGIN_ROOT}'),
+        )),
+  )
+}
+
 export function buildEncodedMcpEntries(
   source: PluginSource,
   variant: ExternalMcpVariant,
   targetId: string,
   warnings: string[],
+  targetName?: string,
 ): Record<string, Record<string, unknown>> {
+  const displayName = targetName ?? targetId
   const entries: Record<string, Record<string, unknown>> = {}
   for (const server of source.mcps) {
     try {
@@ -28,13 +58,14 @@ export function buildEncodedMcpEntries(
       )
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
-      warnings.push(
-        `${source.meta.name} / MCP ${server.id} → ${targetId}：${msg}`,
+      pushUniqueWarning(
+        warnings,
+        `${source.meta.name} / MCP ${server.id} → ${displayName}：${msg}`,
       )
     }
   }
   if (JSON.stringify(entries).includes('${PLUGIN_DATA}')) {
-    warnPluginData(source.meta.name, targetId, warnings)
+    warnPluginData(source.meta.name, displayName, warnings)
   }
   return entries
 }
@@ -46,7 +77,8 @@ export function buildMcpMergeStep(
 ): BuildInstallStep | null {
   if (!source.mcps.length || !adapter.mcp) return null
   if (adapter.mcp.format === 'toml') {
-    warnings.push(
+    pushUniqueWarning(
+      warnings,
       `${source.meta.name} → ${adapter.name}：独立安装器暂不支持声明式合并 TOML MCP，请手动配置 ${adapter.mcp.path}`,
     )
     return null
@@ -56,11 +88,18 @@ export function buildMcpMergeStep(
     adapter.mcp.variant ?? 'standard',
     adapter.id,
     warnings,
+    adapter.name,
   )
   if (!Object.keys(entries).length) return null
+  if (adapter.id === 'pi' && mcpEntriesUsePluginRoot(entries)) {
+    pushUniqueWarning(
+      warnings,
+      `${source.meta.name} → ${adapter.name}：MCP 命令或参数包含 \${PLUGIN_ROOT}，Pi 全局 mcp.json 不会自动展开 \${PLUGIN_ROOT}，安装后请改为实际路径或绝对路径`,
+    )
+  }
   return {
     type: 'merge-json',
-    path: adapter.mcp.path,
+    path: normalizeTargetInstallPath(adapter.id, adapter.mcp.path),
     key: adapter.mcp.key ?? 'mcpServers',
     entries,
   }
@@ -68,7 +107,9 @@ export function buildMcpMergeStep(
 
 export function buildRulesFallbackStep(
   source: PluginSource,
-  adapter: Pick<UnifiedAdapter, 'instructions' | 'pluginSpec'>,
+  adapter: Pick<UnifiedAdapter, 'instructions' | 'pluginSpec'> & {
+    id?: string
+  },
 ): BuildInstallStep | null {
   if (!source.config.rules.fallbackToInstructions) return null
   if (!source.rules.length) return null
@@ -83,6 +124,7 @@ export function buildRulesFallbackStep(
   )
     .map((p) => p.trim())
     .filter(Boolean)
+    .map((p) => (adapter.id ? normalizeTargetInstallPath(adapter.id, p) : p))
   if (!instructionPaths.length) return null
 
   const content = formatRulesForInstructionBlock(source.rules)
@@ -118,7 +160,8 @@ function warnDroppedFallbackRules(
         : []
   ).some((p) => p.trim().length > 0)
   const ruleNames = source.rules.map((r) => r.filename).join('、')
-  warnings.push(
+  pushUniqueWarning(
+    warnings,
     hasInstructionsPath
       ? `${source.meta.name} → ${adapter.name}：该平台不支持插件级规则且未生成全局规则区块安装步骤，构建产物不会包含 rules（${ruleNames}）`
       : `${source.meta.name} → ${adapter.name}：该平台不支持插件级规则且未配置全局规则路径，构建产物不会包含 rules（${ruleNames}）`,
@@ -161,22 +204,32 @@ export async function resolveTargetInstallPlan(
 
   // 1. Explicit adapter-provided declarative install plan
   if (typeof adapter.buildInstallPlan === 'function') {
+    let mcpStepAttempted = false
     const custom = await adapter.buildInstallPlan({
       source,
       pluginName: source.meta.name,
       warnings,
-      buildMcpStep: () => buildMcpMergeStep(source, adapter, warnings),
+      buildMcpStep: () => {
+        mcpStepAttempted = true
+        return buildMcpMergeStep(source, adapter, warnings)
+      },
       buildRulesFallbackStep: () => buildRulesFallbackStep(source, adapter),
     })
     const steps = [...custom.steps]
+    const normalizedMcpPath = adapter.mcp
+      ? normalizeTargetInstallPath(adapter.id, adapter.mcp.path)
+      : undefined
     // For partial adapters with MCP config, automatically append MCP merge step if not already present.
     if (
       custom.supported &&
       adapter.pluginSupport === 'partial' &&
       source.mcps.length &&
       adapter.mcp &&
+      !mcpStepAttempted &&
       !steps.some(
-        (step) => step.type === 'merge-json' && step.path === adapter.mcp!.path,
+        (step) =>
+          step.type === 'merge-json' &&
+          (step.path === adapter.mcp!.path || step.path === normalizedMcpPath),
       )
     ) {
       const mcpStep = buildMcpMergeStep(source, adapter, warnings)
@@ -185,7 +238,8 @@ export async function resolveTargetInstallPlan(
     if (custom.supported) {
       warnDroppedFallbackRules(source, adapter, steps, warnings)
     } else if (custom.unsupportedReason) {
-      warnings.push(
+      pushUniqueWarning(
+        warnings,
         `${source.meta.name} → ${adapter.name}：${custom.unsupportedReason}`,
       )
     }
@@ -221,7 +275,10 @@ export async function resolveTargetInstallPlan(
   //    individual Skills / MCPs via AgentWeave management (Web / CLI) instead.
   if (adapter.pluginSupport !== 'partial') {
     const reason = `${adapter.name} 不支持独立插件包，无法通过 @agentweave/install 安装，请使用 AgentWeave 管理端（Web/CLI）按需同步其中的 Skills / MCP`
-    warnings.push(`${source.meta.name} → ${adapter.name}：${reason}`)
+    pushUniqueWarning(
+      warnings,
+      `${source.meta.name} → ${adapter.name}：${reason}`,
+    )
     return {
       ...commonMeta,
       method: 'unsupported',
@@ -234,7 +291,10 @@ export async function resolveTargetInstallPlan(
   // 4. Adapter with custom compile/partial logic that did not provide `buildInstallPlan`
   const reason =
     '该平台插件未声明 buildInstallPlan 安装元数据，无法由独立安装器 CLI 消费安装'
-  warnings.push(`${source.meta.name} → ${adapter.name}：${reason}`)
+  pushUniqueWarning(
+    warnings,
+    `${source.meta.name} → ${adapter.name}：${reason}`,
+  )
   return {
     ...commonMeta,
     method: 'unsupported',

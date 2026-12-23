@@ -3,6 +3,7 @@ import { deepMergeRecords } from '../adapter.js'
 import { encodeStandardMcpForVariant } from '../mcp.js'
 import {
   compileAgentForTarget,
+  compileAgentToCodexToml,
   compileHooksForTarget,
   decodeBase64,
   encodeBase64,
@@ -22,12 +23,19 @@ import type {
 export class EmptyTargetPluginError extends Error {
   readonly targetId: string
   readonly targetName: string
+  readonly warnings: string[]
 
-  constructor(targetId: string, targetName: string, message?: string) {
+  constructor(
+    targetId: string,
+    targetName: string,
+    message?: string,
+    warnings: string[] = [],
+  ) {
     super(message ?? '插件中没有目标可用的组件')
     this.name = 'EmptyTargetPluginError'
     this.targetId = targetId
     this.targetName = targetName
+    this.warnings = [...warnings]
   }
 }
 
@@ -42,6 +50,7 @@ function defaultEncodeServer(
 ): Record<string, unknown> {
   return encodeStandardMcpForVariant(id, rawConfig, target.mcpVariant, {
     rootVariable: target.rootVariable,
+    dataVariable: target.dataVariable,
     portableMcpTypes: target.portableMcpTypes,
     targetId: target.id,
   })
@@ -55,6 +64,7 @@ function authorName(author: PluginMeta['author']): string | undefined {
 function buildTargetManifest(
   source: PluginSource,
   target: TargetCompileSpec,
+  codexHooksRef?: string,
 ): Record<string, unknown> {
   const { meta } = source
   const base: Record<string, unknown> = {
@@ -80,13 +90,27 @@ function buildTargetManifest(
 
   // Clean standard protocol -> target-specific manifest conventions
   if (target.id === 'codex') {
+    const existingExtensions = isRecord(base.extensions)
+      ? { ...base.extensions }
+      : {}
+    const existingOpenAi = isRecord(existingExtensions['com.openai'])
+      ? { ...existingExtensions['com.openai'] }
+      : {}
+    const topInterface = isRecord(base.interface) ? base.interface : undefined
     const hasUiFields = Boolean(
-      meta.displayName || meta.category || meta.suggestedPrompts?.length,
+      meta.displayName ||
+      meta.category ||
+      meta.suggestedPrompts?.length ||
+      topInterface ||
+      isRecord(existingOpenAi.interface),
     )
     if (hasUiFields) {
-      const existingInterface = isRecord(base.interface) ? base.interface : {}
+      const existingInterface = {
+        ...(topInterface ?? {}),
+        ...(isRecord(existingOpenAi.interface) ? existingOpenAi.interface : {}),
+      }
       const devName = authorName(meta.author)
-      base.interface = {
+      existingOpenAi.interface = {
         ...(meta.displayName && { displayName: meta.displayName }),
         ...(meta.description && { shortDescription: meta.description }),
         ...(devName && { developerName: devName }),
@@ -97,6 +121,18 @@ function buildTargetManifest(
         ...existingInterface,
       }
     }
+    if (codexHooksRef && existingOpenAi.hooks === undefined) {
+      existingOpenAi.hooks = codexHooksRef
+    }
+    if (Object.keys(existingOpenAi).length) {
+      base.extensions = {
+        ...existingExtensions,
+        'com.openai': existingOpenAi,
+      }
+    }
+    delete base.interface
+    delete base.suggestedPrompts
+    delete base.category
   } else if (target.id === 'cursor') {
     if (source.skills.length && base.skills === undefined) {
       base.skills = './skills/'
@@ -201,10 +237,18 @@ export function compilePlugin(
   // 3. Agents (subagents with cross-platform frontmatter translation)
   if (source.agents.length) {
     if (target.supportsAgents) {
-      for (const agent of source.agents) {
-        files[`agents/${agent.filename}`] = encodeBase64(
-          compileAgentForTarget(agent, target.id),
-        )
+      if (target.agentFormat === 'codex-toml') {
+        for (const agent of source.agents) {
+          files[`codex-agents/${agent.id}.toml`] = encodeBase64(
+            compileAgentToCodexToml(agent, source.meta.name),
+          )
+        }
+      } else {
+        for (const agent of source.agents) {
+          files[`agents/${agent.filename}`] = encodeBase64(
+            compileAgentForTarget(agent, target.id),
+          )
+        }
       }
     } else {
       warnings.push(
@@ -270,15 +314,22 @@ export function compilePlugin(
   }
 
   // 6. Manifest (written before platform overrides so an explicit override in .<targetId>/ can customize it)
-  const baseManifest = buildTargetManifest(source, target)
-  files[target.manifestPath] = encodeJson(baseManifest)
-
-  // 7. Platform-specific files (hooks & 私货)
   const rawOverlay = source.platforms[target.id]
   const platformOverlay =
     rawOverlay && options?.transformOverlay
       ? options.transformOverlay(rawOverlay, source, target)
       : rawOverlay
+  const codexHooksRel = target.hooksPath ?? 'hooks/hooks.json'
+  const codexHooksRef =
+    target.id === 'codex' &&
+    (compiledHooksPath ||
+      Object.hasOwn(platformOverlay?.files ?? {}, codexHooksRel))
+      ? `./${(compiledHooksPath ?? codexHooksRel).replace(/^\.\//u, '')}`
+      : undefined
+  const baseManifest = buildTargetManifest(source, target, codexHooksRef)
+  files[target.manifestPath] = encodeJson(baseManifest)
+
+  // 7. Platform-specific files (hooks & 私货)
   if (platformOverlay) {
     for (const [rel, data] of Object.entries(platformOverlay.files)) {
       if (rel === target.manifestPath && target.mergeManifest !== false) {
@@ -331,6 +382,7 @@ export function compilePlugin(
       source.rules.length && target.rulesFormat === 'none'
         ? `${source.meta.name} → ${target.name}：该平台不支持插件级规则，且插件不含其他可用组件，已跳过`
         : '插件中没有目标可用的组件',
+      warnings,
     )
   }
 

@@ -43,7 +43,7 @@ describe('standard protocol capabilities: path vars, conditional rules, subagent
     const source = readPluginSource(sourceTree)
 
     const cursor = compilePlugin(source, BUILTIN_COMPILE_SPECS.cursor)
-    const cursorMcp = JSON.parse(decodeBase64(cursor.tree.files['.mcp.json']))
+    const cursorMcp = JSON.parse(decodeBase64(cursor.tree.files['mcp.json']))
     expect(cursorMcp.mcpServers.helper.args).toEqual([
       '${CURSOR_PLUGIN_ROOT}/scripts/server.mjs',
       '--cache',
@@ -205,7 +205,7 @@ describe('standard protocol capabilities: path vars, conditional rules, subagent
     expect(cursorAgent).toContain('name: auditor')
     expect(cursorAgent).toContain('description: "Read-only security auditor"')
     expect(cursorAgent).not.toContain('model:')
-    expect(cursorAgent).not.toContain('readonly:')
+    expect(cursorAgent).toContain('readonly: true')
   })
 
   it('compiles portable hooks.json across Codex, Claude, Cursor, and Antigravity while letting platform overlays override', () => {
@@ -547,7 +547,10 @@ describe('standard protocol capabilities: path vars, conditional rules, subagent
         '${PLUGIN_ROOT}/scripts/prompt.sh',
       )
       expect(reparsed.hooks?.hooks.PreToolUse?.[0]).toEqual({
-        matcher: 'Bash|Write',
+        matcher:
+          targetId === 'codex' || targetId === 'claude'
+            ? '@shell|Write'
+            : 'Bash|Write',
         command: '${PLUGIN_ROOT}/scripts/guard.sh',
         timeout: 15,
       })

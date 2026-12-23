@@ -253,3 +253,93 @@ export function toCursorAlwaysApplyMdc(
 ): string {
   return toCursorRuleMdc(markdown, fallbackDescription)
 }
+
+export function extractNativeRules(
+  files: Record<string, string>,
+  consumed: Set<string>,
+  decode: (data: string) => string,
+): PluginRuleEntry[] {
+  const rules: PluginRuleEntry[] = []
+  for (const path of Object.keys(files).sort()) {
+    if (consumed.has(path) || !path.startsWith('rules/')) continue
+    const rel = path.slice('rules/'.length)
+    if (rel.includes('/')) continue
+    if (rel.endsWith('.mdc')) {
+      consumed.add(path)
+      const content = decode(files[path])
+      const { frontmatter, body } = splitFrontmatter(content)
+      const id = rel.slice(0, -'.mdc'.length)
+      const trimmedBody = body.trim()
+      const isPlainAlwaysApply =
+        frontmatter.alwaysApply === 'true' && !frontmatter.globs
+      if (isPlainAlwaysApply) {
+        const clean = frontmatter.description
+          ? `---\ndescription: ${JSON.stringify(frontmatter.description)}\n---\n\n${trimmedBody}\n`
+          : `${trimmedBody}\n`
+        rules.push({ id, filename: `${id}.md`, content: clean })
+      } else {
+        const alwaysApply =
+          frontmatter.alwaysApply === 'true'
+            ? true
+            : frontmatter.alwaysApply === 'false' || Boolean(frontmatter.globs)
+              ? false
+              : undefined
+        const restored = formatPortableRuleFrontmatter(
+          {
+            ...(frontmatter.description && {
+              description: frontmatter.description,
+            }),
+            ...(frontmatter.globs && { globs: frontmatter.globs }),
+            ...(alwaysApply !== undefined && { alwaysApply }),
+          },
+          trimmedBody,
+        )
+        rules.push({ id, filename: `${id}.md`, content: restored })
+      }
+    } else if (rel.endsWith('.md')) {
+      consumed.add(path)
+      const rawContent = decode(files[path])
+      const id = rel.slice(0, -'.md'.length)
+      if (id === 'AGENTS' || id === 'GEMINI') {
+        rules.push({
+          id: 'default',
+          filename: 'default.md',
+          content: rawContent,
+        })
+        continue
+      }
+      const { frontmatter, body, hasFrontmatter } = splitFrontmatter(rawContent)
+      if (hasFrontmatter && frontmatter.trigger) {
+        const trigger = frontmatter.trigger.trim()
+        if (trigger === 'always_on') {
+          const restored = frontmatter.description
+            ? formatPortableRuleFrontmatter(
+                { description: frontmatter.description, alwaysApply: true },
+                body,
+              )
+            : `${body.trim()}\n`
+          rules.push({ id, filename: rel, content: restored })
+        } else {
+          const restored = formatPortableRuleFrontmatter(
+            {
+              ...(frontmatter.description && {
+                description: frontmatter.description,
+              }),
+              ...(frontmatter.globs && { globs: frontmatter.globs }),
+              alwaysApply: false,
+            },
+            body,
+          )
+          rules.push({ id, filename: rel, content: restored })
+        }
+      } else {
+        rules.push({
+          id,
+          filename: rel,
+          content: rawContent,
+        })
+      }
+    }
+  }
+  return rules
+}

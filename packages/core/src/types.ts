@@ -3,6 +3,7 @@ import type {
   CopyRule,
   ExcludeRule,
   ExternalMcpVariant,
+  ExternalPluginAgentFormat,
   ExternalPluginHooksFormat,
   ExternalPluginRulesFormat,
   ExternalPluginSpec,
@@ -93,8 +94,10 @@ export type TargetCompileSpec = {
   mcpSchema?: string
   mcpVariant: ExternalMcpVariant
   rootVariable?: string
+  dataVariable?: string
   supportsPluginData?: boolean
   supportsAgents: boolean
+  agentFormat?: ExternalPluginAgentFormat
   rulesFormat: ExternalPluginRulesFormat
   hooksFormat: ExternalPluginHooksFormat
   hooksPath?: string

@@ -157,22 +157,22 @@ describe('@agentweave/core standard MCP codec & v2 build manifest', () => {
       steps: [
         {
           type: 'copy-dir',
-          to: '~/.pi/agent/agentweave-packages/{{pluginName}}',
+          to: '{{piRoot}}/agentweave-packages/{{pluginName}}',
         },
         {
           type: 'register-json-array',
-          path: '~/.pi/agent/settings.json',
+          path: '{{piRoot}}/settings.json',
           key: 'packages',
-          value: '~/.pi/agent/agentweave-packages/{{pluginName}}',
+          value: '{{piRoot}}/agentweave-packages/{{pluginName}}',
         },
         {
           type: 'merge-json',
-          path: '~/.pi/agent/mcp.json',
+          path: '{{piRoot}}/mcp.json',
           key: 'mcpServers',
         },
         {
           type: 'upsert-instruction-block',
-          path: '~/.pi/agent/AGENTS.md',
+          path: '{{piRoot}}/AGENTS.md',
           blockId: 'agentweave:demo-kit',
           content: 'Keep functions small.',
         },

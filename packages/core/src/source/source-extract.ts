@@ -9,12 +9,12 @@ import {
   decodeBase64,
   extractMeta,
   extractNativeHooksToStandard,
+  extractNativeRules,
   extractReferencedPluginPaths,
-  formatPortableRuleFrontmatter,
   normalizeAgentToCanonical,
+  parseCodexAgentTomlToMarkdown,
   readJsonFile,
   readMcpEntries,
-  splitFrontmatter,
   subtree,
 } from './source-common.js'
 import { readPluginSource } from './source-read.js'
@@ -22,7 +22,6 @@ import type {
   CoreTree,
   PluginAgentEntry,
   PluginMcpEntry,
-  PluginRuleEntry,
   PluginSkillEntry,
   PluginSource,
   TargetCompileSpec,
@@ -169,6 +168,9 @@ export function extractPluginSource(
   const extraRootVars = effectiveSpec?.rootVariable
     ? [effectiveSpec.rootVariable]
     : []
+  const extraDataVars = effectiveSpec?.dataVariable
+    ? [effectiveSpec.dataVariable]
+    : []
   const mcpMap = new Map<string, PluginMcpEntry>()
   for (const candidate of mcpCandidates) {
     if (!Object.hasOwn(tree.files, candidate) || consumed.has(candidate))
@@ -179,8 +181,9 @@ export function extractPluginSource(
       candidate,
       extraRootVars,
       sourcePlatform,
+      extraDataVars,
     )) {
-      mcpMap.set(entry.id, entry)
+      if (!mcpMap.has(entry.id)) mcpMap.set(entry.id, entry)
     }
   }
   const mcps = [...mcpMap.values()]
@@ -195,10 +198,36 @@ export function extractPluginSource(
     filename,
     content: normalizeAgentToCanonical(content, sourcePlatform),
   }))
+  for (const { id, content } of collectMarkdownDir(
+    tree.files,
+    'codex-agents',
+    ['.toml'],
+    consumed,
+  )) {
+    if (agents.some((entry) => entry.id === id)) continue
+    agents.push({
+      id,
+      filename: `${id}.md`,
+      content: parseCodexAgentTomlToMarkdown(id, content),
+    })
+  }
 
   let hooks: PluginSource['hooks']
   const sharedHookScripts = new Set<string>()
+  const openAiHooks =
+    manifest.extensions &&
+    typeof manifest.extensions === 'object' &&
+    !Array.isArray(manifest.extensions)
+      ? (
+          (manifest.extensions as Record<string, unknown>)['com.openai'] as
+            | Record<string, unknown>
+            | undefined
+        )?.hooks
+      : undefined
   const hooksCandidates = [
+    ...(typeof openAiHooks === 'string'
+      ? [openAiHooks.replace(/^\.\//u, '')]
+      : []),
     ...(effectiveSpec?.hooksPath ? [effectiveSpec.hooksPath] : []),
     ...(sourcePlatform === 'antigravity'
       ? ['hooks.json', 'hooks/hooks.json']
@@ -235,91 +264,9 @@ export function extractPluginSource(
     }
   }
 
-  const rules: PluginRuleEntry[] = []
+  const rules = extractNativeRules(tree.files, consumed, decodeBase64)
   const platformExtras: CoreTree = { files: {}, modes: {} }
   const sharedAssets: CoreTree = { files: {}, modes: {} }
-
-  for (const path of Object.keys(tree.files).sort()) {
-    if (consumed.has(path) || !path.startsWith('rules/')) continue
-    const rel = path.slice('rules/'.length)
-    if (rel.includes('/')) continue
-    if (rel.endsWith('.mdc')) {
-      consumed.add(path)
-      const content = decodeBase64(tree.files[path])
-      const { frontmatter, body } = splitFrontmatter(content)
-      const id = rel.slice(0, -'.mdc'.length)
-      const trimmedBody = body.trim()
-      const isPlainAlwaysApply =
-        frontmatter.alwaysApply === 'true' && !frontmatter.globs
-      if (isPlainAlwaysApply) {
-        const clean = frontmatter.description
-          ? `---\ndescription: ${JSON.stringify(frontmatter.description)}\n---\n\n${trimmedBody}\n`
-          : `${trimmedBody}\n`
-        rules.push({ id, filename: `${id}.md`, content: clean })
-      } else {
-        const alwaysApply =
-          frontmatter.alwaysApply === 'true'
-            ? true
-            : frontmatter.alwaysApply === 'false' || Boolean(frontmatter.globs)
-              ? false
-              : undefined
-        const restored = formatPortableRuleFrontmatter(
-          {
-            ...(frontmatter.description && {
-              description: frontmatter.description,
-            }),
-            ...(frontmatter.globs && { globs: frontmatter.globs }),
-            ...(alwaysApply !== undefined && { alwaysApply }),
-          },
-          trimmedBody,
-        )
-        rules.push({ id, filename: `${id}.md`, content: restored })
-      }
-    } else if (rel.endsWith('.md')) {
-      consumed.add(path)
-      const rawContent = decodeBase64(tree.files[path])
-      const id = rel.slice(0, -'.md'.length)
-      if (id === 'AGENTS' || id === 'GEMINI') {
-        rules.push({
-          id: 'default',
-          filename: 'default.md',
-          content: rawContent,
-        })
-        continue
-      }
-      const { frontmatter, body, hasFrontmatter } = splitFrontmatter(rawContent)
-      if (hasFrontmatter && frontmatter.trigger) {
-        const trigger = frontmatter.trigger.trim()
-        if (trigger === 'always_on') {
-          const restored = frontmatter.description
-            ? formatPortableRuleFrontmatter(
-                { description: frontmatter.description, alwaysApply: true },
-                body,
-              )
-            : `${body.trim()}\n`
-          rules.push({ id, filename: rel, content: restored })
-        } else {
-          const restored = formatPortableRuleFrontmatter(
-            {
-              ...(frontmatter.description && {
-                description: frontmatter.description,
-              }),
-              ...(frontmatter.globs && { globs: frontmatter.globs }),
-              alwaysApply: false,
-            },
-            body,
-          )
-          rules.push({ id, filename: rel, content: restored })
-        }
-      } else {
-        rules.push({
-          id,
-          filename: rel,
-          content: rawContent,
-        })
-      }
-    }
-  }
 
   const runtimeFiles = subtree(tree.files, '.agentweave-runtime')
   const runtimeModes = subtree(tree.modes, '.agentweave-runtime')

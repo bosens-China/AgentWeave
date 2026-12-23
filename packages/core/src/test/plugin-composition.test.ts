@@ -256,7 +256,7 @@ describe('Multi-repo plugin build-time composition', () => {
     ).toContain('bundled-mcp-v1.1.0')
     const cursorMcp = JSON.parse(
       await readFile(
-        join(hostDir, 'dist/cursor/all-in-one-suite/.mcp.json'),
+        join(hostDir, 'dist/cursor/all-in-one-suite/mcp.json'),
         'utf8',
       ),
     )

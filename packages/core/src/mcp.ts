@@ -61,6 +61,7 @@ const PLUGIN_PATH_VARS = new Set([
   'CLAUDE_PLUGIN_ROOT',
   'CURSOR_PLUGIN_ROOT',
   'PLUGIN_DATA',
+  'CLAUDE_PLUGIN_DATA',
 ])
 
 export function isPluginPathVariable(name: string): boolean {
@@ -86,21 +87,34 @@ function formatEnvSyntax(text: string, variant: ExternalMcpVariant): string {
   return portable
 }
 
-function replaceRootVarDeep(value: unknown, rootVar?: string): unknown {
-  if (!rootVar) return value
+function replacePluginVarsDeep(
+  value: unknown,
+  rootVar?: string,
+  dataVar?: string,
+): unknown {
+  if (!rootVar && !dataVar) return value
   if (typeof value === 'string') {
-    return value
-      .replaceAll('${PLUGIN_ROOT}', rootVar)
-      .replaceAll('${CLAUDE_PLUGIN_ROOT}', rootVar)
-      .replaceAll('${CURSOR_PLUGIN_ROOT}', rootVar)
+    let next = value
+    if (rootVar) {
+      next = next
+        .replaceAll('${PLUGIN_ROOT}', rootVar)
+        .replaceAll('${CLAUDE_PLUGIN_ROOT}', rootVar)
+        .replaceAll('${CURSOR_PLUGIN_ROOT}', rootVar)
+    }
+    if (dataVar) {
+      next = next
+        .replaceAll('${PLUGIN_DATA}', dataVar)
+        .replaceAll('${CLAUDE_PLUGIN_DATA}', dataVar)
+    }
+    return next
   }
   if (Array.isArray(value)) {
-    return value.map((item) => replaceRootVarDeep(item, rootVar))
+    return value.map((item) => replacePluginVarsDeep(item, rootVar, dataVar))
   }
   if (isRecord(value)) {
     const out: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value)) {
-      out[key] = replaceRootVarDeep(entry, rootVar)
+      out[key] = replacePluginVarsDeep(entry, rootVar, dataVar)
     }
     return out
   }
@@ -181,6 +195,8 @@ export function normalizeStandardMcpServer(raw: unknown): StandardMcpServer {
     if (Object.keys(cleanOptions).length) options = cleanOptions
   }
 
+  const variables = raw.variables !== undefined ? raw.variables : undefined
+
   return compactRecord({
     command,
     args,
@@ -192,12 +208,14 @@ export function normalizeStandardMcpServer(raw: unknown): StandardMcpServer {
     bearerTokenEnvVar,
     type,
     enabled,
+    variables,
     options,
   })
 }
 
 export type EncodeMcpVariantOptions = {
   rootVariable?: string
+  dataVariable?: string
   portableMcpTypes?: boolean
   targetId?: string
 }
@@ -212,14 +230,19 @@ export function encodeStandardMcpForVariant(
   variant: ExternalMcpVariant,
   options?: EncodeMcpVariantOptions,
 ): Record<string, unknown> {
-  const rewritten = replaceRootVarDeep(
+  const rewritten = replacePluginVarsDeep(
     rawConfig,
     options?.rootVariable,
+    options?.dataVariable,
   ) as Record<string, unknown>
   const normalized = normalizeStandardMcpServer(rewritten)
   const targetExtras =
     options?.targetId && normalized.options?.[options.targetId]
       ? normalized.options[options.targetId]
+      : undefined
+  const variablesField =
+    normalized.variables !== undefined
+      ? { variables: normalized.variables }
       : undefined
   const convertText = (value: string) => formatEnvSyntax(value, variant)
 
@@ -253,6 +276,7 @@ export function encodeStandardMcpForVariant(
             )
           : undefined,
         ...(normalized.enabled === false && { disabled: true }),
+        ...variablesField,
       })
     }
     return compactRecord({
@@ -265,6 +289,7 @@ export function encodeStandardMcpForVariant(
           )
         : undefined,
       ...(normalized.enabled === false && { disabled: true }),
+      ...variablesField,
     })
   }
 
@@ -286,6 +311,7 @@ export function encodeStandardMcpForVariant(
             )
           : undefined,
         ...(normalized.enabled === false && { enabled: false }),
+        ...variablesField,
       })
     }
     return compactRecord({
@@ -301,10 +327,15 @@ export function encodeStandardMcpForVariant(
           )
         : undefined,
       ...(normalized.enabled === false && { enabled: false }),
+      ...variablesField,
     })
   }
 
-  // Standard / Claude / Cursor / Codex JSON variants
+  if (variant === 'pi' && normalized.type === 'sse') {
+    throw new Error(`MCP「${id}」使用 SSE，Pi 不支持 SSE 传输`)
+  }
+
+  // Standard / Claude / Cursor / Codex / Pi JSON variants
   const headers: Record<string, string> | undefined = (() => {
     const out: Record<string, string> = {}
     for (const [k, v] of Object.entries(normalized.headers ?? {})) {
@@ -334,25 +365,35 @@ export function encodeStandardMcpForVariant(
     return Object.keys(out).length ? out : undefined
   })()
 
+  const disabledField =
+    normalized.enabled === false
+      ? variant === 'pi'
+        ? { enabled: false }
+        : { disabled: true }
+      : undefined
+
   if (normalized.url) {
     return compactRecord({
       ...(targetExtras ?? {}),
       ...(normalized.type === 'sse'
         ? { type: 'sse' }
-        : variant === 'claude'
+        : variant === 'claude' || variant === 'pi'
           ? { type: 'http' }
           : undefined),
       url: convertText(normalized.url),
       headers,
-      ...(normalized.enabled === false && { disabled: true }),
+      ...disabledField,
+      ...variablesField,
     })
   }
 
   return compactRecord({
     ...(targetExtras ?? {}),
+    ...(variant === 'pi' && { type: 'stdio' }),
     command: convertText(normalized.command!),
     args: normalized.args?.map(convertText),
     env,
-    ...(normalized.enabled === false && { disabled: true }),
+    ...disabledField,
+    ...variablesField,
   })
 }

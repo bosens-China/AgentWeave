@@ -8,7 +8,7 @@ type ParsedAgentFrontmatter = {
   unsupported?: boolean
 }
 
-const MODEL_TIER_MAP: Record<
+export const MODEL_TIER_MAP: Record<
   string,
   'inherit' | 'fast' | 'balanced' | 'powerful'
 > = {
@@ -129,7 +129,7 @@ function formatYamlScalar(value: string): string {
   return JSON.stringify(value)
 }
 
-function serializeAgentFrontmatter(
+export function serializeAgentFrontmatter(
   fields: Record<string, string | string[]>,
   body: string,
 ): string {
@@ -171,9 +171,15 @@ function translateModelForTarget(
   if (targetId === 'antigravity') {
     return tier ? ANTIGRAVITY_MODEL_FOR_TIER[tier] : 'inherit'
   }
-  if (targetId === 'cursor' || targetId === 'codex') {
-    // Cursor and Codex agent markdown only standardize name + description;
-    // omit portable/foreign tier aliases unless an explicit concrete model was provided.
+  if (targetId === 'cursor') {
+    // Cursor natively supports `inherit`, `fast`, and concrete model names;
+    // omit foreign/abstract tier aliases (`balanced`, `powerful`, Claude/Antigravity tiers).
+    if (tier === 'inherit') return 'inherit'
+    if (tier === 'fast') return 'fast'
+    if (tier) return undefined
+    return rawModel
+  }
+  if (targetId === 'codex') {
     if (tier) return undefined
     return rawModel
   }
@@ -228,6 +234,8 @@ export function compileAgentForTarget(
       if (!out.tools) {
         out.tools = [...ANTIGRAVITY_READONLY_TOOLS]
       }
+    } else if (targetId === 'cursor') {
+      out.readonly = 'true'
     }
   }
 
@@ -280,11 +288,22 @@ export function normalizeAgentToCanonical(
       restoredReadonly = true
       changed = true
     }
+  } else if (sourcePlatform === 'cursor') {
+    if (isTruthyFlag(parsed.fields.readonly)) {
+      restoredReadonly = true
+      if (
+        parsed.fields.readonly !== 'true' ||
+        !/^readonly:\s*true\s*$/mu.test(markdown)
+      ) {
+        changed = true
+      }
+    }
   }
 
   for (const [key, value] of Object.entries(parsed.fields)) {
     if (restoredReadonly) {
       if (sourcePlatform === 'claude' && key === 'disallowedTools') continue
+      if (sourcePlatform === 'cursor' && key === 'readonly') continue
       if (
         sourcePlatform === 'antigravity' &&
         (key === 'commandExecutionPolicy' || key === 'tools')

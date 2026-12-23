@@ -94,23 +94,36 @@ describe('@agentweave/core', () => {
     const codexManifest = JSON.parse(
       decodeBase64(codex.tree.files['plugin.json']),
     )
-    expect(codexManifest.$schema).toContain('agent-plugins.org')
+    expect(codexManifest.$schema).toBe(
+      'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+    )
     expect(codexManifest.name).toBe('team-kit')
     expect(codexManifest.license).toBe('MIT')
-    expect(codexManifest.interface).toMatchObject({
+    expect(codexManifest.interface).toBeUndefined()
+    expect(codexManifest.suggestedPrompts).toBeUndefined()
+    expect(codexManifest.category).toBeUndefined()
+    expect(codexManifest.displayName).toBeUndefined()
+    expect(codexManifest.extensions['com.openai'].interface).toMatchObject({
       displayName: 'Team Kit',
       shortDescription: 'Cross-platform engineering kit',
       developerName: 'yliu',
       category: 'Productivity',
       defaultPrompt: ['Review this PR'],
     })
+    expect(codexManifest.extensions['com.openai'].hooks).toBe(
+      './hooks/hooks.json',
+    )
     expect(codex.tree.modes?.['skills/deploy/scripts/deploy.sh']).toBe(0o755)
-    expect(codex.tree.files['agents/reviewer.md']).toBeDefined()
+    expect(codex.tree.files['agents/reviewer.md']).toBeUndefined()
+    expect(codex.tree.files['codex-agents/reviewer.toml']).toBeDefined()
     expect(codex.tree.files['hooks/hooks.json']).toBeDefined()
     expect(codex.tree.files['.app.json']).toBeDefined()
     expect(codex.tree.files['rules/AGENTS.md']).toBeUndefined()
     expect(codex.warnings.some((w) => w.includes('不含 rules'))).toBe(false)
     const codexMcp = JSON.parse(decodeBase64(codex.tree.files['mcp.json']))
+    expect(codexMcp.$schema).toBe(
+      'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+    )
     expect(codexMcp.mcpServers.docs.type).toBe('streamable-http')
     expect(codexMcp.mcpServers.localTool.type).toBe('stdio')
     expect(codexMcp.mcpServers.localTool.args[0]).toBe(
@@ -152,7 +165,9 @@ describe('@agentweave/core', () => {
     expect(agyManifest.displayName).toBe('Team Kit')
     expect(agyManifest.suggestedPrompts).toEqual(['Review this PR'])
     expect(agyManifest.unknownCustomField).toBeUndefined()
-    expect(agyManifest.$schema).toBeUndefined()
+    expect(agyManifest.$schema).toBe(
+      'https://antigravity.google/schemas/v1/plugin.json',
+    )
     expect(agy.tree.files['agents/reviewer.md']).toBeDefined()
     const agyRules = decodeBase64(agy.tree.files['rules/AGENTS.md'])
     expect(agyRules).toBe('Always write strict TypeScript.\n')

@@ -125,7 +125,13 @@ export async function buildPluginProject(
         )
       } catch (error) {
         if (error instanceof EmptyTargetPluginError) {
-          const warnings = [...(source.warnings ?? []), error.message]
+          const warnings = [
+            ...new Set([
+              ...(source.warnings ?? []),
+              ...error.warnings,
+              error.message,
+            ]),
+          ]
           skipErrors.push(error.message)
           preparedTargets.push({
             dir: relTargetDir,
@@ -162,7 +168,7 @@ export async function buildPluginProject(
           new Set([manifestPath]),
         )
       }
-      const warnings = [...compiled.warnings]
+      const warnings = [...new Set(compiled.warnings)]
       const install = await resolveTargetInstallPlan(
         targetId,
         source,

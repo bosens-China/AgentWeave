@@ -10,6 +10,7 @@ import type {
 export {
   cleanRuleBodyForPlainTarget,
   extractCursorRuleDirective,
+  extractNativeRules,
   formatCursorRuleDirective,
   formatPortableRuleFrontmatter,
   formatRulesForInstructionBlock,
@@ -29,6 +30,11 @@ export {
   normalizeAgentToCanonical,
   parseAgentFrontmatter,
 } from './agent-directives.js'
+export {
+  compileAgentToCodexToml,
+  parseCodexAgentToml,
+  parseCodexAgentTomlToMarkdown,
+} from './codex-agents.js'
 export { compileHooksForTarget, parseStandardHooks } from './hooks.js'
 export {
   extractNativeHooksToStandard,
@@ -224,8 +230,16 @@ export function extractMeta(
     meta.suggestedPrompts = manifest.suggestedPrompts
   }
   // Extract Codex interface display fields back into clean canonical meta if absent at top-level.
-  if (isRecord(manifest.interface)) {
-    const ui = manifest.interface
+  const openAiExt =
+    isRecord(manifest.extensions) && isRecord(manifest.extensions['com.openai'])
+      ? manifest.extensions['com.openai']
+      : undefined
+  const ui = isRecord(openAiExt?.interface)
+    ? openAiExt.interface
+    : isRecord(manifest.interface)
+      ? manifest.interface
+      : undefined
+  if (ui) {
     if (
       !meta.displayName &&
       typeof ui.displayName === 'string' &&
@@ -255,6 +269,43 @@ export function extractMeta(
         Object.entries(value).filter(([k]) => k !== 'agentweave'),
       )
       if (Object.keys(restEngines).length) extra.engines = restEngines
+      continue
+    }
+    if (
+      key === 'extensions' &&
+      isRecord(value) &&
+      isRecord(value['com.openai'])
+    ) {
+      const restOpenAi: Record<string, unknown> = {}
+      for (const [ok, ov] of Object.entries(value['com.openai'])) {
+        if (ok === 'hooks' && typeof ov === 'string') continue
+        if (ok === 'interface' && isRecord(ov)) {
+          const restUi = Object.fromEntries(
+            Object.entries(ov).filter(
+              ([uk]) =>
+                ![
+                  'displayName',
+                  'shortDescription',
+                  'developerName',
+                  'category',
+                  'defaultPrompt',
+                ].includes(uk),
+            ),
+          )
+          if (Object.keys(restUi).length) restOpenAi.interface = restUi
+          continue
+        }
+        restOpenAi[ok] = ov
+      }
+      const restExt: Record<string, unknown> = {}
+      for (const [ek, ev] of Object.entries(value)) {
+        if (ek === 'com.openai') {
+          if (Object.keys(restOpenAi).length) restExt[ek] = restOpenAi
+        } else {
+          restExt[ek] = ev
+        }
+      }
+      if (Object.keys(restExt).length) extra.extensions = restExt
       continue
     }
     if (!KNOWN_META_KEYS.has(key) && !STRIPPED_META_KEYS.has(key)) {
@@ -301,11 +352,13 @@ export function readMcpEntries(
   mcpPath: string,
   extraRootVars: string[] = [],
   sourcePlatform?: string,
+  extraDataVars: string[] = [],
 ): PluginMcpEntry[] {
   return readMcpEntriesFromDoc(
     readJsonFile(files, mcpPath),
     extraRootVars,
     sourcePlatform,
+    extraDataVars,
   )
 }
 

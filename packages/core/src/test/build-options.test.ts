@@ -224,12 +224,15 @@ export default {
       stat(join(dir, 'dist/codex/yliu-skills/.DS_Store')),
     ).rejects.toThrow()
 
-    // 3. Clean manifests: suggestedPrompts stays on antigravity & codex.interface.defaultPrompt, not leaked on claude/cursor/top-level codex
+    // 3. Clean manifests: suggestedPrompts stays on antigravity & codex extensions['com.openai'].interface.defaultPrompt, not leaked on claude/cursor/top-level codex
     const codexPkg = JSON.parse(
       await readFile(join(dir, 'dist/codex/yliu-skills/plugin.json'), 'utf8'),
     )
     expect(codexPkg.suggestedPrompts).toBeUndefined()
-    expect(codexPkg.interface.defaultPrompt).toEqual(['Commit changes'])
+    expect(codexPkg.interface).toBeUndefined()
+    expect(codexPkg.extensions['com.openai'].interface.defaultPrompt).toEqual([
+      'Commit changes',
+    ])
     const claudePkg = JSON.parse(
       await readFile(
         join(dir, 'dist/claude/yliu-skills/.claude-plugin/plugin.json'),

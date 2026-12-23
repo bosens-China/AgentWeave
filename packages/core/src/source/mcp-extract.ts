@@ -20,34 +20,44 @@ const KNOWN_MCP_KEYS = new Set([
   'type',
   'enabled',
   'disabled',
+  'variables',
   'options',
 ])
+
+const DATA_VARS = ['${CLAUDE_PLUGIN_DATA}', '${PLUGIN_DATA}']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function normalizeRootVarsDeep(
+function normalizePluginVarsDeep(
   value: unknown,
-  fromVars: string[],
-  toVar: string,
+  fromRootVars: string[],
+  fromDataVars: string[],
 ): unknown {
   if (typeof value === 'string') {
     let result = toPortableEnvSyntax(value)
-    for (const variable of fromVars) {
-      if (variable && variable !== toVar) {
-        result = result.split(variable).join(toVar)
+    for (const variable of fromRootVars) {
+      if (variable && variable !== '${PLUGIN_ROOT}') {
+        result = result.split(variable).join('${PLUGIN_ROOT}')
+      }
+    }
+    for (const variable of fromDataVars) {
+      if (variable && variable !== '${PLUGIN_DATA}') {
+        result = result.split(variable).join('${PLUGIN_DATA}')
       }
     }
     return result
   }
   if (Array.isArray(value)) {
-    return value.map((item) => normalizeRootVarsDeep(item, fromVars, toVar))
+    return value.map((item) =>
+      normalizePluginVarsDeep(item, fromRootVars, fromDataVars),
+    )
   }
   if (isRecord(value)) {
     const next: Record<string, unknown> = {}
     for (const [key, entry] of Object.entries(value)) {
-      next[key] = normalizeRootVarsDeep(entry, fromVars, toVar)
+      next[key] = normalizePluginVarsDeep(entry, fromRootVars, fromDataVars)
     }
     return next
   }
@@ -58,18 +68,19 @@ export function normalizeCanonicalMcpServer(
   raw: Record<string, unknown>,
   extraRootVars: string[] = [],
   sourcePlatform?: string,
+  extraDataVars: string[] = [],
 ): Record<string, unknown> {
-  const vars = [
+  const rootVars = [
     '${CLAUDE_PLUGIN_ROOT}',
     '${CURSOR_PLUGIN_ROOT}',
     '${PLUGIN_ROOT}',
     ...extraRootVars,
   ]
-  const normalized = normalizeRootVarsDeep(
-    raw,
-    vars,
-    '${PLUGIN_ROOT}',
-  ) as Record<string, unknown>
+  const dataVars = [...DATA_VARS, ...extraDataVars]
+  const normalized = normalizePluginVarsDeep(raw, rootVars, dataVars) as Record<
+    string,
+    unknown
+  >
   const out: Record<string, unknown> = {}
   const platformExtras: Record<string, unknown> = {}
 
@@ -111,6 +122,7 @@ export function readMcpEntriesFromDoc(
   doc: Record<string, unknown> | null,
   extraRootVars: string[] = [],
   sourcePlatform?: string,
+  extraDataVars: string[] = [],
 ): PluginMcpEntry[] {
   if (!doc) return []
   const rawServers = isRecord(doc.mcpServers)
@@ -123,7 +135,12 @@ export function readMcpEntriesFromDoc(
     if (id === '$schema' || !isRecord(value)) continue
     entries.push({
       id,
-      config: normalizeCanonicalMcpServer(value, extraRootVars, sourcePlatform),
+      config: normalizeCanonicalMcpServer(
+        value,
+        extraRootVars,
+        sourcePlatform,
+        extraDataVars,
+      ),
     })
   }
   return entries

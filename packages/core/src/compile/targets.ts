@@ -1,5 +1,6 @@
 import {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
+  CODEX_ALLOWED_MANIFEST_FIELDS,
   antigravityAdapter,
   claudeAdapter,
   codexAdapter,
@@ -9,25 +10,46 @@ import type { ExternalPluginSpec } from '@agentweave/protocol'
 import type { BuiltinTargetId } from '../config.js'
 import type { TargetCompileSpec } from '../types.js'
 
-export { ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS }
+export { ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS, CODEX_ALLOWED_MANIFEST_FIELDS }
 
 export function pluginRuntimeSpec(input: {
   supportsPluginData?: unknown
+  dataVariable?: unknown
+  agentFormat?: unknown
   hookToolAliases?: unknown
-}): Pick<ExternalPluginSpec, 'supportsPluginData' | 'hookToolAliases'> {
-  const { supportsPluginData, hookToolAliases } = input
+}): Pick<
+  ExternalPluginSpec,
+  'supportsPluginData' | 'dataVariable' | 'agentFormat' | 'hookToolAliases'
+> {
+  const { supportsPluginData, dataVariable, agentFormat, hookToolAliases } =
+    input
   if (
     supportsPluginData !== undefined &&
     typeof supportsPluginData !== 'boolean'
   ) {
     throw new Error('pluginSpec.supportsPluginData 必须是布尔值')
   }
+  if (
+    dataVariable !== undefined &&
+    (typeof dataVariable !== 'string' || !dataVariable.trim())
+  ) {
+    throw new Error('pluginSpec.dataVariable 必须是非空字符串')
+  }
+  if (
+    agentFormat !== undefined &&
+    agentFormat !== 'markdown' &&
+    agentFormat !== 'codex-toml'
+  ) {
+    throw new Error('pluginSpec.agentFormat 仅支持 markdown 或 codex-toml')
+  }
   const spec: Pick<
     ExternalPluginSpec,
-    'supportsPluginData' | 'hookToolAliases'
+    'supportsPluginData' | 'dataVariable' | 'agentFormat' | 'hookToolAliases'
   > = {}
   if (supportsPluginData !== undefined)
     spec.supportsPluginData = supportsPluginData
+  if (dataVariable !== undefined) spec.dataVariable = dataVariable.trim()
+  if (agentFormat !== undefined) spec.agentFormat = agentFormat
   if (hookToolAliases !== undefined) {
     if (
       !hookToolAliases ||
