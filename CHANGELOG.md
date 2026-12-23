@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.10.2...cli-v0.11.0) (2026-12-23)
+
+
+### Features
+
+* **adapters:** 对齐五大官方平台协议规范并支持 Pi 环境变量与 Codex 受管子智能体 ([feca9f2](https://github.com/bosens-China/AgentWeave/commit/feca9f2f575b8097955c2f9bcf572aa47f6134eb))
+* **cli:** 支持 Codex 子智能体受管同步、反向无损还原、Skill 撞名治理与三端步骤进度 ([de53416](https://github.com/bosens-China/AgentWeave/commit/de534161b65b5f722b070869ec3029898e2926f3))
+* **core:** 支持 Codex 1.1.0 协议与 TOML 子智能体编译、Claude 插件数据目录映射与 Hooks 别名逆还原 ([0bcb46a](https://github.com/bosens-China/AgentWeave/commit/0bcb46a37687b5837465fb2e9eb17e3143767137))
+* **protocol:** 新增统一进度事件、Skill 撞名冲突与 Codex 受管子智能体契约 ([07b8203](https://github.com/bosens-China/AgentWeave/commit/07b82038da5e7496398c4b600598fd9b93e5ba22))
+
 ## [0.10.2](https://github.com/bosens-China/AgentWeave/compare/cli-v0.10.1...cli-v0.10.2) (2026-12-17)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "@agentweave/install",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Lightweight standalone CLI to install pre-built AgentWeave plugin packages to global agent platforms",
   "author": "yliu",
   "license": "MIT",

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.5.1...core-v0.6.0) (2026-12-23)
+
+
+### Features
+
+* **core:** 支持 Codex 1.1.0 协议与 TOML 子智能体编译、Claude 插件数据目录映射与 Hooks 别名逆还原 ([0bcb46a](https://github.com/bosens-China/AgentWeave/commit/0bcb46a37687b5837465fb2e9eb17e3143767137))
+
 ## [0.5.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.5.0...core-v0.5.1) (2026-12-17)
 
 
