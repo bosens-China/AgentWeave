@@ -1,5 +1,5 @@
 import { lstat, readdir, readFile, rm, rmdir } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 const MANAGED_HEADER_PREFIX = '# managed-by: agentweave:'
 
@@ -42,6 +42,15 @@ export async function removeManagedCodexAgents(
 
   let entries: import('node:fs').Dirent[]
   try {
+    for (const dir of [dirname(agentsDir), agentsDir]) {
+      const info = await lstat(dir)
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        warnings.push(
+          `已跳过 Codex 子智能体清理，${dir} 是符号链接或不是普通目录`,
+        )
+        return { found: false, paths, warnings, removedItems }
+      }
+    }
     entries = await readdir(agentsDir, { withFileTypes: true })
   } catch (error) {
     const code =

@@ -34,6 +34,7 @@ function isCoreMultiPlatformSource(
   if (AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file)))
     return true
   return Object.keys(files).some((path) => {
+    if (/^agents\/[^/]+\.md$/u.test(path)) return true
     if (path.startsWith('rules/') || path === 'hooks.json') return true
     const top = path.split('/')[0]
     if (privateDir && path.includes('/') && top === privateDir) return true

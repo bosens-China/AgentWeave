@@ -1,4 +1,5 @@
 import type { BuildInstallStep } from '@agentweave/protocol'
+import type { BigIntStats } from 'node:fs'
 import {
   chmod,
   lstat,
@@ -9,12 +10,20 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { join } from 'node:path'
-import { resolveSafeHomePath, resolveSafeSubpath } from './detect.js'
+import {
+  resolveBuiltinTargetRoot,
+  resolveSafeHomePath,
+  resolveSafeSubpath,
+} from './detect.js'
 import { assertDestinationNotSymlink } from './snapshot.js'
 
 type CopyFilesStep = Extract<BuildInstallStep, { type: 'copy-files' }>
 
 const AGENTWEAVE_MARKER_PREFIX = '# managed-by: agentweave:'
+
+function fileIdentity(info: BigIntStats): string {
+  return [info.dev, info.ino].join(':')
+}
 
 function validateManagedMarker(
   rawMarker: string | undefined,
@@ -85,6 +94,8 @@ export async function executeCopyFilesStep(options: {
   )
   const marker = validateManagedMarker(step.managedMarker, pluginName)
 
+  const codexAgents =
+    destDir === join(await resolveBuiltinTargetRoot('codex', home), 'agents')
   const srcDirInfo = await lstat(srcDir)
   if (srcDirInfo.isSymbolicLink()) {
     throw new Error(`构建产物包含符号链接，出于安全原因拒绝安装：${srcDir}`)
@@ -119,6 +130,7 @@ export async function executeCopyFilesStep(options: {
       // Single-level regular files only; ignore nested subdirectories.
       continue
     }
+    if (codexAgents && !entry.name.endsWith('.toml')) continue
     const content = await readFile(srcFile)
     const mode = (info.mode & 0o111) !== 0 ? info.mode & 0o777 : undefined
     sourceFiles.push({ name: entry.name, content, mode })
@@ -128,6 +140,8 @@ export async function executeCopyFilesStep(options: {
   const warnings: string[] = []
   let filesWritten = 0
   const expectedNames = new Set(sourceFiles.map((file) => file.name))
+  // A case-only update may keep the old spelling in readdir on this volume.
+  const retainedFiles = new Set<string>()
 
   for (const file of sourceFiles) {
     const destFile = resolveSafeSubpath(
@@ -135,7 +149,7 @@ export async function executeCopyFilesStep(options: {
       file.name,
       'copy-files.destination',
     )
-    const existingInfo = await lstat(destFile).catch(
+    const existingInfo = await lstat(destFile, { bigint: true }).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return null
         throw error
@@ -149,6 +163,7 @@ export async function executeCopyFilesStep(options: {
       if (!existingInfo.isFile()) {
         throw new Error(`目标路径已存在且不是普通文件，无法写入：${destFile}`)
       }
+      retainedFiles.add(fileIdentity(existingInfo))
       const existingBytes = await readFile(destFile)
       if (
         marker &&
@@ -161,7 +176,7 @@ export async function executeCopyFilesStep(options: {
       }
       const modeSame =
         process.platform === 'win32' ||
-        (existingInfo.mode & 0o111) === ((file.mode ?? 0) & 0o111)
+        (Number(existingInfo.mode) & 0o111) === ((file.mode ?? 0) & 0o111)
       paths.push(destFile)
       if (dryRun) {
         filesWritten += 1
@@ -194,9 +209,13 @@ export async function executeCopyFilesStep(options: {
       a.name.localeCompare(b.name),
     )) {
       if (expectedNames.has(entry.name)) continue
+      if (codexAgents && !entry.name.endsWith('.toml')) continue
       const candidatePath = join(destDir, entry.name)
-      const info = await lstat(candidatePath).catch(() => null)
+      const info = await lstat(candidatePath, { bigint: true }).catch(
+        () => null,
+      )
       if (!info || info.isSymbolicLink() || !info.isFile()) continue
+      if (retainedFiles.has(fileIdentity(info))) continue
       let raw: string
       try {
         raw = await readFile(candidatePath, 'utf8')

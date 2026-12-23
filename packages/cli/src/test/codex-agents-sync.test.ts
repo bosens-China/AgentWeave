@@ -297,6 +297,41 @@ describe('Codex .toml subagents managed sync', () => {
     expect(await readFile(userCustomPath, 'utf8')).toBe('name = "my-custom"\n')
   })
 
+  it('updates managed agents from portable Markdown even with an Agent Plugins schema', async () => {
+    const plugin = pluginFromFiles(
+      {
+        'plugin.json': encodeJson({
+          name: 'schema-kit',
+          $schema: 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+        }),
+        'agents/review.md': b64(
+          '---\nname: review\ndescription: Review\n---\nInspect changes.',
+        ),
+      },
+      {},
+      'portable',
+      true,
+    )!
+    await service.run('save-resource', { resource: plugin })
+    const dir = join(home, '.codex/agents')
+    const path = join(dir, 'review.toml')
+    await mkdir(dir, { recursive: true })
+    await writeFile(
+      path,
+      codexAgentManagedHeader('schema-kit') + '\nname = "old"\n',
+    )
+    const scope = { targetId: 'codex', kinds: ['plugin'] as ['plugin'] }
+    const plan = await service.run('preview-sync', scope)
+    expect(plan.changes).toContainEqual(
+      expect.objectContaining({ path, action: 'overwrite' }),
+    )
+    await service.run('apply-sync', { ...scope, revision: plan.revision })
+    expect(await readFile(path, 'utf8')).toContain(
+      'developer_instructions = "Inspect changes."',
+    )
+    expect((await service.run('preview-sync', scope)).changes).toEqual([])
+  })
+
   it('compiles portable agents/*.md end-to-end into managed Codex $CODEX_HOME/agents/*.toml and cleans up on removal', async () => {
     const portable = pluginFromFiles(
       {

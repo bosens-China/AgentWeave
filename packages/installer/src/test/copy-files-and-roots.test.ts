@@ -12,6 +12,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { resolveBuiltinTargetRoot, resolveSafeHomePath } from '../detect.js'
+import { executeCopyFilesStep } from '../copy-files-step.js'
 import { installFromBuildManifest } from '../execute.js'
 import { executeNativeCliStep } from '../native-install.js'
 import { uninstallPlugin } from '../uninstall.js'
@@ -99,6 +100,105 @@ describe('@agentweave/install copy-files step, {{codexRoot}}/{{piRoot}}, and Cod
       else process.env.PI_CODING_AGENT_DIR = prevPi
     }
   })
+
+  it('skips linked Codex agent directories during uninstall and upgrade without agents', async () => {
+    const base = await makeTempDir()
+    const home = join(base, 'home')
+    const external = join(base, 'shared')
+    const file = join(external, 'review.toml')
+    await mkdir(join(home, '.codex'), { recursive: true })
+    await mkdir(external)
+    const raw = '# managed-by: agentweave:demo\nname = "review"\n'
+    await writeFile(file, raw)
+    await symlink(
+      external,
+      join(home, '.codex/agents'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    )
+    const options = { home, pluginName: 'demo', targets: ['codex'] }
+    for (const dryRun of [true, false]) {
+      const result = await uninstallPlugin({ ...options, dryRun })
+      expect(result.results[0].paths).toEqual([])
+      expect(result.results[0].warnings.join(' ')).toContain('符号链接')
+      expect(await readFile(file, 'utf8')).toBe(raw)
+    }
+    const buildDir = join(base, 'dist')
+    await mkdir(join(buildDir, 'codex'), { recursive: true })
+    const manifest: BuildManifest = {
+      version: 2,
+      pluginName: 'demo',
+      sourceDir: 'agentweave',
+      outDir: 'dist',
+      targets: [
+        {
+          targetId: 'codex',
+          dir: 'codex',
+          files: 0,
+          warnings: [],
+          install: {
+            targetName: 'Codex',
+            supported: true,
+            method: 'partial',
+            steps: [],
+          },
+        },
+      ],
+    }
+    await installFromBuildManifest({
+      home,
+      manifest,
+      buildDir,
+      targets: ['codex'],
+    })
+    expect(await readFile(file, 'utf8')).toBe(raw)
+  })
+
+  it.each(['review.toml.bak', 'Review.toml'])(
+    'preserves backups and handles case-only upgrades from %s',
+    async (oldName) => {
+      const base = await makeTempDir()
+      const home = join(base, 'home')
+      const dest = join(home, '.codex/agents')
+      const builtDir = join(base, 'dist')
+      const marker = '# managed-by: agentweave:demo'
+      await mkdir(dest, { recursive: true })
+      await mkdir(join(builtDir, 'codex-agents'), { recursive: true })
+      const old = join(dest, oldName)
+      const current = join(dest, 'review.toml')
+      await writeFile(old, marker + '\nname = "old"\n')
+      await writeFile(
+        join(builtDir, 'codex-agents/review.toml'),
+        marker + '\nname = "new"\n',
+      )
+      const alias = await stat(current).then(
+        () => true,
+        () => false,
+      )
+      const options = {
+        home,
+        builtDir,
+        pluginName: 'demo',
+        step: {
+          type: 'copy-files' as const,
+          from: 'codex-agents',
+          to: '{{codexRoot}}/agents',
+          managedMarker: marker,
+        },
+      }
+      const preview = await executeCopyFilesStep({ ...options, dryRun: true })
+      const actual = await executeCopyFilesStep({ ...options, dryRun: false })
+      expect(await readFile(current, 'utf8')).toContain('"new"')
+      expect(actual.paths).toEqual(preview.paths)
+      if (oldName.endsWith('.bak')) {
+        expect(actual.paths).not.toContain(old)
+        expect(await readFile(old, 'utf8')).toContain('"old"')
+      } else if (alias) {
+        expect(actual.paths).toEqual([current])
+      } else {
+        await expect(stat(old)).rejects.toMatchObject({ code: 'ENOENT' })
+      }
+    },
+  )
 
   it('copies single-level regular files safely, respects managedMarker, protects user files, cleans stale managed files on upgrade, and supports dryRun', async () => {
     const dir = await makeTempDir('aw-copy-files-')
