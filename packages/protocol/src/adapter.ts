@@ -29,6 +29,7 @@ export type ExternalMcpVariant =
   | 'cursor'
   | 'antigravity'
   | 'opencode'
+  | 'pi'
 
 export type PluginSupport = 'full' | 'partial' | 'none'
 
@@ -42,6 +43,8 @@ export type ExternalPluginHooksFormat =
   | 'antigravity'
   | 'portable'
 
+export type ExternalPluginAgentFormat = 'markdown' | 'codex-toml'
+
 export type ExternalPluginSpec = {
   installDir: string
   manifestPath?: string
@@ -50,9 +53,13 @@ export type ExternalPluginSpec = {
   mcpSchema?: string
   mcpVariant?: ExternalMcpVariant
   rootVariable?: string
-  /** Host supplies `${PLUGIN_DATA}` at runtime. */
+  /** Target-native variable name for `${PLUGIN_DATA}` (defaults to `${PLUGIN_DATA}` when `supportsPluginData` is true). */
+  dataVariable?: string
+  /** Host supplies `${PLUGIN_DATA}` (or `dataVariable`) at runtime. */
   supportsPluginData?: boolean
   supportsAgents?: boolean
+  /** Output format for compiled agents (`markdown` by default; `codex-toml` emits managed `.toml` files). */
+  agentFormat?: ExternalPluginAgentFormat
   rulesFormat?: ExternalPluginRulesFormat
   hooksFormat?: ExternalPluginHooksFormat
   hooksPath?: string

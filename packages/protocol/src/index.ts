@@ -1,4 +1,5 @@
 import type { McpTransport } from './mcp.js'
+import type { SkillShadowConflict } from './progress.js'
 import type {
   ExternalAdapterConfig,
   ExternalAdapterDiagnostic,
@@ -12,6 +13,7 @@ export * from './adapter.js'
 export * from './build-manifest.js'
 export * from './composition.js'
 export * from './instruction-block.js'
+export * from './progress.js'
 
 export type ResourceKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
 export type NewResource = { id: string; tags?: string[] } & (
@@ -221,6 +223,7 @@ export type SyncPlan = {
   notices?: SyncNotice[]
   changes: SyncChange[]
   warnings: string[]
+  skillConflicts?: SkillShadowConflict[]
   affectedTargets: string[]
   sharedSkills?: Record<string, string>
   tracking?: boolean

@@ -1,4 +1,5 @@
 import type { ExternalAdapterConfig } from './adapter.js'
+import type { OperationProgressEvent } from './progress.js'
 import type {
   BundlePlan,
   BundleRequest,
@@ -260,4 +261,5 @@ export type SocketRequest = {
 export type SocketResponse =
   | { id: string; result: unknown }
   | { id: string; error: string }
+  | { id: string; event: 'progress'; progress: OperationProgressEvent }
   | { event: 'workspace-changed' }

@@ -46,6 +46,12 @@ export {
 } from './node-tree-sync.js'
 export { uninstallNativeCliPlugin } from './node-native-uninstall.js'
 export {
+  codexAgentManagedHeader,
+  isCodexAgentManagedByPlugin,
+  parseCodexAgentOwner,
+  removeManagedCodexAgents,
+} from './node-codex-agents.js'
+export {
   MAX_TAR_GZ_BYTES,
   MAX_TAR_GZ_FILES,
   TAR_BLOCK_SIZE,

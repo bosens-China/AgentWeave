@@ -8,6 +8,7 @@ export const SUPPORTED_INSTALL_API_VERSIONS = [1] as const
 export const SUPPORTED_INSTALL_STEP_TYPES = [
   'native-cli',
   'copy-dir',
+  'copy-files',
   'copy-skills',
   'merge-json',
   'register-json-array',
@@ -30,6 +31,15 @@ export type BuildInstallStep =
       from?: string
       /** Global destination path (supports `~/`, `{{antigravityRoot}}`, `{{pluginName}}`). */
       to: string
+    }
+  | {
+      type: 'copy-files'
+      /** Relative directory inside the built target folder containing individual files to install safely without wiping sibling user files. */
+      from: string
+      /** Global destination directory (supports `~/`, `{{codexRoot}}`, `{{antigravityRoot}}`, `{{pluginName}}`). */
+      to: string
+      /** Optional managed header prefix (e.g. `# managed-by: agentweave:<pluginName>`) used to protect user-authored sibling files and clean stale files on upgrade. */
+      managedMarker?: string
     }
   | {
       type: 'copy-skills'
