@@ -1,3 +1,4 @@
+import { resolveEnvRoot } from '@agentweave/protocol/node'
 import { lstat, readFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { isRecord } from './json.js'
@@ -9,7 +10,7 @@ export async function piRegistration(
   plugin: string,
   destination: string,
 ) {
-  const root = join(home, '.pi/agent')
+  const root = resolveEnvRoot(home, 'PI_CODING_AGENT_DIR', '.pi/agent')
   const result: unknown[] = []
   let found = false
   let replaced = false

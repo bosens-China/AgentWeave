@@ -1,20 +1,27 @@
 import { InstallFailed, logInstallSummary } from './install-outcome.js'
 import type {
   BuildInstallMethod,
-  BuildTargetSummary,
+  OperationProgressReporter,
 } from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { stdin as defaultStdin, stdout as defaultStdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
-import { detectInstalledTarget } from './detect.js'
+import {
+  collectDetectedTargets,
+  promptForInstallTargets,
+} from './cli-targets.js'
+import { runCleanupCli } from './cleanup-cli.js'
 import {
   installFromBuildManifest,
   type InstallFromManifestResult,
 } from './execute.js'
+import {
+  createTerminalProgressReporter,
+  type TerminalProgressStream,
+} from './progress.js'
 import { acquireInstallSource, loadBuildArtifacts } from './source.js'
-import { runCleanupCli } from './cleanup-cli.js'
 import { runUninstallCli } from './uninstall-cli.js'
 
 export { runCleanupCli, runUninstallCli }
@@ -65,6 +72,9 @@ export type RunInstallerCliOptions = {
   prompt?: (question: string) => Promise<string>
   log?: (line: string) => void
   fetchImpl?: typeof fetch
+  progressStream?: TerminalProgressStream
+  progressTty?: boolean
+  onProgress?: OperationProgressReporter
 }
 
 export function parseTargetArgs(raw?: string[]): string[] {
@@ -112,6 +122,15 @@ export async function runInstallerCli(
     return null
   }
 
+  if (positionals[0] === 'uninstall') {
+    await runUninstallCli(options)
+    return null
+  }
+  if (positionals[0] === 'cleanup') {
+    await runCleanupCli(options)
+    return null
+  }
+
   const ask =
     options.prompt ??
     (async (question: string) => {
@@ -126,29 +145,31 @@ export async function runInstallerCli(
       }
     })
 
-  if (positionals[0] === 'uninstall') {
-    await runUninstallCli(options)
-    return null
-  }
-  if (positionals[0] === 'cleanup') {
-    await runCleanupCli(options)
-    return null
-  }
-
-  const sourceArg = positionals[0]
-  const acquired = await acquireInstallSource({
-    source: sourceArg,
-    cwd,
-    ref: values.ref,
-    release: values.release,
-    asset: values.asset,
-    interactive: interactive && !values.json,
-    prompt: ask,
-    log,
-    fetchImpl: options.fetchImpl,
+  const progress = createTerminalProgressReporter({
+    stream: options.progressStream,
+    tty: options.progressTty,
+    json: Boolean(values.json),
   })
+  const report: OperationProgressReporter = (event) => {
+    progress.report(event)
+    options.onProgress?.(event)
+  }
 
+  let acquired: Awaited<ReturnType<typeof acquireInstallSource>> | null = null
   try {
+    acquired = await acquireInstallSource({
+      source: positionals[0],
+      cwd,
+      ref: values.ref,
+      release: values.release,
+      asset: values.asset,
+      interactive: interactive && !values.json,
+      prompt: ask,
+      log,
+      fetchImpl: options.fetchImpl,
+      onProgress: report,
+    })
+
     const { buildDir, manifest } = await loadBuildArtifacts(
       acquired.root,
       values.dir,
@@ -166,48 +187,19 @@ export async function runInstallerCli(
       throw new Error('按指定的插件筛选后没有可安装的构建产物')
     }
 
-    // Deduplicate targets across selected plugins and aggregate support/detection
-    const targetInfoById = new Map<
-      string,
-      {
-        summary: BuildTargetSummary
-        detected: boolean
-        supported: boolean
-        targetName: string
-        method: BuildInstallMethod
-      }
-    >()
-    for (const entry of scopedTargets) {
-      const plan = entry.install
-      const supported = Boolean(plan?.supported)
-      const existing = targetInfoById.get(entry.targetId)
-      if (!existing) {
-        const detected = await detectInstalledTarget(entry.targetId, plan, home)
-        targetInfoById.set(entry.targetId, {
-          summary: entry,
-          detected,
-          supported,
-          targetName: plan?.targetName ?? entry.targetId,
-          method: plan?.method ?? 'unsupported',
-        })
-        continue
-      }
-      const detected =
-        existing.detected ||
-        (await detectInstalledTarget(entry.targetId, plan, home))
-      if (!existing.supported && supported) {
-        targetInfoById.set(entry.targetId, {
-          summary: entry,
-          detected,
-          supported: true,
-          targetName: plan?.targetName ?? existing.targetName,
-          method: plan?.method ?? existing.method,
-        })
-      } else if (detected !== existing.detected) {
-        existing.detected = detected
-      }
-    }
-    const targetList = [...targetInfoById.values()]
+    const detectStartedAt = Date.now()
+    report({
+      phase: 'detect',
+      status: 'start',
+      message: '正在检测本机已安装平台',
+    })
+    const targetList = await collectDetectedTargets(scopedTargets, home)
+    report({
+      phase: 'detect',
+      status: 'success',
+      message: `已检测 ${targetList.length} 个平台`,
+      durationMs: Date.now() - detectStartedAt,
+    })
 
     const explicitTargets = parseTargetArgs(values.target)
     let chosenTargets: string[]
@@ -229,61 +221,25 @@ export async function runInstallerCli(
           `非交互环境下请使用 --target <平台> 或 --all 指定安装目标（可选：${targetList.map((item) => item.summary.targetId).join('、')}）`,
         )
       }
-      const pluginLabel = manifest.plugins?.length
-        ? manifest.plugins.join('、')
-        : `${manifest.pluginName}${manifest.pluginVersion ? ` v${manifest.pluginVersion}` : ''}`
-      log(`构建产物：${pluginLabel}`)
-      log('可选目标平台：')
-      targetList.forEach((item, index) => {
-        const status = item.detected ? '已检测' : '未检测到'
-        const supportHint = item.supported
-          ? METHOD_LABEL[item.method]
-          : '不支持自动安装'
-        log(
-          `  ${index + 1}. ${item.targetName} (${item.summary.targetId})  [${status} · ${supportHint}]`,
-        )
+      progress.stop()
+      const selected = await promptForInstallTargets({
+        manifest,
+        targetList,
+        methodLabel: METHOD_LABEL,
+        log,
+        ask,
       })
-      const answer = await ask(
-        '输入要安装的平台序号或 ID（逗号分隔如 1,3，输入 all 选全部已检测，回车取消）：',
-      )
-      if (!answer) {
-        log('已取消安装。')
-        return null
-      }
-      if (/^all$/i.test(answer)) {
-        chosenTargets = targetList
-          .filter((item) => item.detected && item.supported)
-          .map((item) => item.summary.targetId)
-        if (!chosenTargets.length) {
-          chosenTargets = targetList
-            .filter((item) => item.supported)
-            .map((item) => item.summary.targetId)
-        }
-      } else {
-        const tokens = [...new Set(answer.split(/[,，\s]+/u).filter(Boolean))]
-        chosenTargets = [
-          ...new Set(
-            tokens.map((token) => {
-              const num = Number(token)
-              if (
-                Number.isInteger(num) &&
-                num >= 1 &&
-                num <= targetList.length
-              ) {
-                return targetList[num - 1].summary.targetId
-              }
-              const byId = targetList.find(
-                (item) => item.summary.targetId === token,
-              )
-              if (byId) return byId.summary.targetId
-              throw new Error(`无效的目标选项：${token}`)
-            }),
-          ),
-        ]
-      }
+      if (!selected) return null
+      chosenTargets = selected
     }
 
     const dryRun = values['dry-run'] === true
+    const planStartedAt = Date.now()
+    report({
+      phase: 'plan',
+      status: 'start',
+      message: '正在规划安装步骤',
+    })
     const preview = await installFromBuildManifest({
       buildDir,
       manifest,
@@ -293,8 +249,15 @@ export async function runInstallerCli(
       dryRun: true,
       collectFailures: true,
     })
+    report({
+      phase: 'plan',
+      status: 'success',
+      message: `已生成安装计划（${preview.results.length} 项）`,
+      durationMs: Date.now() - planStartedAt,
+    })
 
     if (dryRun || !preview.results.length) {
+      progress.stop()
       if (values.json) {
         log(JSON.stringify(preview, null, 2))
       } else {
@@ -310,6 +273,7 @@ export async function runInstallerCli(
           '非交互环境执行写入请传入 --yes（或使用 --dry-run 仅预览）',
         )
       }
+      progress.stop()
       for (const item of preview.results) {
         log(
           `  → ${item.targetName} (${item.pluginName} · ${METHOD_LABEL[item.method]})：${item.paths.join(', ')}`,
@@ -346,10 +310,12 @@ export async function runInstallerCli(
       home,
       dryRun: false,
       collectFailures: true,
+      onProgress: report,
     })
 
     if (preview.failures)
       applied.failures = [...preview.failures, ...(applied.failures ?? [])]
+    progress.stop()
     if (values.json) {
       log(JSON.stringify(applied, null, 2))
     } else {
@@ -363,6 +329,7 @@ export async function runInstallerCli(
     if (applied.failures) throw new InstallFailed(applied)
     return applied
   } finally {
-    await acquired.cleanup()
+    progress.stop()
+    if (acquired) await acquired.cleanup()
   }
 }

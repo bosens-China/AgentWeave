@@ -1,3 +1,4 @@
+import type { OperationProgressReporter } from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { stdin as defaultStdin, stdout as defaultStdout } from 'node:process'
@@ -8,6 +9,7 @@ import {
   parseTargetArgs,
   type RunInstallerCliOptions,
 } from './cli.js'
+import { createTerminalProgressReporter } from './progress.js'
 import {
   inspectInstalledPluginTargets,
   uninstallPlugin,
@@ -69,152 +71,180 @@ export async function runUninstallCli(
       }
     })
 
-  const explicitTargets = parseTargetArgs(values.target)
-  const inspected = await inspectInstalledPluginTargets({
-    pluginName,
-    targets: explicitTargets.length ? explicitTargets : undefined,
-    home,
+  const progress = createTerminalProgressReporter({
+    stream: options.progressStream,
+    tty: options.progressTty,
+    json: Boolean(values.json),
   })
-  const detectedMatches = inspected.filter((item) => item.found)
+  const report: OperationProgressReporter = (event) => {
+    progress.report(event)
+    options.onProgress?.(event)
+  }
 
-  let chosenTargets: string[]
-  if (explicitTargets.length) {
-    chosenTargets = explicitTargets
-  } else if (values.all) {
-    chosenTargets = detectedMatches.map((item) => item.targetId)
-  } else {
-    if (!interactive || values.json) {
-      throw new Error(
-        `非交互环境下请使用 --target <平台> 或 --all 指定卸载平台${detectedMatches.length ? `（已检测到：${detectedMatches.map((item) => item.targetId).join('、')}）` : ''}`,
-      )
-    }
-    if (!detectedMatches.length) {
-      log(`未在任何支持的平台上检测到插件「${pluginName}」。`)
-      return { pluginName, dryRun: values['dry-run'] === true, results: [] }
-    }
-    log(`检测到已安装插件「${pluginName}」的平台：`)
-    detectedMatches.forEach((item, index) => {
-      log(
-        `  ${index + 1}. ${item.targetName} (${item.targetId})  [${item.removedItems.join(' + ')}]`,
-      )
+  try {
+    const explicitTargets = parseTargetArgs(values.target)
+    const inspected = await inspectInstalledPluginTargets({
+      pluginName,
+      targets: explicitTargets.length ? explicitTargets : undefined,
+      home,
+      onProgress: report,
     })
-    const answer = await ask(
-      '输入要卸载的平台序号或 ID（逗号分隔如 1,2，输入 all 选全部，回车取消）：',
-    )
-    if (!answer) {
-      log('已取消卸载。')
-      return null
-    }
-    if (/^all$/i.test(answer)) {
+    const detectedMatches = inspected.filter((item) => item.found)
+
+    let chosenTargets: string[]
+    if (explicitTargets.length) {
+      chosenTargets = explicitTargets
+    } else if (values.all) {
       chosenTargets = detectedMatches.map((item) => item.targetId)
     } else {
-      const tokens = [...new Set(answer.split(/[,，\s]+/u).filter(Boolean))]
-      chosenTargets = [
-        ...new Set(
-          tokens.map((token) => {
-            const num = Number(token)
-            if (
-              Number.isInteger(num) &&
-              num >= 1 &&
-              num <= detectedMatches.length
-            ) {
-              return detectedMatches[num - 1].targetId
-            }
-            const byId = detectedMatches.find((item) => item.targetId === token)
-            if (byId) return byId.targetId
-            throw new Error(`无效的目标选项：${token}`)
-          }),
-        ),
-      ]
+      if (!interactive || values.json) {
+        throw new Error(
+          `非交互环境下请使用 --target <平台> 或 --all 指定卸载平台${detectedMatches.length ? `（已检测到：${detectedMatches.map((item) => item.targetId).join('、')}）` : ''}`,
+        )
+      }
+      if (!detectedMatches.length) {
+        progress.stop()
+        log(`未在任何支持的平台上检测到插件「${pluginName}」。`)
+        return { pluginName, dryRun: values['dry-run'] === true, results: [] }
+      }
+      progress.stop()
+      log(`检测到已安装插件「${pluginName}」的平台：`)
+      detectedMatches.forEach((item, index) => {
+        log(
+          `  ${index + 1}. ${item.targetName} (${item.targetId})  [${item.removedItems.join(' + ')}]`,
+        )
+      })
+      const answer = await ask(
+        '输入要卸载的平台序号或 ID（逗号分隔如 1,2，输入 all 选全部，回车取消）：',
+      )
+      if (!answer) {
+        log('已取消卸载。')
+        return null
+      }
+      if (/^all$/i.test(answer)) {
+        chosenTargets = detectedMatches.map((item) => item.targetId)
+      } else {
+        const tokens = [...new Set(answer.split(/[,，\s]+/u).filter(Boolean))]
+        chosenTargets = [
+          ...new Set(
+            tokens.map((token) => {
+              const num = Number(token)
+              if (
+                Number.isInteger(num) &&
+                num >= 1 &&
+                num <= detectedMatches.length
+              ) {
+                return detectedMatches[num - 1].targetId
+              }
+              const byId = detectedMatches.find(
+                (item) => item.targetId === token,
+              )
+              if (byId) return byId.targetId
+              throw new Error(`无效的目标选项：${token}`)
+            }),
+          ),
+        ]
+      }
     }
-  }
 
-  const dryRun = values['dry-run'] === true
-  if (!chosenTargets.length) {
-    const empty: UninstallPluginResult = { pluginName, dryRun, results: [] }
-    if (values.json) {
-      log(JSON.stringify(empty, null, 2))
-    } else {
-      log(`未在任何支持的平台上检测到插件「${pluginName}」。`)
+    const dryRun = values['dry-run'] === true
+    if (!chosenTargets.length) {
+      const empty: UninstallPluginResult = { pluginName, dryRun, results: [] }
+      progress.stop()
+      if (values.json) {
+        log(JSON.stringify(empty, null, 2))
+      } else {
+        log(`未在任何支持的平台上检测到插件「${pluginName}」。`)
+      }
+      return empty
     }
-    return empty
-  }
 
-  const preview = await uninstallPlugin({
-    pluginName,
-    targets: chosenTargets,
-    home,
-    dryRun: true,
-  })
+    const preview = await uninstallPlugin({
+      pluginName,
+      targets: chosenTargets,
+      home,
+      dryRun: true,
+      ...(dryRun && { onProgress: report }),
+    })
 
-  if (dryRun) {
+    if (dryRun) {
+      progress.stop()
+      if (values.json) {
+        log(JSON.stringify(preview, null, 2))
+      } else {
+        log('卸载预览（未修改文件）：')
+        for (const item of preview.results) {
+          if (!item.found) {
+            log(
+              `  - ${item.targetName} (${item.targetId})：未检测到 ${pluginName}`,
+            )
+          } else {
+            log(
+              `  - ${item.targetName} (${item.targetId})：${item.removedItems.join(' + ')} → ${item.paths.join(', ')}`,
+            )
+          }
+          for (const w of item.warnings) log(`    提示  ${w}`)
+        }
+      }
+      return preview
+    }
+
+    if (!values.yes) {
+      if (!interactive || values.json) {
+        throw new Error(
+          '非交互环境执行卸载请传入 --yes（或使用 --dry-run 仅预览）',
+        )
+      }
+      const actionable = preview.results.filter((item) => item.found)
+      if (!actionable.length) {
+        progress.stop()
+        log(`所选平台上未检测到插件「${pluginName}」。`)
+        return preview
+      }
+      progress.stop()
+      for (const item of actionable) {
+        log(
+          `  × ${item.targetName} (${item.targetId})：${item.removedItems.join(' + ')} → ${item.paths.join(', ')}`,
+        )
+        for (const w of item.warnings) log(`    提示  ${w}`)
+      }
+      const ok = await ask(
+        `确认从以上 ${actionable.length} 个平台卸载「${pluginName}」？[y/N] `,
+      )
+      if (!/^y(es)?$/i.test(ok)) {
+        log('已取消卸载。')
+        return null
+      }
+    }
+
+    const applied = await uninstallPlugin({
+      pluginName,
+      targets: chosenTargets,
+      home,
+      dryRun: false,
+      onProgress: report,
+    })
+
+    progress.stop()
     if (values.json) {
-      log(JSON.stringify(preview, null, 2))
+      log(JSON.stringify(applied, null, 2))
     } else {
-      log('卸载预览（未修改文件）：')
-      for (const item of preview.results) {
+      log(`已完成卸载（${applied.pluginName}）：`)
+      for (const item of applied.results) {
         if (!item.found) {
           log(
             `  - ${item.targetName} (${item.targetId})：未检测到 ${pluginName}`,
           )
         } else {
           log(
-            `  - ${item.targetName} (${item.targetId})：${item.removedItems.join(' + ')} → ${item.paths.join(', ')}`,
+            `  ✓ ${item.targetName} (${item.targetId})：已清理 ${item.removedItems.join(' + ')}`,
           )
         }
         for (const w of item.warnings) log(`    提示  ${w}`)
       }
     }
-    return preview
+    return applied
+  } finally {
+    progress.stop()
   }
-
-  if (!values.yes) {
-    if (!interactive || values.json) {
-      throw new Error(
-        '非交互环境执行卸载请传入 --yes（或使用 --dry-run 仅预览）',
-      )
-    }
-    const actionable = preview.results.filter((item) => item.found)
-    if (!actionable.length) {
-      log(`所选平台上未检测到插件「${pluginName}」。`)
-      return preview
-    }
-    for (const item of actionable) {
-      log(
-        `  × ${item.targetName} (${item.targetId})：${item.removedItems.join(' + ')} → ${item.paths.join(', ')}`,
-      )
-      for (const w of item.warnings) log(`    提示  ${w}`)
-    }
-    const ok = await ask(
-      `确认从以上 ${actionable.length} 个平台卸载「${pluginName}」？[y/N] `,
-    )
-    if (!/^y(es)?$/i.test(ok)) {
-      log('已取消卸载。')
-      return null
-    }
-  }
-
-  const applied = await uninstallPlugin({
-    pluginName,
-    targets: chosenTargets,
-    home,
-    dryRun: false,
-  })
-
-  if (values.json) {
-    log(JSON.stringify(applied, null, 2))
-  } else {
-    log(`已完成卸载（${applied.pluginName}）：`)
-    for (const item of applied.results) {
-      if (!item.found) {
-        log(`  - ${item.targetName} (${item.targetId})：未检测到 ${pluginName}`)
-      } else {
-        log(
-          `  ✓ ${item.targetName} (${item.targetId})：已清理 ${item.removedItems.join(' + ')}`,
-        )
-      }
-      for (const w of item.warnings) log(`    提示  ${w}`)
-    }
-  }
-  return applied
 }

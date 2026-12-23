@@ -88,6 +88,14 @@ export async function resolveTargetInstructionPath(
       label,
     )
   }
+  if (targetId === 'pi' && rawPath.startsWith('~/.pi/agent/')) {
+    const piRoot = resolveEnvRoot(home, 'PI_CODING_AGENT_DIR', '.pi/agent')
+    return resolveSafeWithinRoot(
+      piRoot,
+      rawPath.slice('~/.pi/agent/'.length),
+      label,
+    )
+  }
   return resolveSafeHomePath(home, rawPath, pluginName, label)
 }
 

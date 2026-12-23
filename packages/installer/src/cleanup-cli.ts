@@ -2,13 +2,21 @@ import {
   applyPluginCleanup,
   inspectPluginCleanup,
 } from '@agentweave/protocol/node'
-import type { PluginCleanupResult } from '@agentweave/protocol'
+import type {
+  OperationProgressReporter,
+  PluginCleanupResult,
+} from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { stdin as defaultStdin, stdout as defaultStdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs } from 'node:util'
-import { CLI_HELP, parseTargetArgs, type RunInstallerCliOptions } from './cli.js'
+import {
+  CLI_HELP,
+  parseTargetArgs,
+  type RunInstallerCliOptions,
+} from './cli.js'
+import { createTerminalProgressReporter } from './progress.js'
 
 const REASON_LABEL: Record<string, string> = {
   'pi-old-package': 'Pi 旧版本摘要目录',
@@ -57,86 +65,149 @@ export async function runCleanupCli(
   const plugins = parseTargetArgs(values.plugin)
   const dryRun = values['dry-run'] === true
 
-  const preview = await inspectPluginCleanup({
-    home,
-    ...(targetIds.length ? { targetIds } : {}),
-    ...(plugins.length ? { plugins } : {}),
+  const progress = createTerminalProgressReporter({
+    stream: options.progressStream,
+    tty: options.progressTty,
+    json: Boolean(values.json),
   })
+  const report: OperationProgressReporter = (event) => {
+    progress.report(event)
+    options.onProgress?.(event)
+  }
 
-  if (dryRun || !preview.items.length) {
-    if (values.json) {
-      log(JSON.stringify(preview, null, 2))
-    } else {
-      for (const w of preview.warnings ?? []) log(`提示  ${w}`)
-      if (!preview.items.length) {
-        log('没有需要清理的已核实插件残留。')
+  try {
+    const inspectStartedAt = Date.now()
+    report({
+      phase: 'cleanup',
+      status: 'start',
+      message: '正在扫描已核实插件残留',
+    })
+    let preview: PluginCleanupResult
+    try {
+      preview = await inspectPluginCleanup({
+        home,
+        ...(targetIds.length ? { targetIds } : {}),
+        ...(plugins.length ? { plugins } : {}),
+      })
+      report({
+        phase: 'cleanup',
+        status: 'success',
+        message: `已扫描插件残留（发现 ${preview.items.length} 项）`,
+        durationMs: Date.now() - inspectStartedAt,
+      })
+    } catch (error) {
+      report({
+        phase: 'cleanup',
+        status: 'error',
+        message: '扫描插件残留失败',
+        durationMs: Date.now() - inspectStartedAt,
+      })
+      throw error
+    }
+
+    if (dryRun || !preview.items.length) {
+      progress.stop()
+      if (values.json) {
+        log(JSON.stringify(preview, null, 2))
       } else {
-        log(`预览待清理项（${preview.items.length} 项）：`)
-        for (const item of preview.items) {
-          log(
-            `  - ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${REASON_LABEL[item.reason] ?? item.reason} → ${item.path}`,
-          )
+        for (const w of preview.warnings ?? []) log(`提示  ${w}`)
+        if (!preview.items.length) {
+          log('没有需要清理的已核实插件残留。')
+        } else {
+          log(`预览待清理项（${preview.items.length} 项）：`)
+          for (const item of preview.items) {
+            log(
+              `  - ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${REASON_LABEL[item.reason] ?? item.reason} → ${item.path}`,
+            )
+          }
         }
       }
+      return preview
     }
-    return preview
-  }
 
-  const ask =
-    options.prompt ??
-    (async (question: string) => {
-      const rl = createInterface({
-        input: defaultStdin,
-        output: defaultStdout,
+    const ask =
+      options.prompt ??
+      (async (question: string) => {
+        const rl = createInterface({
+          input: defaultStdin,
+          output: defaultStdout,
+        })
+        try {
+          return (await rl.question(question)).trim()
+        } finally {
+          rl.close()
+        }
       })
-      try {
-        return (await rl.question(question)).trim()
-      } finally {
-        rl.close()
+
+    if (!values.yes) {
+      if (!interactive || values.json) {
+        throw new Error(
+          '非交互环境或 --json 模式下请使用 --yes 确认清理，或使用 --dry-run 仅预览待清理项',
+        )
       }
+      progress.stop()
+      for (const w of preview.warnings ?? []) log(`提示  ${w}`)
+      log(`将清理以下 ${preview.items.length} 项已核实残留：`)
+      for (const item of preview.items) {
+        log(
+          `  - ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${REASON_LABEL[item.reason] ?? item.reason} → ${item.path}`,
+        )
+      }
+      const ok = await ask(`确认删除以上 ${preview.items.length} 项？[y/N] `)
+      if (!['y', 'yes'].includes(ok.toLowerCase())) {
+        log('已取消清理，未修改任何文件。')
+        return null
+      }
+    }
+
+    const applyStartedAt = Date.now()
+    report({
+      phase: 'cleanup',
+      status: 'start',
+      message: `正在清理 ${preview.items.length} 项插件残留`,
     })
-
-  if (!values.yes) {
-    if (!interactive || values.json) {
-      throw new Error(
-        '非交互环境或 --json 模式下请使用 --yes 确认清理，或使用 --dry-run 仅预览待清理项',
-      )
+    let applied: PluginCleanupResult
+    try {
+      applied = await applyPluginCleanup({
+        home,
+        ...(targetIds.length ? { targetIds } : {}),
+        ...(plugins.length ? { plugins } : {}),
+        dryRun: false,
+      })
+      report({
+        phase: 'cleanup',
+        status: 'success',
+        message: `已完成残留清理（已清理 ${applied.cleanedCount} 项）`,
+        durationMs: Date.now() - applyStartedAt,
+      })
+    } catch (error) {
+      report({
+        phase: 'cleanup',
+        status: 'error',
+        message: '清理插件残留失败',
+        durationMs: Date.now() - applyStartedAt,
+      })
+      throw error
     }
-    for (const w of preview.warnings ?? []) log(`提示  ${w}`)
-    log(`将清理以下 ${preview.items.length} 项已核实残留：`)
-    for (const item of preview.items) {
+
+    progress.stop()
+    if (values.json) {
+      log(JSON.stringify(applied, null, 2))
+    } else {
+      for (const w of applied.warnings ?? []) log(`提示  ${w}`)
       log(
-        `  - ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${REASON_LABEL[item.reason] ?? item.reason} → ${item.path}`,
+        `清理完成（已清理 ${applied.cleanedCount} 项，仍被占用 ${applied.busyCount} 项，跳过 ${applied.skippedCount} 项）：`,
       )
+      for (const item of applied.items) {
+        const mark =
+          item.status === 'cleaned' ? '✓' : item.status === 'busy' ? '!' : '-'
+        log(
+          `  ${mark} ${item.targetName} (${item.targetId}) · ${item.pluginName} → ${item.path}${item.message ? `（${item.message}）` : ''}`,
+        )
+      }
     }
-    const ok = await ask(`确认删除以上 ${preview.items.length} 项？[y/N] `)
-    if (!['y', 'yes'].includes(ok.toLowerCase())) {
-      log('已取消清理，未修改任何文件。')
-      return null
-    }
+    return applied
+  } finally {
+    progress.stop()
   }
-
-  const applied = await applyPluginCleanup({
-    home,
-    ...(targetIds.length ? { targetIds } : {}),
-    ...(plugins.length ? { plugins } : {}),
-    dryRun: false,
-  })
-
-  if (values.json) {
-    log(JSON.stringify(applied, null, 2))
-  } else {
-    for (const w of applied.warnings ?? []) log(`提示  ${w}`)
-    log(
-      `清理完成（已清理 ${applied.cleanedCount} 项，仍被占用 ${applied.busyCount} 项，跳过 ${applied.skippedCount} 项）：`,
-    )
-    for (const item of applied.items) {
-      const mark =
-        item.status === 'cleaned' ? '✓' : item.status === 'busy' ? '!' : '-'
-      log(
-        `  ${mark} ${item.targetName} (${item.targetId}) · ${item.pluginName} → ${item.path}${item.message ? `（${item.message}）` : ''}`,
-      )
-    }
-  }
-  return applied
 }

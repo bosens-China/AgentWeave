@@ -2,7 +2,12 @@ import { recordPendingCleanup } from '@agentweave/protocol/node'
 import type { BuildInstallStep } from '@agentweave/protocol'
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, relative } from 'node:path'
-import { resolveSafeHomePath, resolveSafeSubpath } from './detect.js'
+import { executeCopyFilesStep } from './copy-files-step.js'
+import {
+  resolveBuiltinTargetRoot,
+  resolveSafeHomePath,
+  resolveSafeSubpath,
+} from './detect.js'
 import { executeUpsertInstructionBlockStep } from './instruction-steps.js'
 import { isRecord, readJsonObjectOrEmpty } from './json.js'
 import { executeNativeCliStep } from './native-install.js'
@@ -17,6 +22,20 @@ function arrayEntrySource(entry: unknown): string | undefined {
   if (typeof entry === 'string') return entry
   if (isRecord(entry) && typeof entry.source === 'string') return entry.source
   return undefined
+}
+
+function normalizeStepPathForTarget(targetId: string, rawPath: string): string {
+  if (targetId === 'pi') {
+    const trimmed = rawPath.trim()
+    if (trimmed === '~/.pi/agent') return '{{piRoot}}'
+    if (trimmed.startsWith('~/.pi/agent/')) {
+      return `{{piRoot}}/${trimmed.slice('~/.pi/agent/'.length)}`
+    }
+    if (trimmed.startsWith('~/.pi/agent\\')) {
+      return `{{piRoot}}/${trimmed.slice('~/.pi/agent\\'.length)}`
+    }
+  }
+  return rawPath
 }
 
 async function resolveMergedPiMcpServers(
@@ -90,14 +109,19 @@ export async function executeInstallStep(options: {
     )
     const destDir = await resolveSafeHomePath(
       home,
-      step.to,
+      normalizeStepPathForTarget(targetId, step.to),
       pluginName,
       'copy-dir.to',
     )
     const snapshot = await readLocalTreeSafe(srcDir)
-    const piDefaultDir = join(home, '.pi/agent/agentweave-packages', pluginName)
+    const piRoot =
+      targetId === 'pi' ? await resolveBuiltinTargetRoot('pi', home) : null
+    const piDefaultDir = piRoot
+      ? join(piRoot, 'agentweave-packages', pluginName)
+      : null
     if (
       targetId === 'pi' &&
+      piDefaultDir &&
       relative(destDir, piDefaultDir) === '' &&
       !Object.hasOwn(snapshot.files, '.agentweave-package.json')
     ) {
@@ -163,6 +187,19 @@ export async function executeInstallStep(options: {
     }
   }
 
+  if (step.type === 'copy-files') {
+    return executeCopyFilesStep({
+      step: {
+        ...step,
+        to: normalizeStepPathForTarget(targetId, step.to),
+      },
+      home,
+      pluginName,
+      builtDir,
+      dryRun,
+    })
+  }
+
   if (step.type === 'copy-skills') {
     const srcRoot = resolveSafeSubpath(
       builtDir,
@@ -171,7 +208,7 @@ export async function executeInstallStep(options: {
     )
     const destBase = await resolveSafeHomePath(
       home,
-      step.to,
+      normalizeStepPathForTarget(targetId, step.to),
       pluginName,
       'copy-skills.to',
     )
@@ -236,7 +273,7 @@ export async function executeInstallStep(options: {
   if (step.type === 'merge-json') {
     const targetFile = await resolveSafeHomePath(
       home,
-      step.path,
+      normalizeStepPathForTarget(targetId, step.path),
       pluginName,
       'merge-json.path',
     )
@@ -255,21 +292,24 @@ export async function executeInstallStep(options: {
   if (step.type === 'register-json-array') {
     const targetFile = await resolveSafeHomePath(
       home,
-      step.path,
+      normalizeStepPathForTarget(targetId, step.path),
       pluginName,
       'register-json-array.path',
     )
     const entryValue = await resolveSafeHomePath(
       home,
-      step.value,
+      normalizeStepPathForTarget(targetId, step.value),
       pluginName,
       'register-json-array.value',
     )
+    const piRoot =
+      targetId === 'pi' ? await resolveBuiltinTargetRoot('pi', home) : null
     if (
       targetId === 'pi' &&
+      piRoot &&
       step.key === 'packages' &&
-      targetFile === join(home, '.pi/agent/settings.json') &&
-      entryValue === join(home, '.pi/agent/agentweave-packages', pluginName)
+      targetFile === join(piRoot, 'settings.json') &&
+      entryValue === join(piRoot, 'agentweave-packages', pluginName)
     ) {
       const doc = await readJsonObjectOrEmpty(targetFile)
       if (doc.packages !== undefined && !Array.isArray(doc.packages))

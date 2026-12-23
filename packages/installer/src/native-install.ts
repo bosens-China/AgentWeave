@@ -164,6 +164,13 @@ export async function executeNativeCliStep(options: {
   const targetName = cli === 'codex' ? 'Codex' : 'Claude Code'
   const targetRoot = await resolveBuiltinTargetRoot(cli, home)
   const snapshot = await readLocalTreeSafe(builtDir)
+  if (cli === 'codex') {
+    for (const rel of Object.keys(snapshot.files)) {
+      if (!rel.startsWith('codex-agents/')) continue
+      delete snapshot.files[rel]
+      delete snapshot.modes[rel]
+    }
+  }
   const binary = await findExecutable([cli], home)
   const market = `agentweave-${pluginName.toLowerCase().slice(0, 36)}-${hashSnapshot(snapshot).slice(0, 16)}`
   const marketRoot = await resolveSafeMarketRoot(

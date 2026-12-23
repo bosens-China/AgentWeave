@@ -1,5 +1,9 @@
 import type { BuildInstallMethod } from '@agentweave/protocol'
-import type { InstallFromManifestResult } from './execute.js'
+import type {
+  InstallFromManifestResult,
+  InstalledTargetOutcome,
+} from './execute.js'
+import { formatSkillShadowConflict } from './skill-conflicts.js'
 
 export type InstallFailure = {
   targetId: string
@@ -32,6 +36,21 @@ export class InstallFailed extends Error {
   }
 }
 
+function logTargetNotices(
+  item: InstalledTargetOutcome,
+  log: (line: string) => void,
+): void {
+  const conflicts = item.skillConflicts ?? []
+  const conflictMessages = new Set(conflicts.map(formatSkillShadowConflict))
+  for (const w of item.warnings) {
+    if (conflictMessages.has(w)) continue
+    log(`    提示  ${w}`)
+  }
+  for (const conflict of conflicts) {
+    log(`    冲突  ${formatSkillShadowConflict(conflict)}`)
+  }
+}
+
 export function logInstallSummary(
   result: InstallFromManifestResult,
   options: {
@@ -47,7 +66,7 @@ export function logInstallSummary(
       log(
         `  ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${methodLabel[item.method]} · ${item.filesWritten} 个文件 → ${item.paths.join(', ')}`,
       )
-      for (const w of item.warnings) log(`    提示  ${w}`)
+      logTargetNotices(item, log)
     }
   } else if (!result.results.length && result.failures?.length) {
     log('安装未完成，未写入任何目标：')
@@ -61,7 +80,7 @@ export function logInstallSummary(
       log(
         `  ✓ ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${item.filesWritten} 个文件 → ${item.paths.join(', ')}`,
       )
-      for (const w of item.warnings) log(`    提示  ${w}`)
+      logTargetNotices(item, log)
     }
   }
   if (result.failures?.length) {

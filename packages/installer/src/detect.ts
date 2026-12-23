@@ -94,12 +94,13 @@ export async function resolveAntigravityRoot(home: string): Promise<string> {
 }
 
 export async function resolveBuiltinTargetRoot(
-  targetId: 'codex' | 'claude' | 'cursor' | 'antigravity',
+  targetId: 'codex' | 'claude' | 'cursor' | 'antigravity' | 'pi',
   home: string,
 ): Promise<string> {
   if (targetId === 'codex') return envDir(home, 'CODEX_HOME', '.codex')
   if (targetId === 'claude') return envDir(home, 'CLAUDE_CONFIG_DIR', '.claude')
   if (targetId === 'cursor') return join(resolve(home), '.cursor')
+  if (targetId === 'pi') return envDir(home, 'PI_CODING_AGENT_DIR', '.pi/agent')
   return resolveAntigravityRoot(home)
 }
 
@@ -127,8 +128,9 @@ export function resolveSafeSubpath(
 }
 
 /**
- * Expand `~/`, `{{antigravityRoot}}`, and `{{pluginName}}` placeholders and
- * strictly enforce that the resolved target stays inside a subdirectory of `home`.
+ * Expand `~/`, `{{codexRoot}}`, `{{piRoot}}`, `{{antigravityRoot}}`, and `{{pluginName}}`
+ * placeholders and strictly enforce that the resolved target stays inside a subdirectory
+ * of `home` (or inside an explicitly configured external `CODEX_HOME` / `PI_CODING_AGENT_DIR`).
  */
 export async function resolveSafeHomePath(
   home: string,
@@ -146,6 +148,30 @@ export async function resolveSafeHomePath(
   }
 
   let expanded = trimmed.replaceAll('{{pluginName}}', pluginName)
+  for (const [token, targetId] of [
+    ['{{codexRoot}}', 'codex'],
+    ['{{piRoot}}', 'pi'],
+  ] as const) {
+    if (!expanded.includes(token)) continue
+    const targetRoot = await resolveBuiltinTargetRoot(targetId, absHome)
+    if (expanded.startsWith(`${token}/`) || expanded.startsWith(`${token}\\`)) {
+      const relToHome = relative(absHome, targetRoot)
+      const insideHome = Boolean(
+        relToHome &&
+        relToHome !== '.' &&
+        !relToHome.startsWith('..') &&
+        !isAbsolute(relToHome),
+      )
+      if (!insideHome) {
+        return resolveSafeTargetPath(
+          targetRoot,
+          expanded.slice(token.length + 1),
+          label,
+        )
+      }
+    }
+    expanded = expanded.replaceAll(token, targetRoot)
+  }
   if (expanded.includes('{{antigravityRoot}}')) {
     const agyRoot = await resolveAntigravityRoot(absHome)
     expanded = expanded.replaceAll('{{antigravityRoot}}', agyRoot)
@@ -317,7 +343,7 @@ export async function detectInstalledTarget(
     }
   }
 
-  if (targetId === 'codex' || targetId === 'claude') {
+  if (targetId === 'codex' || targetId === 'claude' || targetId === 'pi') {
     const builtinRoot = await resolveBuiltinTargetRoot(targetId, absHome)
     if (await pathExists(builtinRoot)) return true
   }
