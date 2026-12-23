@@ -59,7 +59,7 @@ npx @agentweave/install cleanup --all --dry-run
 npx @agentweave/install cleanup --all -y
 ```
 
-重复安装时，内容和执行权限一致的插件目录会跳过写入，配置和规则仍会核对。多平台安装会继续处理其他独立目标。如有失败，命令返回非零退出码，`--json` 的 `results` 和 `failures` 分别列出成功与失败项。
+重复安装时，内容和执行权限一致的插件目录会跳过写入，配置和规则仍会核对。交互终端下会实时展示拉取、检测与各平台安装步骤进度（`--json` 模式下保持纯 JSON 静默输出）。多平台安装会继续处理其他独立目标；若目标散装技能目录存在同名 Skill，会保留原文件并输出遮蔽提醒。如有失败，命令返回非零退出码，`--json` 的 `results`、`failures` 和 `skillConflicts` 分别列出成功项、失败项与技能撞名信息。
 
 如果 Windows 提示无法替换插件目录，先检查写入权限和程序占用情况。原目录保留时，退出占用程序后只需重试失败的平台，例如 `npx @agentweave/install bosens-China/AgentWeave -t antigravity`。若提示回滚未完成，请先保留提示中的备份。
 
@@ -85,8 +85,8 @@ npx @agentweave/install cleanup --all -y
 npm install -g @agentweave/cli
 ```
 
-- **Web 界面**：运行 `agentweave ui` 启动本地管理台（默认 `http://127.0.0.1:10107`），集中管理插件、Skills、MCP、全局规则、本机发现、GitHub 来源和外部适配器。
-- **管理型 CLI**：与 Web 界面保持 1:1 功能一致。所有写入操作默认先预览差异再确认执行，查询和预览命令均支持 `--json`，适合人机共用。
+- **Web 界面**：运行 `agentweave ui` 启动本地管理台（默认 `http://127.0.0.1:10107`），集中管理插件、Skills、MCP、全局规则、本机发现、GitHub 来源和外部适配器；同步、GitHub 拉取与适配器安装过程通过本地 WebSocket 实时展示步骤进度，并在同步预览中提示插件 Skill 与散装目录撞名冲突。
+- **管理型 CLI**：与 Web 界面保持 1:1 功能一致。所有写入操作默认先预览差异再确认执行，耗时命令在交互终端输出实时步骤进度，查询和预览命令均支持 `--json`（静默纯 JSON 输出），适合人机共用。
 
 常用命令：
 
