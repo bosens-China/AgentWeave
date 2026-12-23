@@ -2,6 +2,9 @@ import { expect, test } from 'vitest'
 import type { Resource } from '@agentweave/protocol'
 import { decodeServer, encodeServer } from '../mcp/mcp-format.js'
 import { compared, sameContent } from '../../central/resource.js'
+import { inboundCandidates } from '../../service/helpers.js'
+import { mergeScanSections } from '../scan-merge.js'
+import { resolveTargets } from '../targets.js'
 
 const variants = [
   'codex',
@@ -344,4 +347,178 @@ test('reports disable and variable limitations together for a target format with
   expect(() => encodeServer(resource, targetFor('unknown'))).toThrow(
     /enabled.*args\[0\].*envVars\.FORWARD.*command/u,
   )
+})
+
+test('omits optional envVars passthrough and rejects invalid server names for Pi', () => {
+  const pi = targetFor('pi')
+  const fromCodex: Resource = {
+    kind: 'mcp',
+    id: 'codebase-memory-mcp',
+    name: 'codebase-memory-mcp',
+    config: {
+      command: '/usr/local/bin/codebase-memory-mcp',
+      envVars: ['CBM_CACHE_DIR', 'CBM_RUNTIME_DIR'],
+    },
+  }
+  expect(encodeServer(fromCodex, pi)).toEqual({
+    type: 'stdio',
+    command: '/usr/local/bin/codebase-memory-mcp',
+  })
+
+  const withExplicitEnv: Resource = {
+    kind: 'mcp',
+    id: 'custom_tool-1',
+    name: 'custom_tool-1',
+    config: {
+      command: 'node',
+      env: { FIXED: '1', RENAMED: '${SOURCE_TOKEN}' },
+      envVars: ['OPTIONAL_VAR'],
+    },
+  }
+  expect(encodeServer(withExplicitEnv, pi)).toEqual({
+    type: 'stdio',
+    command: 'node',
+    env: { FIXED: '1', RENAMED: '${SOURCE_TOKEN}' },
+  })
+
+  const spaced: Resource = {
+    kind: 'mcp',
+    id: 'Astro docs',
+    name: 'Astro docs',
+    config: { command: 'npx', args: ['-y', 'astro-docs'] },
+  }
+  expect(() => encodeServer(spaced, pi)).toThrow(/不符合 Pi 规范/u)
+})
+
+test('inboundCandidates treats Pi MCP without omitted envVars as aligned with central repository', async () => {
+  const centralMcp: Resource = {
+    kind: 'mcp',
+    id: 'codebase-memory-mcp',
+    name: 'codebase-memory-mcp',
+    config: {
+      command: '/usr/local/bin/codebase-memory-mcp',
+      envVars: ['CBM_CACHE_DIR', 'CBM_RUNTIME_DIR'],
+    },
+  }
+  const piLocalMcp: Resource = {
+    kind: 'mcp',
+    id: 'codebase-memory-mcp',
+    name: 'codebase-memory-mcp',
+    config: {
+      command: '/usr/local/bin/codebase-memory-mcp',
+    },
+  }
+  const targets = await resolveTargets({ home: '/tmp/agentweave-pi-test' })
+  const normalized = inboundCandidates(
+    [
+      {
+        id: 'pi:mcp:codebase-memory-mcp',
+        targetId: 'pi',
+        resource: piLocalMcp,
+      },
+    ],
+    [centralMcp],
+    [],
+    targets,
+  )
+  const { candidates } = compared(normalized, [centralMcp])
+  expect(candidates[0].status).toBe('same')
+  expect(candidates[0].conflictWithRepository).toBeUndefined()
+
+  // Multi-platform merged candidate (pi + cursor) must still flag conflict when cursor drifted
+  const mergedDrift = inboundCandidates(
+    [
+      {
+        id: 'pi:mcp:codebase-memory-mcp',
+        targetId: 'pi',
+        readers: ['pi', 'cursor'],
+        resource: piLocalMcp,
+      },
+    ],
+    [centralMcp],
+    [],
+    targets,
+  )
+  expect(compared(mergedDrift, [centralMcp]).candidates[0].status).toBe(
+    'conflict',
+  )
+})
+
+test('mergeScanSections treats Pi unpacked plugin MCP without envVars as bundled rather than conflicting', async () => {
+  const targets = await resolveTargets({ home: '/tmp/agentweave-pi-test' })
+  const pluginMcp: Resource = {
+    kind: 'mcp',
+    id: 'codebase-memory-mcp',
+    name: 'codebase-memory-mcp',
+    config: {
+      command: '/usr/local/bin/codebase-memory-mcp',
+      envVars: ['CBM_CACHE_DIR'],
+    },
+  }
+  const piLocalMcp: Resource = {
+    kind: 'mcp',
+    id: 'codebase-memory-mcp',
+    name: 'codebase-memory-mcp',
+    config: {
+      command: '/usr/local/bin/codebase-memory-mcp',
+    },
+  }
+  const plugin: Resource = {
+    kind: 'plugin',
+    id: 'memory-kit',
+    name: 'memory-kit',
+    format: 'cursor',
+    files: {
+      '.cursor-plugin/plugin.json': Buffer.from('{}').toString('base64'),
+    },
+    components: [pluginMcp],
+  }
+  const merged = await mergeScanSections(targets, [
+    {
+      candidates: [
+        {
+          id: 'cursor:plugin:memory-kit',
+          targetId: 'cursor',
+          resource: plugin,
+        },
+      ],
+      warnings: [],
+      issues: [],
+      sources: [
+        {
+          id: 'cursor:plugin:memory-kit',
+          targetId: 'cursor',
+          path: '/tmp/agentweave-pi-test/.cursor/plugins/local/memory-kit',
+        },
+      ],
+    },
+    {
+      candidates: [
+        {
+          id: 'pi:mcp:codebase-memory-mcp',
+          targetId: 'pi',
+          resource: piLocalMcp,
+        },
+      ],
+      warnings: [],
+      issues: [],
+      sources: [
+        {
+          id: 'pi:mcp:codebase-memory-mcp',
+          targetId: 'pi',
+          path: '/tmp/agentweave-pi-test/.pi/agent/mcp.json',
+        },
+      ],
+    },
+  ])
+  const piCandidate = merged.candidates.find(
+    (c) => c.resource.kind === 'mcp' && c.resource.id === 'codebase-memory-mcp',
+  )
+  const pluginCandidate = merged.candidates.find(
+    (c) => c.resource.kind === 'plugin' && c.resource.id === 'memory-kit',
+  )
+  expect(pluginCandidate).toBeDefined()
+  expect(piCandidate?.bundledBy).toEqual([pluginCandidate!.id])
+  expect(piCandidate?.componentConflict).toBeUndefined()
+  expect(pluginCandidate?.componentConflict).toBeUndefined()
 })

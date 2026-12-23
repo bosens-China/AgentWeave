@@ -12,6 +12,7 @@ import {
 import { scanTargets } from '../adapters/index.js'
 import type { ScanSource } from '../adapters/index.js'
 import { readMcp } from '../adapters/mcp/mcp.js'
+import { matchesProjectedMcp } from '../adapters/mcp/mcp-project.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import {
   compared as compareResources,
@@ -60,13 +61,25 @@ export function createScanHelpers({
     const components = resources.flatMap((plugin) =>
       (plugin.components ?? []).map((resource) => ({ plugin, resource })),
     )
+    const targetById = new Map(targets.map((target) => [target.id, target]))
     compared.candidates.forEach((candidate, index) => {
       const raw = candidates[index].resource
+      const readerIds = candidate.readers?.length
+        ? candidate.readers
+        : [candidate.targetId]
       if (!matching(resources, raw)) {
         const related = components.filter(
           (item) => keyOf(item.resource) === keyOf(raw),
         )
-        if (related.some((item) => sameContent(item.resource, raw)))
+        if (
+          related.some(
+            (item) =>
+              sameContent(item.resource, raw) ||
+              matchesProjectedMcp(item.resource, raw, readerIds, (id) =>
+                targetById.get(id),
+              ),
+          )
+        )
           candidate.status = 'same'
         else if (related.length) {
           candidate.status = 'conflict'

@@ -1,6 +1,7 @@
 import type { Candidate, Resource, ScanIssue } from '@agentweave/protocol'
 import { sameContent } from '../central/resource.js'
 import { actualPath, fingerprint, keyOf } from './files.js'
+import { matchesProjectedMcp } from './mcp/mcp-project.js'
 import { convertPlugin } from './plugin/plugins.js'
 import type { resolveTargets } from './targets.js'
 import type { ScanSource } from './index.js'
@@ -292,9 +293,20 @@ export async function mergeScanSections(
   }
   const annotated = all.map((candidate) => {
     const owners = components.get(keyOf(candidate.resource)) ?? []
+    const readerIds = candidate.readers?.length
+      ? candidate.readers
+      : [candidate.targetId]
     const bundledBy: string[] = []
     for (const owner of owners) {
-      if (sameComponentContent(owner.resource, candidate.resource))
+      if (
+        sameComponentContent(owner.resource, candidate.resource) ||
+        matchesProjectedMcp(
+          owner.resource,
+          candidate.resource,
+          readerIds,
+          (id) => targetById.get(id),
+        )
+      )
         bundledBy.push(owner.plugin.id)
       else {
         conflict(candidate, owner.plugin)

@@ -17,6 +17,7 @@ import { errorCode, errorMessage } from '../errors.js'
 import { fingerprint, keyOf, object } from '../adapters/files.js'
 import { matchesBuiltinMcp } from '../adapters/builtin/codex-builtin-mcp.js'
 import { inspectSyncPlan } from '../adapters/index.js'
+import { matchesProjectedMcp } from '../adapters/mcp/mcp-project.js'
 import { convertPlugin } from '../adapters/plugin/plugins.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import { matching, sameContent } from '../central/resource.js'
@@ -172,6 +173,21 @@ export function inboundCandidates(
         ...candidate,
         resource: { ...current, tags: candidate.resource.tags },
       }
+    if (current.kind === 'mcp') {
+      const readerIds = candidate.readers?.length
+        ? candidate.readers
+        : [candidate.targetId]
+      if (
+        matchesProjectedMcp(current, candidate.resource, readerIds, (id) =>
+          targets.find((target) => target.id === id),
+        )
+      )
+        return {
+          ...candidate,
+          resource: { ...current, tags: candidate.resource.tags },
+        }
+      return candidate
+    }
     if (current.kind !== 'plugin') return candidate
     const target = targetFor(targets, candidate.targetId)
     try {

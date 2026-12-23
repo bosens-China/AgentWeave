@@ -44,14 +44,18 @@ export async function readCodexBuiltinMcps(home: string): Promise<Resource[]> {
   }
 }
 
-export function matchesBuiltinMcp(resource: Resource, builtins: Resource[]) {
+export function matchesBuiltinMcp(
+  resource: Resource,
+  builtins: Resource[],
+  targetId = '*',
+) {
   return (
     builtins.some(
       (builtin) => resource.id === builtin.id && sameContent(resource, builtin),
     ) ||
     Boolean(
       matchBuiltinMcpRule(resource, {
-        targetId: 'codex',
+        targetId,
         builtinPlugins: new Set(),
       })?.ignoreAcrossPlatforms,
     )

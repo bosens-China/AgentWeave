@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'vitest'
 import { compareVersions, type Resource } from '@agentweave/protocol'
 import { matchBuiltinMcpRule } from '../adapters/builtin/builtin-rules.js'
+import { matchesBuiltinMcp } from '../adapters/builtin/codex-builtin-mcp.js'
+import { filterProtectedResources } from '../adapters/sync/sync-selection.js'
 import { compared } from '../central/resource.js'
 
 describe('内置规则表与智能版本对比', () => {
@@ -42,6 +44,41 @@ describe('内置规则表与智能版本对比', () => {
         builtinPlugins: new Set(),
       }),
     ).toBeUndefined()
+
+    const codexComputerUse: Resource = {
+      kind: 'mcp',
+      id: 'computer-use',
+      name: 'computer-use',
+      config: {
+        command:
+          './Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient',
+        args: ['mcp'],
+      },
+    }
+    expect(
+      matchBuiltinMcpRule(codexComputerUse, {
+        targetId: 'pi',
+        builtinPlugins: new Set(),
+      })?.id,
+    ).toBe('codex-computer-use')
+    expect(
+      matchBuiltinMcpRule(codexComputerUse, {
+        targetId: 'codex',
+        builtinPlugins: new Set(),
+      }),
+    ).toBeUndefined()
+    expect(matchesBuiltinMcp(codexComputerUse, [])).toBe(true)
+    expect(matchesBuiltinMcp(codexComputerUse, [], 'pi')).toBe(true)
+    expect(matchesBuiltinMcp(codexComputerUse, [], 'codex')).toBe(false)
+
+    // Central repository filtering must consistently exclude ignoreAcrossPlatforms rules on all targets including codex
+    const filteredForCodex = filterProtectedResources(
+      [codexComputerUse],
+      [],
+      'codex',
+    )
+    expect(filteredForCodex.resources).toEqual([])
+    expect(filteredForCodex.protectedKeys.has('mcp:computer-use')).toBe(true)
   })
 
   test('compareVersions 正确比较语义化版本与日期型版本号', () => {

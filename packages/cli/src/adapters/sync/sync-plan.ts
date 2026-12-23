@@ -279,7 +279,7 @@ export async function buildSyncPlan({
         desired,
         (entry) =>
           !protectedKeys.has(keyOf(entry.resource)) &&
-          !matchesBuiltinMcp(entry.resource, builtins) &&
+          !matchesBuiltinMcp(entry.resource, builtins, target.id) &&
           allowDelete(entry),
         warnings,
         restore,

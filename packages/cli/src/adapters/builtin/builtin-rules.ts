@@ -25,14 +25,15 @@ export const BUILTIN_MCP_RULES: readonly BuiltinMcpRule[] = [
   {
     id: 'codex-computer-use',
     platform: 'codex',
+    ignoreAcrossPlatforms: true,
     reason: 'Codex 内置 computer-use 插件提供的本地 MCP 运行时',
     match: (resource, { targetId, builtinPlugins }) => {
-      if (targetId !== 'codex') return false
+      if (targetId === 'codex' && !builtinPlugins.has('computer-use'))
+        return false
       const config = resource.config
       return (
         resource.kind === 'mcp' &&
         resource.id === 'computer-use' &&
-        builtinPlugins.has('computer-use') &&
         config?.command ===
           './Codex Computer Use.app/Contents/SharedSupport/SkyComputerUseClient.app/Contents/MacOS/SkyComputerUseClient' &&
         Array.isArray(config.args) &&

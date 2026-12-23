@@ -12,6 +12,8 @@ import {
   type McpTarget,
 } from './mcp-format.js'
 
+const PI_MCP_SERVER_NAME_RE = /^[A-Za-z0-9_-]+$/u
+
 export function mcpTransport(config: Record<string, unknown>): McpTransport {
   if (config.type === 'sse') return 'sse'
   return config.command !== undefined ? 'stdio' : 'streamable-http'
@@ -35,9 +37,14 @@ export function encodeServer(
   const transport = mcpTransport(config)
   const local = transport === 'stdio'
   const codex = variant === 'codex'
+  const pi = variant === 'pi'
   const opencode = variant.startsWith('opencode')
   const devin = variant === 'devin'
   const problems = new Set<string>()
+  if (pi && !PI_MCP_SERVER_NAME_RE.test(resource.id))
+    problems.add(
+      `服务名称「${resource.id}」不符合 Pi 规范（仅支持字母、数字、_ 和 -），请改名后再同步`,
+    )
   if (!mcpTransports(variant).includes(transport))
     problems.add(
       `该目标无法转换 ${transport === 'sse' ? 'SSE' : transport} 配置`,
@@ -137,14 +144,16 @@ export function encodeServer(
       expand(value, `env.${key}`),
     )
     if (codex) vars?.forEach(checkVariable)
-    const mappedVars = codex
-      ? {}
-      : Object.fromEntries(
-          (vars ?? []).map((name) => [
-            name,
-            expand(`\${${name}}`, `envVars.${name}`),
-          ]),
-        )
+    // Pi 的 StdioTransport 默认继承完整 process.env；写成 "${VAR}" 反而会在变量未设置时被 Pi 强校验拒启
+    const mappedVars =
+      codex || pi
+        ? {}
+        : Object.fromEntries(
+            (vars ?? []).map((name) => [
+              name,
+              expand(`\${${name}}`, `envVars.${name}`),
+            ]),
+          )
     const environment = { ...mappedVars, ...env }
     if (opencode) {
       encoded.type = 'local'
