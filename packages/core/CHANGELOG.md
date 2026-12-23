@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.6.0...core-v0.6.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **core:** 校验 Pi MCP 名称并省略 stdio 同名环境变量透传 ([0b28034](https://github.com/bosens-China/AgentWeave/commit/0b280343ca7124fa306de6aa2de8c270eb5f40fb))
+
 ## [0.6.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.5.1...core-v0.6.0) (2026-12-23)
 
 
