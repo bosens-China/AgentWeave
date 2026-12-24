@@ -1,5 +1,12 @@
-import { packBuildArtifacts } from '@agentweave/core'
-import { RELEASE_BUNDLE_FILE } from '@agentweave/protocol'
+import { createTarGzBuffer, packBuildArtifacts } from '@agentweave/core'
+import {
+  ARCHIVE_BLOBS_DIR,
+  ARCHIVE_INDEX_FILE,
+  RELEASE_BUNDLE_FILE,
+  SOURCE_SNAPSHOT_DIR,
+} from '@agentweave/protocol'
+import { parseTarGzBuffer } from '@agentweave/protocol/node'
+import { createHash } from 'node:crypto'
 import { chmod, mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,6 +16,7 @@ import { describe, expect, it } from 'vitest'
 import {
   acquireGitHubReleaseSource,
   extractTarGzBuffer,
+  loadOrRecoverBuildArtifacts,
   parseGitHubRepo,
   runInstallerCli,
 } from '../index.js'
@@ -408,11 +416,190 @@ describe('@agentweave/install archives and GitHub Releases distribution', () => 
       owner: 'acme',
       repo: 'offline',
       explicit: false,
+      retryDelaysMs: [0, 0],
       fetchImpl: async () => {
         throw new Error('network unreachable')
       },
     })
     expect(resOffline).toBeNull()
+  })
+
+  it('retries transient network/5xx errors on auto-probe and recovers without falling back, while never retrying 404', async () => {
+    const dir = await makeTempDir()
+    const { archiveBuffer } = await buildSampleArchiveBuffer(dir)
+
+    let attempts = 0
+    const recovered = await acquireGitHubReleaseSource({
+      owner: 'acme',
+      repo: 'flaky-kit',
+      explicit: false,
+      retryDelaysMs: [0, 0],
+      fetchImpl: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('ECONNRESET')
+        if (attempts === 2) {
+          return new Response('bad gateway', { status: 502 })
+        }
+        return new Response(new Uint8Array(archiveBuffer), { status: 200 })
+      },
+    })
+    expect(attempts).toBe(3)
+    expect(recovered).not.toBeNull()
+    try {
+      expect(recovered?.sourceKind).toBe('release')
+    } finally {
+      await recovered!.cleanup()
+    }
+
+    let missRecord: { kind: string; detail: string } | undefined
+    let notFoundCalls = 0
+    const res404 = await acquireGitHubReleaseSource({
+      owner: 'acme',
+      repo: 'missing-release',
+      explicit: false,
+      retryDelaysMs: [0, 0],
+      onAutoProbeMissed: (miss) => {
+        missRecord = miss
+      },
+      fetchImpl: async () => {
+        notFoundCalls += 1
+        return new Response('not found', { status: 404 })
+      },
+    })
+    expect(res404).toBeNull()
+    expect(notFoundCalls).toBe(1)
+    expect(missRecord).toMatchObject({ kind: 'not-found', detail: 'HTTP 404' })
+
+    // TimeoutError does not burn extra retries
+    let timeoutCalls = 0
+    const resTimeout = await acquireGitHubReleaseSource({
+      owner: 'acme',
+      repo: 'slow-release',
+      explicit: false,
+      retryDelaysMs: [0, 0],
+      fetchImpl: async () => {
+        timeoutCalls += 1
+        const err = new Error('The operation timed out')
+        err.name = 'TimeoutError'
+        throw err
+      },
+    })
+    expect(resTimeout).toBeNull()
+    expect(timeoutCalls).toBe(1)
+  })
+
+  it('surfaces real Release network failure on source-only fallback and recovers custom *.agentweave.tar.gz via API on 404', async () => {
+    const dir = await makeTempDir()
+    const sourceOnlyDir = join(dir, 'source-only')
+    await mkdir(join(sourceOnlyDir, 'agentweave'), { recursive: true })
+    await writeFile(
+      join(sourceOnlyDir, 'agentweave/plugin.json'),
+      JSON.stringify({ name: 'demo-kit' }),
+    )
+
+    // 1. Network error during auto-probe -> surfaces real error without calling GitHub API
+    let apiCalledOnNetErr = false
+    await expect(
+      loadOrRecoverBuildArtifacts({
+        acquired: {
+          root: sourceOnlyDir,
+          remote: true,
+          sourceKind: 'git',
+          displaySource: 'https://github.com/acme/demo-kit.git',
+          autoReleaseMiss: {
+            kind: 'error',
+            detail: 'fetch failed',
+            url: 'https://github.com/acme/demo-kit/releases/latest/download/agentweave-dist.tar.gz',
+            owner: 'acme',
+            repo: 'demo-kit',
+          },
+          cleanup: async () => {},
+        },
+        fetchImpl: async () => {
+          apiCalledOnNetErr = true
+          return new Response('should not be called', { status: 500 })
+        },
+      }),
+    ).rejects.toThrow(
+      /自动拉取 GitHub Release 归档失败（fetch failed）.*--release/,
+    )
+    expect(apiCalledOnNetErr).toBe(false)
+
+    // 2. Direct URL 404 + source-only default branch -> last-resort API fallback finds custom *.agentweave.tar.gz
+    const { archiveBuffer } = await buildSampleArchiveBuffer(dir)
+    let cleanedUpOldGitDir = false
+    const recovered = await loadOrRecoverBuildArtifacts({
+      acquired: {
+        root: sourceOnlyDir,
+        remote: true,
+        sourceKind: 'git',
+        displaySource: 'https://github.com/acme/custom-kit.git',
+        autoReleaseMiss: {
+          kind: 'not-found',
+          detail: 'HTTP 404',
+          url: 'https://github.com/acme/custom-kit/releases/latest/download/agentweave-dist.tar.gz',
+          owner: 'acme',
+          repo: 'custom-kit',
+        },
+        cleanup: async () => {
+          cleanedUpOldGitDir = true
+        },
+      },
+      retryDelaysMs: [0, 0],
+      fetchImpl: async (input) => {
+        const url = String(input)
+        if (
+          url === 'https://api.github.com/repos/acme/custom-kit/releases/latest'
+        ) {
+          return new Response(
+            JSON.stringify({
+              tag_name: 'v1.2.0',
+              assets: [
+                {
+                  name: 'custom-kit.agentweave.tar.gz',
+                  browser_download_url:
+                    'https://cdn.example.test/custom-kit.agentweave.tar.gz',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        if (url === 'https://cdn.example.test/custom-kit.agentweave.tar.gz') {
+          return new Response(new Uint8Array(archiveBuffer), { status: 200 })
+        }
+        return new Response('not found', { status: 404 })
+      },
+    })
+    try {
+      expect(cleanedUpOldGitDir).toBe(true)
+      expect(recovered.acquired.sourceKind).toBe('release')
+      expect(recovered.artifacts.manifest.pluginName).toBe('demo-kit')
+    } finally {
+      await recovered.acquired.cleanup()
+    }
+
+    // 3. Direct URL 404 + source-only default branch + no Release in API -> clear combined error
+    await expect(
+      loadOrRecoverBuildArtifacts({
+        acquired: {
+          root: sourceOnlyDir,
+          remote: true,
+          sourceKind: 'git',
+          displaySource: 'https://github.com/acme/no-rel-kit.git',
+          autoReleaseMiss: {
+            kind: 'not-found',
+            detail: 'HTTP 404',
+            url: 'https://github.com/acme/no-rel-kit/releases/latest/download/agentweave-dist.tar.gz',
+            owner: 'acme',
+            repo: 'no-rel-kit',
+          },
+          cleanup: async () => {},
+        },
+        retryDelaysMs: [0, 0],
+        fetchImpl: async () => new Response('not found', { status: 404 }),
+      }),
+    ).rejects.toThrow(/仓库默认分支未提交预构建产物.*GitHub Release 归档/)
   })
 
   it('rejects malicious tar.gz archives containing path traversal, absolute paths, or symlinks', async () => {
@@ -529,5 +716,153 @@ describe('@agentweave/install archives and GitHub Releases distribution', () => 
       if (prevToken === undefined) delete process.env.GITHUB_TOKEN
       else process.env.GITHUB_TOKEN = prevToken
     }
+  })
+
+  it('skips .agentweave-source snapshots when extracting release archives for installation and still accepts legacy non-deduped v2 archives', async () => {
+    const dir = await makeTempDir()
+    const repo = join(dir, 'repo')
+    await createAndBuildPluginRepo(repo)
+    const packed = await packBuildArtifacts({
+      from: repo,
+      outFile: join(dir, 'deduped.tar.gz'),
+    })
+    const legacy = await packBuildArtifacts({
+      from: repo,
+      outFile: join(dir, 'legacy.tar.gz'),
+      dedupe: false,
+    })
+
+    const archiveBuffer = await readFile(packed.archivePath)
+    const acquired = await acquireGitHubReleaseSource({
+      owner: 'acme',
+      repo: 'demo-kit',
+      explicit: false,
+      fetchImpl: async () =>
+        new Response(new Uint8Array(archiveBuffer), { status: 200 }),
+    })
+    expect(acquired).not.toBeNull()
+    try {
+      await expect(
+        stat(join(acquired!.root, SOURCE_SNAPSHOT_DIR)),
+      ).rejects.toThrow()
+      expect(
+        (await stat(join(acquired!.root, 'cursor/demo-kit'))).isDirectory(),
+      ).toBe(true)
+    } finally {
+      await acquired!.cleanup()
+    }
+
+    const home = join(dir, 'home-legacy')
+    await mkdir(join(home, '.cursor'), { recursive: true })
+    const legacyResult = await runInstallerCli({
+      argv: [legacy.archivePath, '-t', 'cursor', '--yes'],
+      home,
+      interactive: false,
+    })
+    expect(legacyResult?.results.map((r) => r.targetId)).toEqual(['cursor'])
+  })
+
+  it('rejects malformed, tampered, traversal, and bomb deduplicated archives', async () => {
+    const dir = await makeTempDir()
+    const blobContent = Buffer.from('hello deduplicated world\n', 'utf8')
+    const blobHash = createHash('sha256').update(blobContent).digest('hex')
+
+    // 1. Path traversal in dedup index
+    const traversalDedup = await createTarGzBuffer([
+      {
+        path: `${ARCHIVE_BLOBS_DIR}/${blobHash}`,
+        content: blobContent,
+        mode: 0o644,
+      },
+      {
+        path: ARCHIVE_INDEX_FILE,
+        content: Buffer.from(
+          JSON.stringify({
+            version: 1,
+            entries: { '../escape.txt': { blob: blobHash } },
+          }),
+        ),
+        mode: 0o644,
+      },
+    ])
+    await expect(
+      extractTarGzBuffer(traversalDedup, join(dir, 'dedup-traversal')),
+    ).rejects.toThrow('路径穿越')
+
+    // 2. Missing referenced blob
+    const missingBlob = await createTarGzBuffer([
+      {
+        path: ARCHIVE_INDEX_FILE,
+        content: Buffer.from(
+          JSON.stringify({
+            version: 1,
+            entries: { 'cursor/demo/a.txt': { blob: blobHash } },
+          }),
+        ),
+        mode: 0o644,
+      },
+    ])
+    await expect(
+      extractTarGzBuffer(missingBlob, join(dir, 'dedup-missing')),
+    ).rejects.toThrow('不存在')
+
+    // 3. Tampered blob hash mismatch
+    const tamperedBlob = await createTarGzBuffer([
+      {
+        path: `${ARCHIVE_BLOBS_DIR}/${blobHash}`,
+        content: Buffer.from('tampered bytes', 'utf8'),
+        mode: 0o644,
+      },
+      {
+        path: ARCHIVE_INDEX_FILE,
+        content: Buffer.from(
+          JSON.stringify({
+            version: 1,
+            entries: { 'cursor/demo/a.txt': { blob: blobHash } },
+          }),
+        ),
+        mode: 0o644,
+      },
+    ])
+    await expect(
+      extractTarGzBuffer(tamperedBlob, join(dir, 'dedup-tampered')),
+    ).rejects.toThrow('完整性校验失败')
+
+    // 4. Deduplication bomb exceeding maxExpandedBytes
+    const chunk = Buffer.alloc(1024, 0x61)
+    const chunkHash = createHash('sha256').update(chunk).digest('hex')
+    const bombEntries: Record<string, { blob: string }> = {}
+    for (let i = 0; i < 20; i += 1) {
+      bombEntries[`cursor/demo/f-${i}.bin`] = { blob: chunkHash }
+    }
+    const bombArchive = await createTarGzBuffer([
+      {
+        path: `${ARCHIVE_BLOBS_DIR}/${chunkHash}`,
+        content: chunk,
+        mode: 0o644,
+      },
+      {
+        path: ARCHIVE_INDEX_FILE,
+        content: Buffer.from(
+          JSON.stringify({ version: 1, entries: bombEntries }),
+        ),
+        mode: 0o644,
+      },
+    ])
+    await expect(
+      parseTarGzBuffer(bombArchive, { maxExpandedBytes: 4096 }),
+    ).rejects.toThrow('展开后体积超出安全上限')
+
+    // 5. Unsupported future index version with upgrade hint
+    const futureIndex = await createTarGzBuffer([
+      {
+        path: ARCHIVE_INDEX_FILE,
+        content: Buffer.from(JSON.stringify({ version: 99, entries: {} })),
+        mode: 0o644,
+      },
+    ])
+    await expect(parseTarGzBuffer(futureIndex)).rejects.toThrow(
+      'npx @agentweave/install@latest',
+    )
   })
 })

@@ -5,6 +5,7 @@ import {
 import {
   extractBufferToTempDir,
   fetchReleaseAssetsFromApi,
+  fetchWithTransientRetry,
   getGitHubAuthToken,
   isAgentWeaveReleaseAsset,
   readResponseBuffer,
@@ -64,6 +65,7 @@ export async function acquireArchiveUrlSource(options: {
   url: string
   headers?: Record<string, string>
   fetchImpl?: typeof fetch
+  retryDelaysMs?: readonly number[]
   onProgress?: OperationProgressReporter
 }): Promise<ResolvedSourceRoot> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch
@@ -72,10 +74,22 @@ export async function acquireArchiveUrlSource(options: {
   options.onProgress?.({ phase: 'acquire', status: 'start', message })
   let response: Response
   try {
-    response = await fetchFn(options.url, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-      headers: { 'User-Agent': 'agentweave-install', ...options.headers },
+    response = await fetchWithTransientRetry({
+      url: options.url,
+      init: {
+        redirect: 'follow',
+        headers: { 'User-Agent': 'agentweave-install', ...options.headers },
+      },
+      timeoutMs: DOWNLOAD_TIMEOUT_MS,
+      fetchImpl: fetchFn,
+      retryDelaysMs: options.retryDelaysMs,
+      onRetry: (attempt) => {
+        options.onProgress?.({
+          phase: 'acquire',
+          status: 'update',
+          message: `${message}（第 ${attempt} 次重试）`,
+        })
+      },
     })
   } catch (error) {
     options.onProgress?.({
@@ -91,6 +105,7 @@ export async function acquireArchiveUrlSource(options: {
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     options.onProgress?.({
       phase: 'acquire',
       status: 'error',
@@ -138,16 +153,25 @@ export async function acquireArchiveUrlSource(options: {
   )
 }
 
+export type AutoProbeMiss = {
+  kind: 'not-found' | 'error'
+  detail: string
+  url: string
+}
+
 export async function acquireGitHubReleaseSource(options: {
   owner: string
   repo: string
   ref?: string
   asset?: string
   explicit: boolean
+  skipDirectProbe?: boolean
   interactive?: boolean
   prompt?: (question: string) => Promise<string>
   log?: (line: string) => void
   fetchImpl?: typeof fetch
+  retryDelaysMs?: readonly number[]
+  onAutoProbeMissed?: (miss: AutoProbeMiss) => void
   onProgress?: OperationProgressReporter
 }): Promise<ResolvedSourceRoot | null> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch
@@ -161,105 +185,137 @@ export async function acquireGitHubReleaseSource(options: {
   )
   const downloadLabel = `正在下载 Release 资产 ${directAssetName}`
   const startedAt = Date.now()
-  if (options.explicit) {
-    options.onProgress?.({
-      phase: 'acquire',
-      status: 'start',
-      message: downloadLabel,
-    })
-  }
+  const token = getGitHubAuthToken()
 
-  // Step 1: Try GitHub's zero-API-quota direct download URL first.
-  let directResponse: Response
-  try {
-    directResponse = await fetchFn(directUrl, {
-      redirect: 'follow',
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-      headers: { 'User-Agent': 'agentweave-install' },
-    })
-  } catch (error) {
-    if (!options.explicit) return null
-    options.onProgress?.({
-      phase: 'acquire',
-      status: 'error',
-      message: `下载 Release 资产失败（${directAssetName}）`,
-      durationMs: Date.now() - startedAt,
-    })
-    const detail = error instanceof Error ? error.message : String(error)
-    throw new Error(`下载 GitHub Release 归档失败（${directUrl}）：${detail}`, {
-      cause: error,
-    })
-  }
-
-  if (directResponse.ok) {
-    if (!options.explicit) {
+  if (!options.skipDirectProbe) {
+    if (options.explicit) {
       options.onProgress?.({
         phase: 'acquire',
         status: 'start',
         message: downloadLabel,
       })
     }
-    let downloaded: { buffer: Buffer; bytesTotal?: number }
+
+    // Step 1: Try GitHub's zero-API-quota direct download URL first (with transient retry).
+    let directResponse: Response
     try {
-      downloaded = await readResponseBuffer(
-        directResponse,
-        directUrl,
-        options.onProgress,
-        downloadLabel,
-      )
+      directResponse = await fetchWithTransientRetry({
+        url: directUrl,
+        init: {
+          redirect: 'follow',
+          headers: { 'User-Agent': 'agentweave-install' },
+        },
+        timeoutMs: DOWNLOAD_TIMEOUT_MS,
+        fetchImpl: fetchFn,
+        retryDelaysMs: options.retryDelaysMs,
+        onRetry: options.explicit
+          ? (attempt) => {
+              options.onProgress?.({
+                phase: 'acquire',
+                status: 'update',
+                message: `${downloadLabel}（第 ${attempt} 次重试）`,
+              })
+            }
+          : undefined,
+      })
     } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      if (!options.explicit) {
+        options.onAutoProbeMissed?.({ kind: 'error', detail, url: directUrl })
+        return null
+      }
       options.onProgress?.({
         phase: 'acquire',
         status: 'error',
         message: `下载 Release 资产失败（${directAssetName}）`,
         durationMs: Date.now() - startedAt,
       })
-      throw error
+      throw new Error(
+        `下载 GitHub Release 归档失败（${directUrl}）：${detail}`,
+        {
+          cause: error,
+        },
+      )
     }
-    options.onProgress?.({
-      phase: 'acquire',
-      status: 'success',
-      message: `已下载 Release 资产 ${directAssetName}`,
-      bytesLoaded: downloaded.buffer.byteLength,
-      ...(downloaded.bytesTotal !== undefined && {
-        bytesTotal: downloaded.bytesTotal,
-      }),
-      durationMs: Date.now() - startedAt,
-    })
-    return extractBufferToTempDir(
-      downloaded.buffer,
-      directUrl,
-      'release',
-      options.onProgress,
-    )
-  }
 
-  if (!options.explicit) return null
+    if (directResponse.ok) {
+      if (!options.explicit) {
+        options.onProgress?.({
+          phase: 'acquire',
+          status: 'start',
+          message: downloadLabel,
+        })
+      }
+      let downloaded: { buffer: Buffer; bytesTotal?: number }
+      try {
+        downloaded = await readResponseBuffer(
+          directResponse,
+          directUrl,
+          options.onProgress,
+          downloadLabel,
+        )
+      } catch (error) {
+        options.onProgress?.({
+          phase: 'acquire',
+          status: 'error',
+          message: `下载 Release 资产失败（${directAssetName}）`,
+          durationMs: Date.now() - startedAt,
+        })
+        throw error
+      }
+      options.onProgress?.({
+        phase: 'acquire',
+        status: 'success',
+        message: `已下载 Release 资产 ${directAssetName}`,
+        bytesLoaded: downloaded.buffer.byteLength,
+        ...(downloaded.bytesTotal !== undefined && {
+          bytesTotal: downloaded.bytesTotal,
+        }),
+        durationMs: Date.now() - startedAt,
+      })
+      return extractBufferToTempDir(
+        downloaded.buffer,
+        directUrl,
+        'release',
+        options.onProgress,
+      )
+    }
 
-  const token = getGitHubAuthToken()
-  if (requestedAsset && (!token || directResponse.status !== 404)) {
-    options.onProgress?.({
-      phase: 'acquire',
-      status: 'error',
-      message: `未找到指定 Release 资产 ${requestedAsset}`,
-      durationMs: Date.now() - startedAt,
-    })
-    const refLabel = options.ref?.trim() || 'latest'
-    throw new Error(
-      `在 GitHub Release（${options.owner}/${options.repo} @ ${refLabel}）中未找到指定资产「${requestedAsset}」（HTTP ${directResponse.status}）`,
-    )
-  }
+    await directResponse.body?.cancel().catch(() => {})
 
-  if (directResponse.status !== 404) {
-    options.onProgress?.({
-      phase: 'acquire',
-      status: 'error',
-      message: `下载 Release 归档失败（HTTP ${directResponse.status}）`,
-      durationMs: Date.now() - startedAt,
-    })
-    throw new Error(
-      `下载 GitHub Release 归档失败（HTTP ${directResponse.status}）：${directUrl}`,
-    )
+    if (!options.explicit) {
+      options.onAutoProbeMissed?.({
+        kind: directResponse.status === 404 ? 'not-found' : 'error',
+        detail: `HTTP ${directResponse.status}`,
+        url: directUrl,
+      })
+      return null
+    }
+
+    if (requestedAsset && (!token || directResponse.status !== 404)) {
+      options.onProgress?.({
+        phase: 'acquire',
+        status: 'error',
+        message: `未找到指定 Release 资产 ${requestedAsset}`,
+        durationMs: Date.now() - startedAt,
+      })
+      const refLabel = options.ref?.trim() || 'latest'
+      throw new Error(
+        `在 GitHub Release（${options.owner}/${options.repo} @ ${refLabel}）中未找到指定资产「${requestedAsset}」（HTTP ${directResponse.status}）`,
+      )
+    }
+
+    if (directResponse.status !== 404) {
+      options.onProgress?.({
+        phase: 'acquire',
+        status: 'error',
+        message: `下载 Release 归档失败（HTTP ${directResponse.status}）`,
+        durationMs: Date.now() - startedAt,
+      })
+      throw new Error(
+        `下载 GitHub Release 归档失败（HTTP ${directResponse.status}）：${directUrl}`,
+      )
+    }
   }
 
   // Step 2: Explicit --release missed default filename (or private repo with token); inspect release assets via API.
@@ -315,6 +371,7 @@ export async function acquireGitHubReleaseSource(options: {
         }
       : undefined,
     fetchImpl: fetchFn,
+    retryDelaysMs: options.retryDelaysMs,
     onProgress: options.onProgress,
   })
   return { ...assetSource, sourceKind: 'release' }

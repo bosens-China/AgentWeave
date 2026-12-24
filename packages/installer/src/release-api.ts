@@ -6,7 +6,7 @@ import {
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractTarGzBuffer } from './archive.js'
+import { extractTarGzBuffer, isInstallerExtractablePath } from './archive.js'
 import type { ResolvedSourceRoot } from './source.js'
 
 const MAX_DOWNLOAD_BYTES = 256 * 1024 * 1024
@@ -31,6 +31,63 @@ export function isAgentWeaveReleaseAsset(name: string): boolean {
   return name === RELEASE_BUNDLE_FILE || name.endsWith(RELEASE_BUNDLE_SUFFIX)
 }
 
+export const DEFAULT_TRANSIENT_RETRY_DELAYS_MS = [350, 800] as const
+
+export function isTransientHttpStatus(status: number): boolean {
+  return status === 429 || (status >= 500 && status <= 599)
+}
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * Runs a single HTTP fetch with lightweight retries for transient network
+ * failures and 5xx / 429 responses. Definitive 4xx statuses (including 404)
+ * are returned immediately without retrying.
+ */
+export async function fetchWithTransientRetry(options: {
+  url: string
+  init: RequestInit
+  timeoutMs: number
+  fetchImpl: typeof fetch
+  retryDelaysMs?: readonly number[]
+  onRetry?: (attempt: number, reason: string) => void
+}): Promise<Response> {
+  const delays = options.retryDelaysMs ?? DEFAULT_TRANSIENT_RETRY_DELAYS_MS
+  let lastError: unknown
+
+  for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+    try {
+      const response = await options.fetchImpl(options.url, {
+        ...options.init,
+        signal: AbortSignal.timeout(options.timeoutMs),
+      })
+      if (isTransientHttpStatus(response.status) && attempt < delays.length) {
+        const reason = `HTTP ${response.status}`
+        await response.body?.cancel().catch(() => {})
+        options.onRetry?.(attempt + 1, reason)
+        await sleepMs(delays[attempt])
+        continue
+      }
+      return response
+    } catch (error) {
+      lastError = error
+      const isTimeout = error instanceof Error && error.name === 'TimeoutError'
+      if (!isTimeout && attempt < delays.length) {
+        const detail = error instanceof Error ? error.message : String(error)
+        options.onRetry?.(attempt + 1, detail)
+        await sleepMs(delays[attempt])
+        continue
+      }
+      throw lastError
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error(String(lastError))
+}
+
 export async function readResponseBuffer(
   response: Response,
   url: string,
@@ -43,6 +100,7 @@ export async function readResponseBuffer(
     const declared = Number.parseInt(contentLength, 10)
     if (Number.isFinite(declared) && declared > 0) {
       if (declared > MAX_DOWNLOAD_BYTES) {
+        await response.body?.cancel().catch(() => {})
         throw new Error(`远程归档体积超出安全上限（256 MiB）：${url}`)
       }
       bytesTotal = declared
@@ -108,7 +166,9 @@ export async function extractBufferToTempDir(
     message: '正在解压构建产物',
   })
   try {
-    await extractTarGzBuffer(gzBuffer, extractDir)
+    await extractTarGzBuffer(gzBuffer, extractDir, {
+      pathFilter: isInstallerExtractablePath,
+    })
     onProgress?.({
       phase: 'acquire',
       status: 'success',
@@ -169,6 +229,7 @@ export async function fetchReleaseAssetsFromApi(options: {
   }
 
   if (response.status === 404) {
+    await response.body?.cancel().catch(() => {})
     const refHint = ref?.trim()
       ? `标签「${ref.trim()}」`
       : '最新正式版（latest）'
@@ -178,12 +239,14 @@ export async function fetchReleaseAssetsFromApi(options: {
   }
 
   if (response.status === 403 || response.status === 429) {
+    await response.body?.cancel().catch(() => {})
     throw new Error(
       `GitHub API 请求受限（HTTP ${response.status}）。请设置环境变量 GITHUB_TOKEN，或直接使用标准文件名「${RELEASE_BUNDLE_FILE}」/ 完整压缩包 URL 安装`,
     )
   }
 
   if (!response.ok) {
+    await response.body?.cancel().catch(() => {})
     throw new Error(
       `查询 GitHub Releases API 失败（HTTP ${response.status}）：${apiUrl}`,
     )

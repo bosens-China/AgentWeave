@@ -3,19 +3,22 @@ import { execFileCrossPlatform } from '@agentweave/protocol/node'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { extractTarGzFile } from './archive.js'
+import { extractTarGzFile, isInstallerExtractablePath } from './archive.js'
 import {
   acquireArchiveUrlSource,
   acquireGitHubReleaseSource,
   isArchivePath,
   isArchiveUrl,
   parseGitHubRepo,
+  type AutoProbeMiss,
 } from './release.js'
 
 export {
+  BuildManifestNotFoundError,
   loadBuildArtifacts,
   type LoadedBuildArtifacts,
 } from './manifest-loader.js'
+export { loadOrRecoverBuildArtifacts } from './source-recover.js'
 
 const GITHUB_SHORTHAND = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u
 const REMOTE_URL_PATTERN = /^(?:https?:\/\/|ssh:\/\/|git@|file:\/\/)/iu
@@ -53,11 +56,17 @@ export function normalizeGitUrl(source: string): string {
 
 export type InstallSourceKind = 'local' | 'archive' | 'release' | 'git'
 
+export type AutoReleaseProbeMiss = AutoProbeMiss & {
+  owner: string
+  repo: string
+}
+
 export type ResolvedSourceRoot = {
   root: string
   remote: boolean
   sourceKind?: InstallSourceKind
   displaySource: string
+  autoReleaseMiss?: AutoReleaseProbeMiss
   cleanup: () => Promise<void>
 }
 
@@ -71,6 +80,7 @@ export type AcquireInstallSourceOptions = {
   prompt?: (question: string) => Promise<string>
   log?: (line: string) => void
   fetchImpl?: typeof fetch
+  retryDelaysMs?: readonly number[]
   onProgress?: OperationProgressReporter
 }
 
@@ -122,7 +132,9 @@ export async function acquireInstallSource(
         message: '正在解压本地归档',
       })
       try {
-        await extractTarGzFile(localCandidate, extractDir)
+        await extractTarGzFile(localCandidate, extractDir, {
+          pathFilter: isInstallerExtractablePath,
+        })
         options.onProgress?.({
           phase: 'acquire',
           status: 'success',
@@ -157,6 +169,7 @@ export async function acquireInstallSource(
     return acquireArchiveUrlSource({
       url: trimmed,
       fetchImpl: options.fetchImpl,
+      retryDelaysMs: options.retryDelaysMs,
       onProgress: options.onProgress,
     })
   }
@@ -179,6 +192,7 @@ export async function acquireInstallSource(
       prompt: options.prompt,
       log: options.log,
       fetchImpl: options.fetchImpl,
+      retryDelaysMs: options.retryDelaysMs,
       onProgress: options.onProgress,
     })
     if (!resolved) {
@@ -195,12 +209,21 @@ export async function acquireInstallSource(
 
   // 4. Auto mode for bare GitHub repo (no `--ref`): try zero-API-quota Release direct URL first,
   //    then fall back transparently to shallow `git clone` of default branch.
+  let autoReleaseMiss: AutoReleaseProbeMiss | undefined
   if (!options.ref?.trim() && githubRepo) {
     const autoRelease = await acquireGitHubReleaseSource({
       owner: githubRepo.owner,
       repo: githubRepo.repo,
       explicit: false,
       fetchImpl: options.fetchImpl,
+      retryDelaysMs: options.retryDelaysMs,
+      onAutoProbeMissed: (miss) => {
+        autoReleaseMiss = {
+          ...miss,
+          owner: githubRepo.owner,
+          repo: githubRepo.repo,
+        }
+      },
       onProgress: options.onProgress,
     })
     if (autoRelease) {
@@ -269,6 +292,7 @@ export async function acquireInstallSource(
     remote: true,
     sourceKind: 'git',
     displaySource: repoUrl,
+    ...(autoReleaseMiss && { autoReleaseMiss }),
     cleanup,
   }
 }

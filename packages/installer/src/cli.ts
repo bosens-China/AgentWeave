@@ -22,7 +22,7 @@ import {
   createTerminalProgressReporter,
   type TerminalProgressStream,
 } from './progress.js'
-import { acquireInstallSource, loadBuildArtifacts } from './source.js'
+import { acquireInstallSource, loadOrRecoverBuildArtifacts } from './source.js'
 import { runUninstallCli } from './uninstall-cli.js'
 
 export { runCleanupCli, runUninstallCli }
@@ -73,6 +73,7 @@ export type RunInstallerCliOptions = {
   prompt?: (question: string) => Promise<string>
   log?: (line: string) => void
   fetchImpl?: typeof fetch
+  retryDelaysMs?: readonly number[]
   progressStream?: TerminalProgressStream
   progressTty?: boolean
   onProgress?: OperationProgressReporter
@@ -168,13 +169,22 @@ export async function runInstallerCli(
       prompt: ask,
       log,
       fetchImpl: options.fetchImpl,
+      retryDelaysMs: options.retryDelaysMs,
       onProgress: report,
     })
 
-    const { buildDir, manifest } = await loadBuildArtifacts(
-      acquired.root,
-      values.dir,
-    )
+    const recovered = await loadOrRecoverBuildArtifacts({
+      acquired,
+      subDir: values.dir,
+      interactive: interactive && !values.json,
+      prompt: ask,
+      log,
+      fetchImpl: options.fetchImpl,
+      retryDelaysMs: options.retryDelaysMs,
+      onProgress: report,
+    })
+    acquired = recovered.acquired
+    const { buildDir, manifest } = recovered.artifacts
 
     const pluginFilter = values.plugin?.length
       ? new Set(values.plugin.map((p) => p.trim()).filter(Boolean))
