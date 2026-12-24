@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.11.2...cli-v0.12.0) (2026-12-24)
+
+
+### Features
+
+* 支持 Release 归档按内容去重打包与消费端透明展开 ([c3e9619](https://github.com/bosens-China/AgentWeave/commit/c3e961960600fb25f5ae10b66cae5912121a5596))
+
 ## [0.11.2](https://github.com/bosens-China/AgentWeave/compare/cli-v0.11.1...cli-v0.11.2) (2026-12-23)
 
 

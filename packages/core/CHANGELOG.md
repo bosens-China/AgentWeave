@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.6.1...core-v0.7.0) (2026-12-24)
+
+
+### Features
+
+* 支持 Release 归档按内容去重打包与消费端透明展开 ([c3e9619](https://github.com/bosens-China/AgentWeave/commit/c3e961960600fb25f5ae10b66cae5912121a5596))
+
 ## [0.6.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.6.0...core-v0.6.1) (2026-12-23)
 
 
