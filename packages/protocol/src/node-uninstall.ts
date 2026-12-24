@@ -53,6 +53,7 @@ export {
 } from './node-codex-agents.js'
 export {
   MAX_TAR_GZ_BYTES,
+  MAX_TAR_GZ_EXPANDED_BYTES,
   MAX_TAR_GZ_FILES,
   TAR_BLOCK_SIZE,
   parseTarGzBuffer,

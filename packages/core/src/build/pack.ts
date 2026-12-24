@@ -26,9 +26,20 @@ import {
   safeChildPath,
 } from './build-files.js'
 import { loadPluginProjectSources } from './build-prepare.js'
-import { createTarGzBuffer, type TarEntry } from './tar-encode.js'
+import {
+  assertNoReservedArchivePaths,
+  createTarGzBuffer,
+  deduplicateTarEntries,
+  type PackDeduplicationSummary,
+  type TarEntry,
+} from './tar-encode.js'
 
-export { createTarGzBuffer, type TarEntry } from './tar-encode.js'
+export {
+  createTarGzBuffer,
+  deduplicateTarEntries,
+  type PackDeduplicationSummary,
+  type TarEntry,
+} from './tar-encode.js'
 
 export type PackBuildArtifactsOptions = {
   /** Directory containing `agentweave-build.json`, or a project root containing `dist/agentweave-build.json`. */
@@ -41,6 +52,8 @@ export type PackBuildArtifactsOptions = {
   overrides?: Record<string, string>
   /** Optional cache directory forwarded when collecting snapshots. */
   cacheDir?: string
+  /** Deduplicate identical files across platform targets via `.agentweave-blobs/` (default `true`). */
+  dedupe?: boolean
 }
 
 export type PackBuildArtifactsResult = {
@@ -50,6 +63,7 @@ export type PackBuildArtifactsResult = {
   bytes: number
   sha256: string
   manifest: BuildManifest
+  deduplicated?: PackDeduplicationSummary
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -284,8 +298,13 @@ export async function packBuildArtifacts(
     }
   }
 
-  const archiveEntries = [...entriesByPath.values()]
-  const gzBuffer = await createTarGzBuffer(archiveEntries)
+  const rawEntries = [...entriesByPath.values()]
+  assertNoReservedArchivePaths(rawEntries)
+  const prepared =
+    options.dedupe === false
+      ? { entries: rawEntries, deduplicated: undefined }
+      : deduplicateTarEntries(rawEntries, manifest)
+  const gzBuffer = await createTarGzBuffer(prepared.entries)
   const sha256 = createHash('sha256').update(gzBuffer).digest('hex')
 
   const archivePath = options.outFile
@@ -305,9 +324,10 @@ export async function packBuildArtifacts(
   return {
     archivePath,
     buildDir,
-    files: archiveEntries.length,
+    files: rawEntries.length,
     bytes: gzBuffer.length,
     sha256,
     manifest,
+    ...(prepared.deduplicated && { deduplicated: prepared.deduplicated }),
   }
 }

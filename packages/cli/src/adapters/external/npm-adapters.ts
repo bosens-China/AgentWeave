@@ -420,6 +420,7 @@ export async function installNpmAdapter(
 
   const extracted = await readTarGzTree(tarballBuffer, {
     maxBytes: MAX_EXTRACTED_TARBALL_BYTES,
+    maxExpandedBytes: MAX_EXTRACTED_TARBALL_BYTES,
     maxFiles: MAX_EXTRACTED_TARBALL_FILES,
   })
   const packageFiles: Record<string, string> = Object.create(null)

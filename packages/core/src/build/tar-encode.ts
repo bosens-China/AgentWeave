@@ -1,3 +1,14 @@
+import {
+  ARCHIVE_BLOBS_DIR,
+  ARCHIVE_INDEX_FILE,
+  ARCHIVE_INDEX_VERSION,
+  BUILD_MANIFEST_FILE,
+  DEDUPED_ARCHIVE_MANIFEST_VERSION,
+  type ArchiveIndex,
+  type ArchiveIndexEntry,
+  type BuildManifest,
+} from '@agentweave/protocol'
+import { createHash } from 'node:crypto'
 import { promisify } from 'node:util'
 import { gzip } from 'node:zlib'
 import { normalizeRelativePath } from '../config.js'
@@ -125,4 +136,146 @@ export async function createTarGzBuffer(entries: TarEntry[]): Promise<Buffer> {
   chunks.push(Buffer.alloc(TAR_BLOCK_SIZE * 2, 0))
   const tarBuffer = Buffer.concat(chunks)
   return gzipAsync(tarBuffer, { level: 9 })
+}
+
+export type PackDeduplicationSummary = {
+  uniqueBlobs: number
+  dedupedFiles: number
+  savedRawBytes: number
+}
+
+const ARCHIVE_BLOBS_PREFIX = `${ARCHIVE_BLOBS_DIR}/`
+
+export function assertNoReservedArchivePaths(entries: TarEntry[]): void {
+  const seen = new Set<string>()
+  for (const entry of entries) {
+    const normalized = normalizeRelativePath(entry.path, 'tarEntry')
+    if (
+      normalized === ARCHIVE_INDEX_FILE ||
+      normalized === ARCHIVE_BLOBS_DIR ||
+      normalized.startsWith(ARCHIVE_BLOBS_PREFIX)
+    ) {
+      throw new Error(`构建产物包含归档保留路径，拒绝打包：${normalized}`)
+    }
+    if (seen.has(normalized)) {
+      throw new Error(`归档包含重复路径，拒绝打包：${normalized}`)
+    }
+    seen.add(normalized)
+  }
+}
+
+/**
+ * Deduplicates identical file contents across platform targets and source snapshots
+ * into content-addressed `.agentweave-blobs/<sha256>` objects plus `.agentweave-archive.json`.
+ */
+export function deduplicateTarEntries(
+  entries: TarEntry[],
+  manifest: BuildManifest,
+): {
+  entries: TarEntry[]
+  deduplicated?: PackDeduplicationSummary
+} {
+  assertNoReservedArchivePaths(entries)
+  let manifestEntry: TarEntry | null = null
+  const payloadEntries: TarEntry[] = []
+
+  for (const entry of entries) {
+    const normalized = normalizeRelativePath(entry.path, 'tarEntry')
+    if (normalized === BUILD_MANIFEST_FILE) {
+      manifestEntry = { ...entry, path: normalized }
+    } else {
+      payloadEntries.push({ ...entry, path: normalized })
+    }
+  }
+
+  const byHash = new Map<string, TarEntry[]>()
+  for (const entry of payloadEntries) {
+    const hash = createHash('sha256').update(entry.content).digest('hex')
+    const group = byHash.get(hash)
+    if (group) {
+      group.push(entry)
+    } else {
+      byHash.set(hash, [entry])
+    }
+  }
+
+  let hasDuplicates = false
+  for (const group of byHash.values()) {
+    if (group.length >= 2) {
+      hasDuplicates = true
+      break
+    }
+  }
+  if (!hasDuplicates) {
+    return { entries }
+  }
+
+  const finalEntries: TarEntry[] = []
+  const indexEntries: Record<string, ArchiveIndexEntry> = Object.create(null)
+  let uniqueBlobs = 0
+  let dedupedFiles = 0
+  let savedRawBytes = 0
+
+  if (manifestEntry) {
+    const archivedManifest: BuildManifest = {
+      ...manifest,
+      version:
+        manifest.version < DEDUPED_ARCHIVE_MANIFEST_VERSION
+          ? DEDUPED_ARCHIVE_MANIFEST_VERSION
+          : manifest.version,
+    }
+    finalEntries.push({
+      path: BUILD_MANIFEST_FILE,
+      content: Buffer.from(
+        `${JSON.stringify(archivedManifest, null, 2)}\n`,
+        'utf8',
+      ),
+      mode: 0o644,
+    })
+  }
+
+  for (const [hash, group] of byHash.entries()) {
+    if (group.length < 2) {
+      finalEntries.push(group[0])
+      continue
+    }
+    uniqueBlobs += 1
+    dedupedFiles += group.length
+    savedRawBytes += group[0].content.length * (group.length - 1)
+    finalEntries.push({
+      path: `${ARCHIVE_BLOBS_DIR}/${hash}`,
+      content: group[0].content,
+      mode: 0o644,
+    })
+    for (const item of group) {
+      const isExec = (item.mode & 0o111) !== 0
+      indexEntries[item.path] = isExec
+        ? { blob: hash, mode: 0o755 }
+        : { blob: hash }
+    }
+  }
+
+  const sortedIndexEntries: Record<string, ArchiveIndexEntry> =
+    Object.create(null)
+  for (const key of Object.keys(indexEntries).sort()) {
+    sortedIndexEntries[key] = indexEntries[key]
+  }
+  const archiveIndex: ArchiveIndex = {
+    version: ARCHIVE_INDEX_VERSION,
+    entries: sortedIndexEntries,
+  }
+  finalEntries.push({
+    path: ARCHIVE_INDEX_FILE,
+    content: Buffer.from(JSON.stringify(archiveIndex), 'utf8'),
+    mode: 0o644,
+  })
+
+  return {
+    entries: finalEntries,
+    deduplicated: {
+      uniqueBlobs,
+      dedupedFiles,
+      savedRawBytes,
+    },
+  }
 }

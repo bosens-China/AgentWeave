@@ -15,11 +15,17 @@ export async function readTarGzTree(
   gzBuffer: Buffer,
   {
     maxBytes = MAX_RELEASE_ARCHIVE_BYTES,
+    maxExpandedBytes,
     maxFiles = MAX_TAR_GZ_FILES,
-  }: { maxBytes?: number; maxFiles?: number } = {},
+  }: {
+    maxBytes?: number
+    maxExpandedBytes?: number
+    maxFiles?: number
+  } = {},
 ): Promise<{ files: Tree['files']; modes: Record<string, number> }> {
   const { entries } = await parseTarGzBuffer(gzBuffer, {
     maxBytes,
+    ...(maxExpandedBytes !== undefined && { maxExpandedBytes }),
     maxFiles,
     label: 'Release 归档',
     validatePath: validFilePath,
@@ -27,10 +33,16 @@ export async function readTarGzTree(
 
   const files: Tree['files'] = Object.create(null)
   const modes: Record<string, number> = Object.create(null)
+  const base64ByBuffer = new Map<Buffer, string>()
 
   for (const entry of entries) {
     if (entry.type !== 'file') continue
-    files[entry.path] = entry.content.toString('base64')
+    let encoded = base64ByBuffer.get(entry.content)
+    if (encoded === undefined) {
+      encoded = entry.content.toString('base64')
+      base64ByBuffer.set(entry.content, encoded)
+    }
+    files[entry.path] = encoded
     if ((entry.mode & 0o111) !== 0) modes[entry.path] = 0o755
   }
 

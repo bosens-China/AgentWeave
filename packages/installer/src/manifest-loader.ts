@@ -22,6 +22,13 @@ async function pathExists(targetPath: string): Promise<boolean> {
   }
 }
 
+export class BuildManifestNotFoundError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BuildManifestNotFoundError'
+  }
+}
+
 export type LoadedBuildArtifacts = {
   buildDir: string
   manifestPath: string
@@ -41,8 +48,10 @@ function validateBuildManifest(
       raw.version,
     )
   ) {
+    const maxSupportedVersion = Math.max(...SUPPORTED_BUILD_MANIFEST_VERSIONS)
     const upgradeHint =
-      typeof raw.version === 'number' && raw.version > BUILD_MANIFEST_VERSION
+      typeof raw.version === 'number' &&
+      raw.version > Math.max(BUILD_MANIFEST_VERSION, maxSupportedVersion)
         ? '，请运行 npx @agentweave/install@latest 升级安装器后重试'
         : ''
     throw new Error(
@@ -155,7 +164,7 @@ export async function loadBuildArtifacts(
   }
 
   if (!manifestPath) {
-    throw new Error(
+    throw new BuildManifestNotFoundError(
       `未找到 Core 构建产物（${BUILD_MANIFEST_FILE}）。@agentweave/install 仅安装经 @agentweave/core 构建生成的平台成品包，请先在插件仓库中运行 agentweave-core build。`,
     )
   }

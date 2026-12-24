@@ -1,4 +1,11 @@
-import { BUILD_MANIFEST_FILE, RELEASE_BUNDLE_FILE } from '@agentweave/protocol'
+import {
+  ARCHIVE_BLOBS_DIR,
+  ARCHIVE_INDEX_FILE,
+  BUILD_MANIFEST_FILE,
+  DEDUPED_ARCHIVE_MANIFEST_VERSION,
+  RELEASE_BUNDLE_FILE,
+} from '@agentweave/protocol'
+import { parseTarGzBuffer } from '@agentweave/protocol/node'
 import { execFile } from 'node:child_process'
 import {
   chmod,
@@ -73,6 +80,11 @@ describe('@agentweave/core release archive packing', () => {
     expect(output.pack.files).toBeGreaterThan(5)
     expect(output.pack.bytes).toBeGreaterThan(0)
     expect(output.pack.sha256).toMatch(/^[a-f0-9]{64}$/u)
+    expect(output.pack.deduplicated.uniqueBlobs).toBeGreaterThan(0)
+    expect(output.pack.deduplicated.dedupedFiles).toBeGreaterThan(
+      output.pack.deduplicated.uniqueBlobs,
+    )
+    expect(output.pack.deduplicated.savedRawBytes).toBeGreaterThan(0)
 
     // Default output is sibling of dist/, never inside dist/
     await expect(
@@ -80,7 +92,7 @@ describe('@agentweave/core release archive packing', () => {
     ).rejects.toThrow()
     expect((await stat(expectedArchive)).isFile()).toBe(true)
 
-    // System tar can list and extract the generated archive (POSIX standard check)
+    // System tar can still list and extract the POSIX archive container
     const extractDir = join(dir, 'extracted')
     await mkdir(extractDir, { recursive: true })
     await exec('tar', ['-xzf', expectedArchive, '-C', extractDir])
@@ -89,45 +101,45 @@ describe('@agentweave/core release archive packing', () => {
       await readFile(join(extractDir, BUILD_MANIFEST_FILE), 'utf8'),
     )
     expect(extractedManifest.pluginName).toBe('pack-demo')
+    expect(extractedManifest.version).toBe(DEDUPED_ARCHIVE_MANIFEST_VERSION)
+    expect((await stat(join(extractDir, ARCHIVE_INDEX_FILE))).isFile()).toBe(
+      true,
+    )
+    expect(
+      (await stat(join(extractDir, ARCHIVE_BLOBS_DIR))).isDirectory(),
+    ).toBe(true)
+
+    // Protocol parser transparently expands deduplicated entries to logical paths
+    const { entries } = await parseTarGzBuffer(await readFile(expectedArchive))
+    const byPath = new Map(
+      entries.filter((e) => e.type === 'file').map((e) => [e.path, e] as const),
+    )
 
     // Hidden plugin manifest directories are preserved
-    expect(
-      (
-        await stat(
-          join(extractDir, 'claude/pack-demo/.claude-plugin/plugin.json'),
-        )
-      ).isFile(),
-    ).toBe(true)
-    expect(
-      (
-        await stat(
-          join(extractDir, 'cursor/pack-demo/.cursor-plugin/plugin.json'),
-        )
-      ).isFile(),
-    ).toBe(true)
+    expect(byPath.has('claude/pack-demo/.claude-plugin/plugin.json')).toBe(true)
+    expect(byPath.has('cursor/pack-demo/.cursor-plugin/plugin.json')).toBe(true)
 
     // Long UTF-8 filename preserved cleanly
-    expect(
-      await readFile(
-        join(
-          extractDir,
-          'antigravity/pack-demo/skills/audit/references/这是一个非常长非常长的中文参考文档名称用来测试超过一百字节的PAX扩展头部编码是否完全兼容标准工具.md',
-        ),
-        'utf8',
-      ),
-    ).toBe('# 中文文档\n')
+    const longDoc = byPath.get(
+      'antigravity/pack-demo/skills/audit/references/这是一个非常长非常长的中文参考文档名称用来测试超过一百字节的PAX扩展头部编码是否完全兼容标准工具.md',
+    )
+    expect(longDoc?.content.toString('utf8')).toBe('# 中文文档\n')
 
     // Executable bit preserved on POSIX platforms
     if (process.platform !== 'win32') {
-      const binStat = await stat(
-        join(extractDir, 'cursor/pack-demo/skills/audit/scripts/run-tool'),
+      const binEntry = byPath.get(
+        'cursor/pack-demo/skills/audit/scripts/run-tool',
       )
-      expect(binStat.mode & 0o111).not.toBe(0)
+      expect(binEntry).toBeDefined()
+      expect((binEntry?.mode ?? 0) & 0o111).not.toBe(0)
     }
 
     // Source files & unrelated README are never included in the archive
-    await expect(stat(join(extractDir, 'agentweave'))).rejects.toThrow()
-    await expect(stat(join(extractDir, 'README.md'))).rejects.toThrow()
+    expect([...byPath.keys()].some((p) => p.startsWith('agentweave/'))).toBe(
+      false,
+    )
+    expect(byPath.has('README.md')).toBe(false)
+    expect(byPath.has(ARCHIVE_INDEX_FILE)).toBe(false)
   })
 
   it('packs only declared build outputs even when outDir is repo root (.)', async () => {
@@ -141,22 +153,97 @@ describe('@agentweave/core release archive packing', () => {
       outFile: join(dir, 'root-build.agentweave.tar.gz'),
     })
 
-    const extractDir = join(dir, 'extracted')
-    await mkdir(extractDir, { recursive: true })
-    await exec('tar', ['-xzf', packed.archivePath, '-C', extractDir])
-
-    expect((await stat(join(extractDir, BUILD_MANIFEST_FILE))).isFile()).toBe(
-      true,
+    const { entries } = await parseTarGzBuffer(
+      await readFile(packed.archivePath),
     )
-    expect(
-      (await stat(join(extractDir, 'cursor/pack-demo'))).isDirectory(),
-    ).toBe(true)
+    const paths = new Set(entries.map((e) => e.path))
+
+    expect(paths.has(BUILD_MANIFEST_FILE)).toBe(true)
+    expect([...paths].some((p) => p.startsWith('cursor/pack-demo/'))).toBe(true)
     // Unrelated files in repo root must NOT leak into archive
-    await expect(stat(join(extractDir, 'README.md'))).rejects.toThrow()
-    await expect(stat(join(extractDir, 'agentweave'))).rejects.toThrow()
-    await expect(
-      stat(join(extractDir, 'agentweave.config.ts')),
-    ).rejects.toThrow()
+    expect(paths.has('README.md')).toBe(false)
+    expect([...paths].some((p) => p.startsWith('agentweave/'))).toBe(false)
+    expect(paths.has('agentweave.config.ts')).toBe(false)
+  })
+
+  it('dramatically reduces archive size across targets via content deduplication while matching plain tar output byte-for-byte', async () => {
+    const dir = await makeTempDir()
+    const repo = join(dir, 'repo')
+    await createSamplePluginRepo(repo, 'dist')
+    await writeFile(
+      join(repo, 'agentweave.config.ts'),
+      `export default { outDir: 'dist', targets: ['codex', 'claude', 'cursor', 'antigravity', 'pi'] }\n`,
+    )
+    // Deterministic incompressible 256 KiB binary payload so gzip cannot deduplicate across >32 KiB distances
+    const payload = Buffer.alloc(256 * 1024)
+    let state = 0x12345678
+    for (let i = 0; i < payload.length; i += 1) {
+      state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+      payload[i] = (state >>> 24) & 0xff
+    }
+    await writeFile(
+      join(repo, 'agentweave/skills/audit/references/payload.bin'),
+      payload,
+    )
+
+    await buildPluginProject({ from: repo })
+    const deduped = await packBuildArtifacts({
+      from: join(repo, 'dist'),
+      outFile: join(dir, 'deduped.agentweave.tar.gz'),
+    })
+    const plain = await packBuildArtifacts({
+      from: join(repo, 'dist'),
+      outFile: join(dir, 'plain.agentweave.tar.gz'),
+      dedupe: false,
+    })
+
+    expect(deduped.deduplicated?.savedRawBytes).toBeGreaterThanOrEqual(
+      payload.length * 5,
+    )
+    expect(deduped.bytes).toBeLessThan(plain.bytes / 4)
+    expect(deduped.files).toBe(plain.files)
+
+    // System tar still verifies PAX long UTF-8 headers on plain tar.gz
+    const plainExtractDir = join(dir, 'plain-extracted')
+    await mkdir(plainExtractDir, { recursive: true })
+    await exec('tar', ['-xzf', plain.archivePath, '-C', plainExtractDir])
+    expect(
+      await readFile(
+        join(
+          plainExtractDir,
+          'antigravity/pack-demo/skills/audit/references/这是一个非常长非常长的中文参考文档名称用来测试超过一百字节的PAX扩展头部编码是否完全兼容标准工具.md',
+        ),
+        'utf8',
+      ),
+    ).toBe('# 中文文档\n')
+
+    // Parsed logical trees from deduped vs plain archives match identically (except manifest version)
+    const parsedDeduped = await parseTarGzBuffer(
+      await readFile(deduped.archivePath),
+    )
+    const parsedPlain = await parseTarGzBuffer(
+      await readFile(plain.archivePath),
+    )
+    const mapEntries = (
+      list: Awaited<ReturnType<typeof parseTarGzBuffer>>['entries'],
+    ) =>
+      new Map(
+        list
+          .filter(
+            (e): e is Extract<(typeof list)[number], { type: 'file' }> =>
+              e.type === 'file' && e.path !== BUILD_MANIFEST_FILE,
+          )
+          .map((e) => [e.path, e] as const),
+      )
+
+    const dedupedMap = mapEntries(parsedDeduped.entries)
+    const plainMap = mapEntries(parsedPlain.entries)
+    expect([...dedupedMap.keys()].sort()).toEqual([...plainMap.keys()].sort())
+    for (const [filePath, entry] of plainMap.entries()) {
+      const other = dedupedMap.get(filePath)
+      expect(other?.mode).toBe(entry.mode)
+      expect(other?.content.equals(entry.content)).toBe(true)
+    }
   })
 
   it('supports standalone `pack` CLI subcommand and fails on tampered outputs or symlinks', async () => {

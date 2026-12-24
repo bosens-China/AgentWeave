@@ -1,6 +1,7 @@
 import {
   BUILD_MANIFEST_FILE,
   SOURCE_SNAPSHOT_DIR,
+  SUPPORTED_BUILD_MANIFEST_VERSIONS,
   type BuildManifest,
 } from '@agentweave/protocol'
 import { parseTarGzBuffer } from '@agentweave/protocol/node'
@@ -69,27 +70,35 @@ export async function extractSourcesFromArchiveBuffer(
   const { entries } = await parseTarGzBuffer(gzBuffer, {
     label: options?.label ?? 'Release 归档',
   })
-  const files: Record<string, string> = {}
-  const modes: Record<string, number> = {}
-  for (const entry of entries) {
-    if (entry.type !== 'file') continue
-    files[entry.path] = entry.content.toString('base64')
-    if ((entry.mode & 0o111) !== 0) {
-      modes[entry.path] = entry.mode & 0o777
-    }
-  }
 
   const snapshotPrefix = `${SOURCE_SNAPSHOT_DIR}/`
   const snapshotNames = new Set<string>()
-  for (const path of Object.keys(files)) {
-    if (!path.startsWith(snapshotPrefix)) continue
-    const rest = path.slice(snapshotPrefix.length)
+  for (const entry of entries) {
+    if (entry.type !== 'file' || !entry.path.startsWith(snapshotPrefix))
+      continue
+    const rest = entry.path.slice(snapshotPrefix.length)
     const parts = rest.split('/')
     if (parts.length === 2 && parts[1] === FIXED_SOURCE_PATHS.manifest) {
       snapshotNames.add(parts[0])
     }
   }
+
+  const collectEntries = (prefix?: string) => {
+    const files: Record<string, string> = {}
+    const modes: Record<string, number> = {}
+    for (const entry of entries) {
+      if (entry.type !== 'file') continue
+      if (prefix && !entry.path.startsWith(prefix)) continue
+      files[entry.path] = entry.content.toString('base64')
+      if ((entry.mode & 0o111) !== 0) {
+        modes[entry.path] = entry.mode & 0o777
+      }
+    }
+    return { files, modes }
+  }
+
   if (snapshotNames.size > 0) {
+    const { files, modes } = collectEntries(snapshotPrefix)
     return [...snapshotNames].sort().map((name) => {
       const dir = `${SOURCE_SNAPSHOT_DIR}/${name}`
       const subFiles = subtree(files, dir)
@@ -104,15 +113,28 @@ export async function extractSourcesFromArchiveBuffer(
     })
   }
 
-  const rawManifest = files[BUILD_MANIFEST_FILE]
-  if (!rawManifest) {
+  const manifestEntry = entries.find(
+    (entry): entry is Extract<(typeof entries)[number], { type: 'file' }> =>
+      entry.type === 'file' && entry.path === BUILD_MANIFEST_FILE,
+  )
+  if (!manifestEntry) {
     throw new Error(
       `${options?.label ?? 'Release 归档'}缺少 ${BUILD_MANIFEST_FILE} 清单文件`,
     )
   }
   const manifest = JSON.parse(
-    Buffer.from(rawManifest, 'base64').toString('utf8'),
+    manifestEntry.content.toString('utf8'),
   ) as BuildManifest
+  if (
+    typeof manifest.version !== 'number' ||
+    !(SUPPORTED_BUILD_MANIFEST_VERSIONS as readonly number[]).includes(
+      manifest.version,
+    )
+  ) {
+    throw new Error(
+      `${options?.label ?? 'Release 归档'}使用了不支持的构建清单版本（version=${String(manifest.version)}，当前仅支持 v${SUPPORTED_BUILD_MANIFEST_VERSIONS.join(' / v')}），请升级 @agentweave/core 后重试`,
+    )
+  }
   const byPlugin = new Map<
     string,
     Array<{ targetId: string; dir: string; files: number }>
@@ -140,6 +162,8 @@ export async function extractSourcesFromArchiveBuffer(
       PREFERRED_EXTRACT_TARGETS.map((id) =>
         targets.find((t) => t.targetId === id),
       ).find(Boolean) ?? targets[0]
+    const dirPrefix = chosen.dir.endsWith('/') ? chosen.dir : `${chosen.dir}/`
+    const { files, modes } = collectEntries(dirPrefix)
     const subFiles = subtree(files, chosen.dir)
     const subModes = subtree(modes, chosen.dir)
     const src = extractPluginSource(

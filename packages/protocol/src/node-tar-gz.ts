@@ -1,8 +1,14 @@
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
+import {
+  expandDeduplicatedTarEntries,
+  isInternalArchiveEntryPath,
+  MAX_TAR_GZ_EXPANDED_BYTES,
+} from './node-archive-dedupe.js'
 
 const gunzipAsync = promisify(gunzip)
 
+export { MAX_TAR_GZ_EXPANDED_BYTES } from './node-archive-dedupe.js'
 export const TAR_BLOCK_SIZE = 512
 export const MAX_TAR_GZ_FILES = 10_000
 export const MAX_TAR_GZ_BYTES = 256 * 1024 * 1024 // 256 MiB decompressed limit
@@ -13,9 +19,11 @@ export type TarGzEntry =
 
 export type ParseTarGzOptions = {
   maxBytes?: number
+  maxExpandedBytes?: number
   maxFiles?: number
   label?: string
   validatePath?: (cleanedPath: string) => boolean
+  pathFilter?: (cleanedPath: string) => boolean
 }
 
 function isZeroBlock(buffer: Buffer, offset: number): boolean {
@@ -130,8 +138,16 @@ export async function parseTarGzBuffer(
   totalBytes: number
 }> {
   const maxBytes = options.maxBytes ?? MAX_TAR_GZ_BYTES
+  const maxExpandedBytes =
+    options.maxExpandedBytes ??
+    Math.min(MAX_TAR_GZ_EXPANDED_BYTES, Math.max(maxBytes * 8, maxBytes))
   const maxFiles = options.maxFiles ?? MAX_TAR_GZ_FILES
   const label = options.label ?? '压缩包'
+  const rawValidatePath = options.validatePath
+    ? (cleanedPath: string) =>
+        isInternalArchiveEntryPath(cleanedPath) ||
+        options.validatePath!(cleanedPath)
+    : undefined
 
   let tarBuffer: Buffer
   try {
@@ -205,11 +221,7 @@ export async function parseTarGzBuffer(
       (prefix ? `${prefix}/${rawName}` : rawName)
 
     if (typeflag === '5') {
-      const relDir = normalizeEntryPath(
-        combinedName,
-        label,
-        options.validatePath,
-      )
+      const relDir = normalizeEntryPath(combinedName, label, rawValidatePath)
       if (relDir) {
         entries.push({ type: 'dir', path: relDir })
       }
@@ -217,11 +229,7 @@ export async function parseTarGzBuffer(
     }
 
     if (typeflag === '0' || typeflag === '\0') {
-      const relFile = normalizeEntryPath(
-        combinedName,
-        label,
-        options.validatePath,
-      )
+      const relFile = normalizeEntryPath(combinedName, label, rawValidatePath)
       if (!relFile) {
         throw new Error(`${label}包含无效文件路径：${combinedName}`)
       }
@@ -254,5 +262,12 @@ export async function parseTarGzBuffer(
     }
   }
 
-  return { entries, fileCount, totalBytes }
+  return expandDeduplicatedTarEntries(entries, {
+    label,
+    maxFiles,
+    maxExpandedBytes,
+    validatePath: options.validatePath,
+    pathFilter: options.pathFilter,
+    normalizePath: normalizeEntryPath,
+  })
 }

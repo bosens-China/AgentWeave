@@ -1,10 +1,26 @@
 export const BUILD_MANIFEST_FILE = 'agentweave-build.json'
 export const RELEASE_BUNDLE_FILE = 'agentweave-dist.tar.gz'
 export const RELEASE_BUNDLE_SUFFIX = '.agentweave.tar.gz'
+export const ARCHIVE_INDEX_FILE = '.agentweave-archive.json'
+export const ARCHIVE_BLOBS_DIR = '.agentweave-blobs'
+export const ARCHIVE_INDEX_VERSION = 1 as const
 export const BUILD_MANIFEST_VERSION = 2 as const
-export const SUPPORTED_BUILD_MANIFEST_VERSIONS = [1, 2] as const
+export const DEDUPED_ARCHIVE_MANIFEST_VERSION = 3 as const
+export const SUPPORTED_BUILD_MANIFEST_VERSIONS = [1, 2, 3] as const
 export const INSTALL_API_VERSION = 1 as const
 export const SUPPORTED_INSTALL_API_VERSIONS = [1] as const
+
+export type ArchiveIndexEntry = {
+  /** Lowercase hex SHA-256 of blob content stored at `.agentweave-blobs/<blob>`. */
+  blob: string
+  /** Optional POSIX file mode (omitted for default `0o644`; executable files use `0o755`). */
+  mode?: number
+}
+
+export type ArchiveIndex = {
+  version: typeof ARCHIVE_INDEX_VERSION
+  entries: Record<string, ArchiveIndexEntry>
+}
 export const SUPPORTED_INSTALL_STEP_TYPES = [
   'native-cli',
   'copy-dir',
@@ -108,7 +124,7 @@ export type BuildTargetSummary = {
 }
 
 export type BuildManifest = {
-  version: 1 | 2
+  version: (typeof SUPPORTED_BUILD_MANIFEST_VERSIONS)[number]
   /** Install step protocol version required by `@agentweave/install` (currently `1`). */
   installApiVersion?: number
   /** Standard plugin source protocol version used to compile this build. */

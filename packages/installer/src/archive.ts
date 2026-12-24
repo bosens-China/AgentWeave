@@ -1,6 +1,20 @@
+import { SOURCE_SNAPSHOT_DIR } from '@agentweave/protocol'
 import { parseTarGzBuffer } from '@agentweave/protocol/node'
 import { chmod, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve, sep } from 'node:path'
+
+const SOURCE_SNAPSHOT_PREFIX = `${SOURCE_SNAPSHOT_DIR}/`
+
+export type ExtractTarGzOptions = {
+  pathFilter?: (cleanedPath: string) => boolean
+}
+
+export function isInstallerExtractablePath(cleanedPath: string): boolean {
+  return (
+    cleanedPath !== SOURCE_SNAPSHOT_DIR &&
+    !cleanedPath.startsWith(SOURCE_SNAPSHOT_PREFIX)
+  )
+}
 
 function resolveContainedPath(destRoot: string, relPath: string): string {
   const absRoot = resolve(destRoot)
@@ -19,9 +33,11 @@ function resolveContainedPath(destRoot: string, relPath: string): string {
 export async function extractTarGzBuffer(
   gzBuffer: Buffer,
   destDir: string,
+  options?: ExtractTarGzOptions,
 ): Promise<{ filesExtracted: number; bytesExtracted: number }> {
   const { entries, fileCount, totalBytes } = await parseTarGzBuffer(gzBuffer, {
     label: '压缩包',
+    ...(options?.pathFilter && { pathFilter: options.pathFilter }),
   })
 
   const absDest = resolve(destDir)
@@ -47,7 +63,8 @@ export async function extractTarGzBuffer(
 export async function extractTarGzFile(
   filePath: string,
   destDir: string,
+  options?: ExtractTarGzOptions,
 ): Promise<{ filesExtracted: number; bytesExtracted: number }> {
   const gzBuffer = await readFile(filePath)
-  return extractTarGzBuffer(gzBuffer, destDir)
+  return extractTarGzBuffer(gzBuffer, destDir, options)
 }

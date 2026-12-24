@@ -199,6 +199,9 @@ export async function runCoreCli(
                   files: packed.files,
                   bytes: packed.bytes,
                   sha256: packed.sha256,
+                  ...(packed.deduplicated && {
+                    deduplicated: packed.deduplicated,
+                  }),
                 },
               }
             : manifest,
@@ -222,8 +225,11 @@ export async function runCoreCli(
     }
     if (manifest.marketplace) log('  已生成 marketplace 清单')
     if (packed) {
+      const dedupeInfo = packed.deduplicated
+        ? ` · 去重 ${packed.deduplicated.dedupedFiles}→${packed.deduplicated.uniqueBlobs} 份`
+        : ''
       log(
-        `  已打包 Release 归档：${packed.archivePath}（${packed.files} 个文件 · ${packed.bytes} 字节 · sha256:${packed.sha256.slice(0, 12)}）`,
+        `  已打包 Release 归档：${packed.archivePath}（${packed.files} 个文件${dedupeInfo} · ${packed.bytes} 字节 · sha256:${packed.sha256.slice(0, 12)}）`,
       )
     }
     return
@@ -301,6 +307,7 @@ export async function runCoreCli(
             files: packed.files,
             bytes: packed.bytes,
             sha256: packed.sha256,
+            ...(packed.deduplicated && { deduplicated: packed.deduplicated }),
           },
           null,
           2,
@@ -308,8 +315,11 @@ export async function runCoreCli(
       )
       return
     }
+    const dedupeInfo = packed.deduplicated
+      ? ` · 去重 ${packed.deduplicated.dedupedFiles}→${packed.deduplicated.uniqueBlobs} 份`
+      : ''
     log(
-      `已打包 Release 归档：${packed.archivePath}（${packed.files} 个文件 · ${packed.bytes} 字节）`,
+      `已打包 Release 归档：${packed.archivePath}（${packed.files} 个文件${dedupeInfo} · ${packed.bytes} 字节）`,
     )
     log(`  sha256: ${packed.sha256}`)
     return
