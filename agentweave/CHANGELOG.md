@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.9.2...plugin-v0.10.0) (2026-12-24)
+
+
+### Features
+
+* **plugin:** 同步去重归档格式与安装器自动重试路由说明 ([bd32a30](https://github.com/bosens-China/AgentWeave/commit/bd32a300088d716b86db835f127f42936b28470c))
+
 ## [0.9.2](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.9.1...plugin-v0.9.2) (2026-12-23)
 
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.6.1...install-v0.7.0) (2026-12-24)
+
+
+### Features
+
+* **install:** 优化 Release 自动拉取瞬态重试与回退诊断恢复 ([74012dc](https://github.com/bosens-China/AgentWeave/commit/74012dcff30f4a3859fed58ee689e563adf12560))
+* 支持 Release 归档按内容去重打包与消费端透明展开 ([c3e9619](https://github.com/bosens-China/AgentWeave/commit/c3e961960600fb25f5ae10b66cae5912121a5596))
+
 ## [0.6.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.6.0...install-v0.6.1) (2026-12-23)
 
 
