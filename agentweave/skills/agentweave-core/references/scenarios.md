@@ -516,7 +516,7 @@ Windows 更新时若遇到 `EPERM` / `EBUSY`，安装器与管理端会先自动
 
 - **标准协议纯源码 / 外部命令型子仓**：按标准 `agentweave/` 维护 Skills、Rules、`npx` / `uvx` / HTTP 型 MCP 或 Python PEP 723 `uv run` 脚本（同时若子仓希望兼顾 `npx skills add owner/sub-repo` 且仓内含有自用 `.claude/skills/` 或测试 fixture，可在子仓根目录加 `{ "paths": ["./agentweave/skills"] }` 的 `skills.sh.json`）。
 - **存量纯 Skills 仓库（零改动直吸）**：不含 `agentweave/` 与 `plugin.json` 的既有业务或技能仓（如技能位于 `skills/`、`.agents/skills/`、`.claude/skills/` 或根 `SKILL.md`），聚合器按优先技能容器目录自动发现且不读取 `skills-lock.json`，配合下方 `include` 白名单即可从 `.agents/skills/` 混合目录中精准只抽取本仓对外提供的 1~2 个技能。
-- **需预打包本地脚本的 MCP 子仓**（如用 `pnpm` + `tsdown` 将 TypeScript MCP 打包为零依赖单文件 `dist/server.mjs`）：在子仓自己的 CI 中完成打包并执行 `agentweave-core build --pack` 上传 `agentweave-dist.tar.gz` 到 GitHub Release（归档内自动携带含 `copy` 产物的 `.agentweave-source/<name>/` 标准快照层）。
+- **需预打包本地脚本的 MCP 子仓**（如用 `pnpm` + `tsdown` 将 TypeScript MCP 打包为零依赖单文件 `dist/server.mjs`）：在子仓自己的 CI 中完成打包并执行 `agentweave-core build --pack` 上传 `agentweave-dist.tar.gz` 到 GitHub Release（归档内自动携带含 `copy` 产物的 `.agentweave-source/<name>/` 标准快照层，并对跨平台与快照间的相同文件内容自动按 SHA-256 去重压缩）。
 
 ### 7.2 聚合仓目录与 `agentweave.config.ts`
 

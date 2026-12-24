@@ -225,8 +225,8 @@ agentweave pack ./dist --out ./agentweave-dist.tar.gz
 构建产物：
 
 - `<outDir>/<targetId>/<pluginName>/`：各平台可直接消费的成品包；
-- `<outDir>/agentweave-build.json`（`version: 2`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-files`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）；
-- `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：平铺 `outDir` 内容并附带 `.agentweave-source/<pluginName>/` 预构建标准快照层的 POSIX `.tar.gz` Release 归档（保留 `+x` 权限，拒绝符号链接，既供终端用户直装，也供上游聚合仓免重编消费）。
+- `<outDir>/agentweave-build.json`（本地目录为 `version: 2`，去重归档内为 `version: 3`，`installApiVersion: 1`）：包含每个平台的产物目录、检测命令/路径与**声明式安装步骤**（`native-cli`、`copy-dir`、`copy-files`、`copy-skills`、`merge-json`、`register-json-array`、`upsert-instruction-block`）；
+- `agentweave-dist.tar.gz`（可选，`--pack` 或 `pack` 生成）：打包 `outDir` 内容并附带 `.agentweave-source/<pluginName>/` 预构建标准快照层的 POSIX `.tar.gz` Release 归档（默认按 SHA-256 将跨平台与快照间的重复文件内容去重存入 `.agentweave-blobs/<sha256>` + `.agentweave-archive.json`，大幅降低下载体积；保留 `+x` 权限，拒绝符号链接，既供 `@agentweave/install` 按需展开直装，也供上游聚合仓与 `@agentweave/cli` 免重编消费）。
 
 ---
 
@@ -300,7 +300,7 @@ npx @agentweave/install cleanup [-t AGENT ...] [-p NAME ...] [--all] [--dry-run]
 
 安装时，`--all` 和交互输入 `all` 只选择已检测到且支持安装的平台。官方平台按可执行程序或桌面应用识别。仅有配置目录时，如需预置配置，请用 `-t` 明确指定目标。
 
-> **自动路由规则**：仅传 `owner/repo`（不带 `--ref` 与 `--release`）时，安装器会先免限流试探 GitHub Release 标准直链 `agentweave-dist.tar.gz`，命中则直接解包安装，404 自动回退到 `git clone --depth 1` 主分支。
+> **自动路由规则**：仅传 `owner/repo`（不带 `--ref` 与 `--release`）时，安装器会先免限流试探 GitHub Release 标准直链 `agentweave-dist.tar.gz`（遇网络抖动或 5xx/429 自动轻量重试，404 零重试直接回退到 `git clone --depth 1` 主分支）。若回退后的主分支未包含 `agentweave-build.json`：试探阶段因网络异常失败时会直接提示真实拉取原因；若为 404 则补查一次 GitHub Releases API 自动发现自定义 `*.agentweave.tar.gz` 资产。
 
 ```sh
 # 推荐 AI Agent 两步安全调用：先预览，再安装

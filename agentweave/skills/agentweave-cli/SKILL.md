@@ -190,7 +190,7 @@ agentweave adapter remove <ID> --json                # 移除已接入的外部�
 
 支持 **`owner/repo` 简写**、GitHub 仓库/分支/目录 URL 及 **GitHub Releases 链接**，与 `@agentweave/install` 共用同一套分发协议：
 
-- **自动拉取策略**：传入裸仓库时，默认免 API 限流试探 Release 直链 `agentweave-dist.tar.gz`，命中直接安全解包（支持至 256 MiB），未命中自动回退到 Git 默认分支；也可显式传 `--release` / `--mode` / `--ref` / `--asset` / `--sub-path` 手动指定。
+- **自动拉取策略**：传入裸仓库时，默认免 API 限流试探 Release 直链 `agentweave-dist.tar.gz`，命中直接安全解包（自动还原跨平台内容去重归档并兼容旧版普通归档，原始解压支持至 256 MiB），未命中自动回退到 Git 默认分支；也可显式传 `--release` / `--mode` / `--ref` / `--asset` / `--sub-path` 手动指定。
 - **双分类资源发现**：同时扫描**插件**（优先标准 `agentweave/` 与 `agentweave-build.json`，无标准插件时回退官方内置平台与已安装外部适配器）以及插件目录之外的**散装 Skills / MCP**（按内置平台与已安装外部适配器规则检索，含 JSONC 与 TOML MCP）。
 
 ```sh
