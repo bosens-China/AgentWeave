@@ -264,7 +264,6 @@ describe('Multi-repo plugin build-time composition', () => {
       command: 'node',
       args: ['${CURSOR_PLUGIN_ROOT}/_modules/cloud-mcp/scripts/server.mjs'],
       env: {
-        CLOUD_API_KEY: '${env:CLOUD_API_KEY}',
         CLOUD_KEY: '${env:CLOUD_API_KEY}',
       },
     })

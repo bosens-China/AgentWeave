@@ -107,24 +107,62 @@ describe('Multi-platform 2026 protocol alignment (Lane A)', () => {
         ),
       ).toThrow(/Pi 不支持 SSE/u)
 
+      const sampleStdio = {
+        command: 'memory-mcp',
+        envVars: ['OPTIONAL_CACHE_DIR'],
+        env: {
+          FIXED: 'yes',
+          SAME_NAME: '${SAME_NAME}',
+          RENAMED: '${SOURCE_VAR}',
+        },
+      }
       expect(
-        encodeStandardMcpForVariant(
-          'memory_1',
-          {
-            command: 'memory-mcp',
-            envVars: ['OPTIONAL_CACHE_DIR'],
-            env: {
-              FIXED: 'yes',
-              SAME_NAME: '${SAME_NAME}',
-              RENAMED: '${SOURCE_VAR}',
-            },
-          },
-          'pi',
-        ),
+        encodeStandardMcpForVariant('memory_1', sampleStdio, 'pi'),
       ).toEqual({
         type: 'stdio',
         command: 'memory-mcp',
         env: { FIXED: 'yes', RENAMED: '${SOURCE_VAR}' },
+      })
+      expect(
+        encodeStandardMcpForVariant('memory_1', sampleStdio, 'cursor'),
+      ).toEqual({
+        command: 'memory-mcp',
+        env: {
+          FIXED: 'yes',
+          SAME_NAME: '${env:SAME_NAME}',
+          RENAMED: '${env:SOURCE_VAR}',
+        },
+      })
+      expect(
+        encodeStandardMcpForVariant('memory_1', sampleStdio, 'antigravity'),
+      ).toEqual({
+        command: 'memory-mcp',
+        env: {
+          FIXED: 'yes',
+          SAME_NAME: '${SAME_NAME}',
+          RENAMED: '${SOURCE_VAR}',
+        },
+      })
+      expect(
+        encodeStandardMcpForVariant('memory_1', sampleStdio, 'claude'),
+      ).toEqual({
+        command: 'memory-mcp',
+        env: {
+          FIXED: 'yes',
+          SAME_NAME: '${SAME_NAME}',
+          RENAMED: '${SOURCE_VAR}',
+        },
+      })
+      expect(
+        encodeStandardMcpForVariant('memory_1', sampleStdio, 'opencode'),
+      ).toEqual({
+        type: 'local',
+        command: ['memory-mcp'],
+        environment: {
+          FIXED: 'yes',
+          SAME_NAME: '{env:SAME_NAME}',
+          RENAMED: '{env:SOURCE_VAR}',
+        },
       })
 
       expect(() =>
@@ -644,6 +682,56 @@ describe('Multi-platform 2026 protocol alignment (Lane A)', () => {
       const extracted = extractPluginSource(built.tree, 'antigravity')
       expect(extracted.mcps[0].config.variables).toEqual(variables)
       expect(extracted.mcps[0].config.options).toBeUndefined()
+    })
+
+    it('extracts multi-platform third-party repos using native manifest metadata without leaking dangling hooks fields', () => {
+      const extracted = extractPluginSource(
+        {
+          files: {
+            'plugin.json': encodeJson({ name: 'multi-kit' }),
+            '.codex-plugin/plugin.json': encodeJson({
+              name: 'multi-kit',
+              version: '2.4.0',
+              description: 'Multi-agent toolkit',
+              skills: './skills/',
+              hooks: './hooks/codex-hooks.json',
+            }),
+            '.cursor/rules/multi-kit.mdc': encodeBase64(
+              '---\nalwaysApply: true\n---\nRule body\n',
+            ),
+            'hooks/codex-hooks.json': encodeJson({
+              hooks: {
+                SessionStart: [
+                  {
+                    matcher: 'startup',
+                    hooks: [
+                      {
+                        type: 'command',
+                        command: 'node hooks/start.js',
+                        statusMessage: 'Starting',
+                      },
+                    ],
+                  },
+                ],
+              },
+            }),
+            'skills/demo/SKILL.md': encodeBase64(
+              '---\nname: demo\ndescription: Demo\n---\nHi\n',
+            ),
+          },
+        },
+        'codex',
+      )
+
+      expect(extracted.meta.version).toBe('2.4.0')
+      expect(extracted.meta.description).toBe('Multi-agent toolkit')
+      expect(extracted.meta.extra?.hooks).toBeUndefined()
+      expect(
+        extracted.platforms.cursor?.files['rules/multi-kit.mdc'],
+      ).toBeDefined()
+      expect(
+        extracted.platforms.codex?.files['hooks/codex-hooks.json'],
+      ).toBeDefined()
     })
   })
 })

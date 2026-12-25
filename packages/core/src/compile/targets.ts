@@ -1,6 +1,7 @@
 import {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
   CODEX_ALLOWED_MANIFEST_FIELDS,
+  CURSOR_ALLOWED_MANIFEST_FIELDS,
   antigravityAdapter,
   claudeAdapter,
   codexAdapter,
@@ -10,7 +11,11 @@ import type { ExternalPluginSpec } from '@agentweave/protocol'
 import type { BuiltinTargetId } from '../config.js'
 import type { TargetCompileSpec } from '../types.js'
 
-export { ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS, CODEX_ALLOWED_MANIFEST_FIELDS }
+export {
+  ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
+  CODEX_ALLOWED_MANIFEST_FIELDS,
+  CURSOR_ALLOWED_MANIFEST_FIELDS,
+}
 
 export function pluginRuntimeSpec(input: {
   supportsPluginData?: unknown

@@ -1,4 +1,7 @@
-import type { ExternalMcpVariant } from '@agentweave/protocol'
+import type {
+  ExternalMcpVariant,
+  StandardMcpServer,
+} from '@agentweave/protocol'
 import {
   isPluginPathVariable,
   normalizeStandardMcpServer,
@@ -72,6 +75,23 @@ function replacePluginVarsDeep(
   return value
 }
 
+function encodeStdioEnv(
+  normalized: StandardMcpServer,
+  variant: ExternalMcpVariant,
+  convertText: (value: string) => string,
+): Record<string, string> | undefined {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(normalized.env ?? {})) {
+    // Pi 的 StdioTransport 默认全量继承 process.env；同名透传 ${KEY} 在变量未设置时会触发 Pi 拒启
+    if (variant === 'pi' && !isPluginPathVariable(k) && v === `\${${k}}`) {
+      continue
+    }
+    out[k] = convertText(v)
+  }
+  // 非 Codex 的 stdio 客户端默认继承父进程 process.env，不再把 Codex 风格的可选 envVars 强行展开进 env
+  return Object.keys(out).length ? out : undefined
+}
+
 export type EncodeMcpVariantOptions = {
   rootVariable?: string
   dataVariable?: string
@@ -142,11 +162,7 @@ export function encodeStandardMcpForVariant(
       ...(targetExtras ?? {}),
       command: normalized.command ? convertText(normalized.command) : undefined,
       args: normalized.args?.map(convertText),
-      env: normalized.env
-        ? Object.fromEntries(
-            Object.entries(normalized.env).map(([k, v]) => [k, convertText(v)]),
-          )
-        : undefined,
+      env: encodeStdioEnv(normalized, variant, convertText),
       ...(normalized.enabled === false && { disabled: true }),
       ...variablesField,
     })
@@ -180,11 +196,7 @@ export function encodeStandardMcpForVariant(
         convertText(normalized.command!),
         ...(normalized.args?.map(convertText) ?? []),
       ],
-      environment: normalized.env
-        ? Object.fromEntries(
-            Object.entries(normalized.env).map(([k, v]) => [k, convertText(v)]),
-          )
-        : undefined,
+      environment: encodeStdioEnv(normalized, variant, convertText),
       ...(normalized.enabled === false && { enabled: false }),
       ...variablesField,
     })
@@ -217,30 +229,9 @@ export function encodeStandardMcpForVariant(
     return Object.keys(out).length ? out : undefined
   })()
 
-  const env: Record<string, string> | undefined = (() => {
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(normalized.env ?? {})) {
-      const formatted = convertText(v)
-      // Pi 的 StdioTransport 默认全量继承 process.env；同名透传 ${KEY} 在变量未设置时会触发 Pi 拒启
-      if (
-        variant === 'pi' &&
-        !normalized.url &&
-        !isPluginPathVariable(k) &&
-        formatted === `\${${k}}`
-      ) {
-        continue
-      }
-      out[k] = formatted
-    }
-    if (variant !== 'pi') {
-      for (const envName of normalized.envVars ?? []) {
-        if (!Object.hasOwn(out, envName)) {
-          out[envName] = convertText(`\${${envName}}`)
-        }
-      }
-    }
-    return Object.keys(out).length ? out : undefined
-  })()
+  const env = normalized.url
+    ? undefined
+    : encodeStdioEnv(normalized, variant, convertText)
 
   const disabledField =
     normalized.enabled === false
@@ -270,6 +261,8 @@ export function encodeStandardMcpForVariant(
     command: convertText(normalized.command!),
     args: normalized.args?.map(convertText),
     env,
+    ...(variant === 'codex' &&
+      normalized.envVars?.length && { envVars: normalized.envVars }),
     ...disabledField,
     ...variablesField,
   })

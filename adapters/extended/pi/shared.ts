@@ -1,3 +1,5 @@
+import { buildPiFileFilter, PI_MANIFEST_PATH_KEYS } from './package-files.js'
+
 export const PACKAGE_FOLDER = 'agentweave-packages'
 export const OWNERSHIP_FILE = '.agentweave-package.json'
 export const MANIFEST_FILE = 'package.json'
@@ -165,7 +167,23 @@ const NON_PI_PLUGIN_MANIFESTS = [
   '.codex-plugin/plugin.json',
   '.claude-plugin/plugin.json',
   '.cursor-plugin/plugin.json',
+  '.antigravity-plugin/plugin.json',
 ]
+
+function hasNativePiField(rawBase64: string | undefined): boolean {
+  if (!rawBase64) return false
+  try {
+    const parsed = decodeJson(rawBase64)
+    if (!isRecord(parsed.pi)) return false
+    return PI_MANIFEST_PATH_KEYS.some(
+      (key) =>
+        Array.isArray((parsed.pi as Record<string, unknown>)[key]) &&
+        ((parsed.pi as Record<string, unknown>)[key] as unknown[]).length > 0,
+    )
+  } catch {
+    return false
+  }
+}
 
 function mergeManifestLayer(
   base: Record<string, unknown>,
@@ -235,19 +253,6 @@ export function buildPiPackageTree(
   const files: Record<string, string> = {}
   const modes: Record<string, number> = {}
   const skillComponents: SkillResource[] = []
-  for (const item of resource.components ?? []) {
-    if (item.kind !== 'skill') continue
-    const skill = item as SkillResource
-    if (!skill.files?.['SKILL.md']) continue
-    const prefix = `skills/${skill.id}/`
-    for (const [rel, bytes] of Object.entries(skill.files)) {
-      files[`${prefix}${rel}`] = bytes
-    }
-    for (const [rel, mode] of Object.entries(skill.modes ?? {})) {
-      modes[`${prefix}${rel}`] = mode
-    }
-    skillComponents.push(skill)
-  }
   const overlay = {
     files: {} as Record<string, string>,
     modes: {} as Record<string, number>,
@@ -264,14 +269,50 @@ export function buildPiPackageTree(
   )
   const isImportedPiPackage =
     !hasOverlay &&
-    !hasNonPiManifest &&
-    Object.hasOwn(resource.files ?? {}, MANIFEST_FILE)
+    Object.hasOwn(resource.files ?? {}, MANIFEST_FILE) &&
+    (!hasNonPiManifest || hasNativePiField(resource.files?.[MANIFEST_FILE]))
+  const piFileFilter = isImportedPiPackage
+    ? buildPiFileFilter(
+        resource.files?.[MANIFEST_FILE],
+        MANIFEST_FILE,
+        decodeJson,
+      )
+    : null
+  for (const item of resource.components ?? []) {
+    if (item.kind !== 'skill') continue
+    const skill = item as SkillResource
+    if (!skill.files?.['SKILL.md']) continue
+    const prefix = `skills/${skill.id}/`
+    if (piFileFilter && !piFileFilter(`${prefix}SKILL.md`)) continue
+    const filteredFiles: Record<string, string> = {}
+    const filteredModes: Record<string, number> = {}
+    for (const [rel, bytes] of Object.entries(skill.files)) {
+      const fullPath = `${prefix}${rel}`
+      if (piFileFilter && !piFileFilter(fullPath)) continue
+      files[fullPath] = bytes
+      filteredFiles[rel] = bytes
+    }
+    for (const [rel, mode] of Object.entries(skill.modes ?? {})) {
+      const fullPath = `${prefix}${rel}`
+      if (piFileFilter && !piFileFilter(fullPath)) continue
+      modes[fullPath] = mode
+      filteredModes[rel] = mode
+    }
+    const { modes: _origModes, ...skillRest } = skill
+    skillComponents.push({
+      ...skillRest,
+      files: filteredFiles,
+      ...(Object.keys(filteredModes).length ? { modes: filteredModes } : {}),
+    })
+  }
   if (isImportedPiPackage) {
     const cleaned = stripOwnership(resource)
     for (const [path, bytes] of Object.entries(cleaned.files)) {
+      if (piFileFilter && !piFileFilter(path)) continue
       if (!Object.hasOwn(files, path)) files[path] = bytes
     }
     for (const [path, mode] of Object.entries(cleaned.modes)) {
+      if (piFileFilter && !piFileFilter(path)) continue
       if (!Object.hasOwn(modes, path)) modes[path] = mode
     }
     const resolvedSkills =

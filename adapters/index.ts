@@ -6,17 +6,30 @@ import claudeAdapter from './builtin/claude/index.js'
 import codexAdapter, {
   CODEX_ALLOWED_MANIFEST_FIELDS,
 } from './builtin/codex/index.js'
-import cursorAdapter from './builtin/cursor/index.js'
+import {
+  OWNERSHIP_FILE,
+  buildPiPackageTree,
+  stripOwnership,
+  type PluginResource,
+} from './extended/pi/shared.js'
+import cursorAdapter, {
+  CURSOR_ALLOWED_MANIFEST_FIELDS,
+} from './builtin/cursor/index.js'
 import piAdapter from './extended/pi/index.js'
 
 export {
   ANTIGRAVITY_ALLOWED_MANIFEST_FIELDS,
   CODEX_ALLOWED_MANIFEST_FIELDS,
+  CURSOR_ALLOWED_MANIFEST_FIELDS,
+  OWNERSHIP_FILE,
   antigravityAdapter,
+  buildPiPackageTree,
   claudeAdapter,
   codexAdapter,
   cursorAdapter,
   piAdapter,
+  stripOwnership,
+  type PluginResource,
 }
 
 /**

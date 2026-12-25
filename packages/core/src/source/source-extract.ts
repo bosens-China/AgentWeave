@@ -58,6 +58,7 @@ export function extractPluginSource(
     Object.hasOwn(tree.files, '.claude-plugin/plugin.json') ||
     Object.hasOwn(tree.files, '.cursor-plugin/plugin.json') ||
     Object.hasOwn(tree.files, '.codex-plugin/plugin.json') ||
+    Object.hasOwn(tree.files, '.antigravity-plugin/plugin.json') ||
     Object.hasOwn(tree.files, 'mcp_config.json') ||
     Object.hasOwn(tree.files, 'rules/AGENTS.md')
   const hasCanonicalRules = Object.keys(tree.files).some(
@@ -83,21 +84,44 @@ export function extractPluginSource(
   })()
   if (
     Object.hasOwn(tree.files, 'plugin.json') &&
-    (hasExplicitPlatformDirs ||
-      hasConfigFile ||
-      (hasCanonicalRules && !hasNativeOverlayManifest) ||
-      (hasCanonicalHooks && !hasNativeOverlayManifest))
+    (hasConfigFile ||
+      (!hasNativeOverlayManifest &&
+        (hasExplicitPlatformDirs || hasCanonicalRules || hasCanonicalHooks)))
   ) {
     return readPluginSource(tree, { privateDirMap })
   }
 
   const config = resolveSourceConfig()
+  const rootManifest = (() => {
+    try {
+      return readJsonFile(tree.files, 'plugin.json')
+    } catch {
+      return null
+    }
+  })()
+  const rootIsPortableCodex = Boolean(
+    rootManifest &&
+    ((typeof rootManifest.$schema === 'string' &&
+      /^https:\/\/agent-plugins\.org\/schemas\/[^/]+\/plugin\.schema\.json$/.test(
+        rootManifest.$schema,
+      )) ||
+      (rootManifest.extensions &&
+        typeof rootManifest.extensions === 'object' &&
+        !Array.isArray(rootManifest.extensions) &&
+        'com.openai' in rootManifest.extensions)),
+  )
   const manifestCandidates = [
+    ...(sourcePlatform === 'codex' &&
+    !rootIsPortableCodex &&
+    Object.hasOwn(tree.files, '.codex-plugin/plugin.json')
+      ? ['.codex-plugin/plugin.json']
+      : []),
     ...(effectiveSpec ? [effectiveSpec.manifestPath] : []),
     'plugin.json',
     '.codex-plugin/plugin.json',
     '.claude-plugin/plugin.json',
     '.cursor-plugin/plugin.json',
+    '.antigravity-plugin/plugin.json',
   ]
   let manifestPath: string | undefined
   let manifest: Record<string, unknown> | null = null
@@ -115,11 +139,19 @@ export function extractPluginSource(
 
   const meta = extractMeta(manifest, 'plugin')
   const consumed = new Set<string>([manifestPath])
-  if (
-    manifestPath === 'plugin.json' &&
-    Object.hasOwn(tree.files, '.codex-plugin/plugin.json')
+  if (manifestPath === 'plugin.json') {
+    if (Object.hasOwn(tree.files, '.codex-plugin/plugin.json')) {
+      consumed.add('.codex-plugin/plugin.json')
+    }
+    if (Object.hasOwn(tree.files, '.antigravity-plugin/plugin.json')) {
+      consumed.add('.antigravity-plugin/plugin.json')
+    }
+  } else if (
+    (manifestPath === '.codex-plugin/plugin.json' ||
+      manifestPath === '.antigravity-plugin/plugin.json') &&
+    Object.hasOwn(tree.files, 'plugin.json')
   ) {
-    consumed.add('.codex-plugin/plugin.json')
+    consumed.add('plugin.json')
   }
 
   const skillDirs: string[] = []
@@ -224,10 +256,19 @@ export function extractPluginSource(
             | undefined
         )?.hooks
       : undefined
+  const declaredHooks =
+    typeof manifest.hooks === 'string'
+      ? [manifest.hooks.replace(/^\.\//u, '')]
+      : Array.isArray(manifest.hooks)
+        ? manifest.hooks
+            .filter((entry): entry is string => typeof entry === 'string')
+            .map((entry) => entry.replace(/^\.\//u, ''))
+        : []
   const hooksCandidates = [
     ...(typeof openAiHooks === 'string'
       ? [openAiHooks.replace(/^\.\//u, '')]
       : []),
+    ...declaredHooks,
     ...(effectiveSpec?.hooksPath ? [effectiveSpec.hooksPath] : []),
     ...(sourcePlatform === 'antigravity'
       ? ['hooks.json', 'hooks/hooks.json']
@@ -290,8 +331,20 @@ export function extractPluginSource(
     return ['hooks', 'commands', 'rules'].includes(top)
   }
 
+  const platforms: Record<string, CoreTree> = {}
+  const cursorExtras: CoreTree = { files: {}, modes: {} }
+
   for (const path of Object.keys(tree.files).sort()) {
     if (consumed.has(path)) continue
+    if (sourcePlatform !== 'cursor' && path.startsWith('.cursor/rules/')) {
+      const rel = path.slice('.cursor/'.length)
+      cursorExtras.files[rel] = tree.files[path]
+      if (tree.modes?.[path]) {
+        cursorExtras.modes = cursorExtras.modes ?? {}
+        cursorExtras.modes[rel] = tree.modes[path]
+      }
+      continue
+    }
     const targetBucket = isPlatformSpecificExtra(path)
       ? platformExtras
       : sharedAssets
@@ -302,9 +355,11 @@ export function extractPluginSource(
     }
   }
 
-  const platforms: Record<string, CoreTree> = {}
   if (Object.keys(platformExtras.files).length) {
     platforms[sourcePlatform] = platformExtras
+  }
+  if (Object.keys(cursorExtras.files).length) {
+    platforms.cursor = cursorExtras
   }
 
   return {

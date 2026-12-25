@@ -84,6 +84,7 @@ const STRIPPED_META_KEYS = new Set([
   'skills',
   'mcpServers',
   'mcp_servers',
+  'hooks',
 ])
 
 export const PLATFORM_DIR_PATTERN = /^\.([a-z0-9][a-z0-9_-]{0,63})$/

@@ -9,6 +9,26 @@ import {
 } from '@agentweave/protocol/node'
 import { join, resolve } from 'node:path'
 
+export const CURSOR_ALLOWED_MANIFEST_FIELDS = [
+  '$schema',
+  'name',
+  'displayName',
+  'version',
+  'description',
+  'author',
+  'homepage',
+  'repository',
+  'license',
+  'keywords',
+  'logo',
+  'skills',
+  'rules',
+  'agents',
+  'commands',
+  'hooks',
+  'mcpServers',
+]
+
 export const cursorAdapter = definePlatformAdapter({
   apiVersion: ADAPTER_API_VERSION,
   id: 'cursor',
@@ -74,6 +94,7 @@ export const cursorAdapter = definePlatformAdapter({
         read: 'Read',
         mcp: 'MCP:.*|mcp__.*',
       },
+      allowedManifestFields: CURSOR_ALLOWED_MANIFEST_FIELDS,
     },
     buildMarketplace(ctx): Record<string, string> {
       if (!ctx.sources.length) return {}
