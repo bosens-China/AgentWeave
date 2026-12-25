@@ -15,6 +15,7 @@ import {
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { resolveBuiltinTargetRoot, resolveSafeSubpath } from './detect.js'
+import { cleanupStaleDistributionLedger } from './distribution-ledger.js'
 import { executeInstallStep } from './execute-step.js'
 import { describeFailure, type InstallFailure } from './install-outcome.js'
 import { cleanupStaleInstructionBlocks } from './instruction-steps.js'
@@ -287,6 +288,16 @@ async function executeManifest(
           if (!paths.includes(p)) paths.push(p)
         }
         warnings.push(...cleanedAgents.warnings)
+      }
+
+      // Clean stale management-CLI distribution ledger entry after standalone install/upgrade.
+      if (!dryRun) {
+        await cleanupStaleDistributionLedger({
+          home,
+          targetId: entry.targetId,
+          pluginName,
+          installedPaths: paths,
+        })
       }
 
       // Detect shadow conflicts between plugin skills and loose skills in shared/private directories.

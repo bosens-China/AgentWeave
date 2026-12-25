@@ -7,6 +7,7 @@ import {
 } from '@agentweave/protocol/node'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { cleanupStaleDistributionLedger } from './distribution-ledger.js'
 
 export type UninstalledTargetOutcome = {
   targetId: string
@@ -149,6 +150,15 @@ export async function uninstallPlugin(
           dryRun,
           mode: 'uninstall',
         })
+        if (!dryRun && outcome.found) {
+          await cleanupStaleDistributionLedger({
+            home,
+            targetId: adapter.id,
+            pluginName: safeName,
+            installedPaths: outcome.paths,
+            forceRemove: true,
+          })
+        }
         results.push({
           targetId: adapter.id,
           targetName: adapter.name,
