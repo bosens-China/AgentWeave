@@ -70,7 +70,7 @@ my-plugin-repo/
 
 - `name` 使用小写字母、数字和连字符（kebab-case）。
 - 可选声明构建期兼容约束：`protocolVersion`（整数，当前支持 `1 | 2`）与 `agentweave`（或 `engines.agentweave`，npm SemVer 范围如 `">=0.4.0"`）；不满足当前 `@agentweave/core` 版本时构建直接报错阻断，编译输出到各目标平台原生清单时自动剥离这两个构建期字段。
-- 编译到 **Codex** 时遵循 Agent Plugins `1.1.0` schema，OpenAI 专属展示与 hooks 入口收敛至 `extensions["com.openai"]`，不写入封闭顶层；编译到 **Cursor** 时按白名单仅保留允许字段，自动过滤 Codex 专属 `interface` 与 `extensions`；编译到 **Antigravity** 时自动补齐官方 v1 `$schema` 并保留允许字段（`$schema`、`name`、`version`、`description`、`author`、`license`、`keywords`、`skills`、`extensions` 等）。
+- 编译到 **Codex** 时按官方客户端白名单输出 Agent Plugins `1.0.0` schema（读取端兼容 `1.x`），OpenAI 专属展示与 hooks 入口收敛至 `extensions["com.openai"]`，不写入封闭顶层；编译到 **Cursor** 时按白名单仅保留允许字段，自动过滤 Codex 专属 `interface` 与 `extensions`；编译到 **Antigravity** 时自动补齐官方 v1 `$schema` 并保留允许字段（`$schema`、`name`、`version`、`description`、`author`、`license`、`keywords`、`skills`、`extensions` 等）。
 
 ### 编写中立 `agentweave/mcp.json`
 
