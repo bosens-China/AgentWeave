@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.7.0...install-v0.7.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **install:** 安装与卸载时安全清理陈旧分发账本条目 ([2270e12](https://github.com/bosens-China/AgentWeave/commit/2270e1239ebbd25f0e4ff1d9b6cc2035a96e41f6))
+
 ## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.6.1...install-v0.7.0) (2026-12-24)
 
 
