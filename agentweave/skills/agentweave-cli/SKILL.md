@@ -95,7 +95,7 @@ agentweave source save <SCAN_ID> --file <LOCAL_FILE> [--path <REL_PATH>] --revis
 - **插件（`/plugins`）** 与 **独立 Skills / MCP（`/resources`）** 是相互独立的分发通道：
   - 导入后若插件仍是原生格式，先检查清单、钩子匹配条件、MCP 设置和文件权限。往返转换会改变这些内容时，管理端会保留原包。
   - 同步前检查规则写入预览。管理端只静态读取配置，无法确认规则开关时跳过写入。拆包插件仍在使用的规则不属于卸载残留。遇到 MCP 冲突时先选择提供方，再重新预览。
-  - 分发插件（`sync ... plugin`）时，支持插件的平台按原生/部分插件安装（自动编译跨平台 `rules/`、`agents/` 与标准 `hooks.json`；Codex 的 `agents/*.md` 会编译为受管 `.toml` 安全写入 `$CODEX_HOME/agents/` 而不覆写用户自建文件；Codex / Claude Code / Pi 等无原生插件规则的平台会自动把混合插件的 `rules/` 降级写入全局规则区块 `<!-- agentweave:<pluginId>:start/end -->`，并在规则移除或插件删除时自动清理），无插件概念的平台（如 OpenCode）自动把插件内 Skills/MCP 拆包写入全局目录；
+  - 分发插件（`sync ... plugin`）时，支持插件的平台按原生/部分插件安装（自动编译跨平台 `rules/`、`agents/` 与标准 `hooks.json`；Cursor 清单按白名单自动过滤 Codex 专属 `interface` 与 `extensions` 字段；Pi 对含 `package.json.files` 的原生多平台包按白名单裁剪非运行期目录并保留 `pi` 声明路径；Codex 的 `agents/*.md` 会编译为受管 `.toml` 安全写入 `$CODEX_HOME/agents/` 而不覆写用户自建文件；Codex / Claude Code / Pi 等无原生插件规则的平台会自动把混合插件的 `rules/` 降级写入全局规则区块 `<!-- agentweave:<pluginId>:start/end -->`，并在规则移除或插件删除时自动清理），无插件概念的平台（如 OpenCode）自动把插件内 Skills/MCP 拆包写入全局目录；
   - 预览插件同步时检查兼容提醒与 `skillConflicts`：MCP 和 Hooks 中的 `${PLUGIN_DATA}` 会按目标声明保留或映射（Claude Code 自动映射为 `${CLAUDE_PLUGIN_DATA}`），若目标不支持则提醒作者准备备用缓存路径；标准 Hooks 的 `@shell|@file|@mcp` 等工具别名按平台转换，缺少映射或目标格式不支持 `matcher` 时处理器对所有工具触发；若目标散装技能目录存在与插件包同名的 Skill，`skillConflicts` 会列出路径、内容是否一致和软链接指向。默认保留两份。单独同步 Skill 时也会检查已启用插件。若部分插件读取失败，或单独同步 Skill 时无法读取插件列表，仍可写入独立 Skill。系统会提示并跳过本次散装 Skill 清理。确认路径后，可传入 `--clean-duplicates` 清理所选插件或 Skill 对应的私有副本。此选项不会清理共享池。
   - 分发独立 Skills / MCP（`sync ... skill mcp`）时，直接写入全局目录/配置，若覆盖了此前插件拆包写入的同名项完全允许（后写生效），不再跨通道拦截或处理插件与全局副本重复。
 
@@ -140,7 +140,7 @@ agentweave rules clean [AGENT ...] [--target <AGENT> ...] [--plugin <NAME> ...] 
 
 ### 5. 平台关注配置与跨平台同步（对应 `/agents`）
 
-同步预览自动保护跨平台内置项（含 Codex/Cursor 内置 MCP），忽略平台专属元数据噪音（如 Codex `agents/openai.yaml`），并维护共享技能池 `~/.agents/skills` 引用计数。Windows 下若宿主持有插件子目录句柄导致整目录替换报 `EPERM`/`EBUSY`，管理端会自动回退为可回滚的原地增量文件同步（Pi 升级遇旧摘要目录占用时保留新版本并将旧目录延后清理），无需关闭 Agent；同步完成后还会顺手静默清理已核实的旧版本、临时目录与已释放的空目录残留，也可通过 `agentweave plugin cleanup` 手动预览与确认清理。
+同步预览自动保护跨平台内置项（含 Codex/Cursor 内置 MCP），忽略平台专属元数据噪音（如 Codex `agents/openai.yaml`），维护共享技能池 `~/.agents/skills` 引用计数，并对分发账本（`~/.agentweave/distribution/<target>.json`）备份自动去重瘦身（不重复内联组件二进制，同步对齐或被独立安装器接管时自动自愈陈旧幽灵路径；独立安装器安装/升级/卸载后也会同步清理陈旧账本条目）。Windows 下若宿主持有插件子目录句柄导致整目录替换报 `EPERM`/`EBUSY`，管理端会自动回退为可回滚的原地增量文件同步（Pi 升级遇旧摘要目录占用时保留新版本并将旧目录延后清理），无需关闭 Agent；同步完成后还会顺手静默清理已核实的旧版本、临时目录与已释放的空目录残留，也可通过 `agentweave plugin cleanup` 手动预览与确认清理。
 
 ```sh
 # 平台关注类型配置（对应 Web /agents 详情页勾选「同步类别」）

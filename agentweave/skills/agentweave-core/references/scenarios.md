@@ -120,9 +120,9 @@ npx @agentweave/install ./dist -t cursor -t antigravity -y
 
 - **Codex**（`native-cli`）：调用本机 `codex` 原生 CLI 安装成品包（遵循 Agent Plugins `1.1.0` schema，OpenAI 专属元数据收敛至 `extensions["com.openai"]`）；即使清单声明了 `$schema`，标准 `agents/*.md` 也会编译为受管 TOML。安装器通过 `copy-files` 写入 `$CODEX_HOME/agents/`，保留用户自建文件。升级和卸载仅清理当前插件的过期 `.toml` 文件，跳过符号链接和 `.toml.bak` 备份。含 `rules/*.md` 且开启降级（默认开启）时，自动以 `<!-- agentweave:<pluginName>:start/end -->` 写入 `~/.codex/AGENTS.md`（或 `AGENTS.override.md`）。
 - **Claude Code**（`native-cli`）：调用本机 `claude` 原生 CLI 安装成品包（`${PLUGIN_DATA}` 自动映射至 `${CLAUDE_PLUGIN_DATA}`）；插件含 `rules/*.md` 时默认降级写入 `~/.claude/CLAUDE.md` 规则区块。
-- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（插件 MCP 输出 `mcp.json` 并兼容读取 `.mcp.json`；子智能体保留 `readonly` 与 `model`；`rules/*.md` 自动转为 `.mdc`，支持通用 YAML frontmatter 及旧版 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`；`hooks.json` 自动编译为 `hooks/hooks.json` 并替换为 `${CURSOR_PLUGIN_ROOT}`）。
-- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；`plugin.json` 自动附官方 v1 `$schema`，MCP 透传 `variables`；常驻规则合并为 `rules/AGENTS.md`，含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`；`hooks.json` 自动转为分组格式并使用相对 `./` 路径）。
-- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：有限支持，支持 `PI_CODING_AGENT_DIR` 覆盖默认 `~/.pi/agent`——Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes` 自动登记进 `package.json` 的 `pi` 字段并打包复制到 `{{piRoot}}/agentweave-packages/<pluginName>`、注册 `settings.json`，MCP 按原生 `pi` 变体自动拆包合并到 `{{piRoot}}/mcp.json`（支持 `enabled: false`、拒绝不支持的旧版 SSE、服务名仅允许 `[A-Za-z0-9_-]`，且省略 stdio 的 `envVars` 及同名 `${VAR}` 透传以避免未设置变量触发 Pi 拒启），`rules/*.md` 默认降级写入 `{{piRoot}}/AGENTS.override.md` 或 `AGENTS.md` 规则区块；不强行合成声明式 `hooks.json` 或子智能体。
+- **Cursor**（`package`）：`copy-dir` 复制成品包到 `~/.cursor/plugins/local/<pluginName>`（清单按白名单过滤 Codex 专属 `interface` 与 `extensions` 字段；插件 MCP 输出 `mcp.json` 并兼容读取 `.mcp.json`；子智能体保留 `readonly` 与 `model`；`rules/*.md` 自动转为 `.mdc`，支持通用 YAML frontmatter 及旧版 `<!-- agentweave:cursor ... -->` 注释指令，未声明 `alwaysApply` 且无 `globs` 时默认 `alwaysApply: true`；`hooks.json` 自动编译为 `hooks/hooks.json` 并替换为 `${CURSOR_PLUGIN_ROOT}`）。
+- **Antigravity**（`package`）：`copy-dir` 复制成品包到 `{{antigravityRoot}}/plugins/<pluginName>`（自动解析 `~/.gemini/config` 或旧版 `~/.gemini/antigravity`；`plugin.json` 自动附官方 v1 `$schema`，管理端兼容识别并平滑迁移旧版 `.antigravity-plugin/plugin.json`；MCP 透传 `variables`；常驻规则合并为 `rules/AGENTS.md`，含 `globs` 或 `alwaysApply: false` 的便携条件规则输出为原生 `rules/<name>.md`；`hooks.json` 自动转为分组格式并使用相对 `./` 路径）。
+- **Pi**（`partial`，显式加入 `targets: [..., 'pi']` 时生效）：有限支持，支持 `PI_CODING_AGENT_DIR` 覆盖默认 `~/.pi/agent`——Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes` 自动登记进 `package.json` 的 `pi` 字段并打包复制到 `{{piRoot}}/agentweave-packages/<pluginName>`、注册 `settings.json`（原生多平台包自带 `package.json` `pi` 声明且定义了 `files` 字段时，按 `files` 规则裁剪非运行期目录并保留 `package.json` 与 `pi` 声明路径），MCP 按原生 `pi` 变体自动拆包合并到 `{{piRoot}}/mcp.json`（支持 `enabled: false`、拒绝不支持的旧版 SSE、服务名仅允许 `[A-Za-z0-9_-]`，且省略 stdio 的 `envVars` 及同名 `${VAR}` 透传以避免未设置变量触发 Pi 拒启），`rules/*.md` 默认降级写入 `{{piRoot}}/AGENTS.override.md` 或 `AGENTS.md` 规则区块；不强行合成声明式 `hooks.json` 或子智能体。
   - 使用管理端同步到 Pi 时，即使插件没有 Skill，也可以只提供 `.pi/extensions/`。扩展若引用 `../scripts/helper.js`，请将依赖放在 `agentweave/scripts/helper.js`。同步后检查本地包中的脚本和 `package.json` 的 `pi.extensions`，再次预览应无变更。
 
 ---
@@ -205,7 +205,7 @@ npx @agentweave/install uninstall my-team-kit -t codex,claude -y
 
 1. 根据来源自动获取产物到系统临时目录（Release `.tar.gz` 安全解包或 `git clone --depth 1`）。
 2. 定位并校验 `agentweave-build.json`（含 `version`、`installApiVersion`、步骤类型白名单与目标目录 `integrity` 哈希）。
-3. 按 `install.steps` 依次执行全局安装，所有目标路径强制校验在用户主目录 `~` 内（拦截 `..` 和越权符号链接）。
+3. 按 `install.steps` 依次执行全局安装，所有目标路径强制校验在用户主目录 `~` 内（拦截 `..` 和越权符号链接）；非 `--dry-run` 安装、升级或卸载成功后，同步清理 `~/.agentweave/distribution/<target>.json` 及 `.pending` 中陈旧的对应 `plugin:<name>` 账本记录，避免与管理端产生幽灵路径。
 4. 无论成功还是失败，在 `finally` 中自动删除临时目录，不留残留文件。
 
 ### 3.2 AI Agent 推荐的两步安全调用模板
@@ -504,7 +504,7 @@ Windows 更新时若遇到 `EPERM` / `EBUSY`，安装器与管理端会先自动
        join(homedir(), '.cache', 'my-plugin')
      ```
 
-   - 密钥统一写 `${ENV_NAME}` 并在 `envVars` 中声明，不要硬编码明文；平台专有字段（如 Antigravity 的 `oauth`、`variables`）可放进 `options.<targetId>` 透传。
+   - 密钥统一写 `${ENV_NAME}` 并在 `envVars` 中声明 Codex 放行白名单，不要硬编码明文（非 Codex 的 stdio 客户端默认继承宿主环境变量，构建与同步不会把 `envVars` 展开进 `env`，避免未设置的可选变量变成字面量）；平台专有字段（如 Antigravity 的 `oauth`、`variables`）可放进 `options.<targetId>` 透传。
 
 ---
 
