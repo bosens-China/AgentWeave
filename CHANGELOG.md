@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.12.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.12.0...cli-v0.12.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **cli:** 对齐非 Codex MCP 编码、多平台插件转换与分发账本压缩自愈 ([f96b70c](https://github.com/bosens-China/AgentWeave/commit/f96b70cab4b1feebbb74fa53766f4c6f53ee59ae))
+* **cli:** 归一化导入时宽进兼容 Codex 1.x $schema 并对齐 1.0.0 写出校验 ([887e197](https://github.com/bosens-China/AgentWeave/commit/887e1976187763415218d27fe6474500bf8fa00e))
+* **core:** 将 Codex 插件与 MCP 输出 $schema 改回 1.0.0 以匹配官方客户端白名单 ([4b2af00](https://github.com/bosens-China/AgentWeave/commit/4b2af0078662e7259aa8d3c287f506ade3e61558))
+* **core:** 省略非 Codex stdio envVars 透传、修正多平台插件提取与 Cursor/Pi 打包 ([c6c0601](https://github.com/bosens-China/AgentWeave/commit/c6c0601ee93751dd435cefcc1a929075a104ac5a))
+
 ## [0.12.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.11.2...cli-v0.12.0) (2026-12-24)
 
 

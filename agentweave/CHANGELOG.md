@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.1](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.10.0...plugin-v0.10.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **plugin:** 同步 Codex 1.0.0 $schema 写出与 1.x 读取兼容说明 ([b1667f5](https://github.com/bosens-China/AgentWeave/commit/b1667f5e13ce8d56e2cf2eec6011289c05851d5a))
+* **plugin:** 同步跨平台 stdio envVars、多平台打包与分发账本说明 ([fdf1b75](https://github.com/bosens-China/AgentWeave/commit/fdf1b755e57e7e8b71421e7655c0f8ff4b5ea8ab))
+
 ## [0.10.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.9.2...plugin-v0.10.0) (2026-12-24)
 
 

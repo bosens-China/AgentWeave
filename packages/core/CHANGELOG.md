@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.7.0...core-v0.7.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **core:** 将 Codex 插件与 MCP 输出 $schema 改回 1.0.0 以匹配官方客户端白名单 ([4b2af00](https://github.com/bosens-China/AgentWeave/commit/4b2af0078662e7259aa8d3c287f506ade3e61558))
+* **core:** 省略非 Codex stdio envVars 透传、修正多平台插件提取与 Cursor/Pi 打包 ([c6c0601](https://github.com/bosens-China/AgentWeave/commit/c6c0601ee93751dd435cefcc1a929075a104ac5a))
+
 ## [0.7.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.6.1...core-v0.7.0) (2026-12-24)
 
 
