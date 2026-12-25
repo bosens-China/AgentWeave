@@ -382,13 +382,13 @@ describe('Multi-platform 2026 protocol alignment (Lane A)', () => {
     })
   })
 
-  describe('Codex 1.1.0 schema, extensions["com.openai"], TOML agents, and install/uninstall', () => {
-    it('emits 1.1.0 schemas, extensions["com.openai"] with interface & hooks, and valid TOML agents', () => {
+  describe('Codex 1.0.0 schema, extensions["com.openai"], TOML agents, and install/uninstall', () => {
+    it('emits 1.0.0 schemas, extensions["com.openai"] with interface & hooks, and valid TOML agents', () => {
       expect(codexAdapter.build?.pluginSpec?.manifestSchema).toBe(
-        'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+        'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
       )
       expect(codexAdapter.build?.pluginSpec?.mcpSchema).toBe(
-        'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+        'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
       )
       expect(codexAdapter.build?.pluginSpec?.agentFormat).toBe('codex-toml')
 
@@ -444,9 +444,9 @@ describe('Multi-platform 2026 protocol alignment (Lane A)', () => {
       const built = compilePlugin(source, BUILTIN_COMPILE_SPECS.codex)
       const manifest = JSON.parse(decodeBase64(built.tree.files['plugin.json']))
 
-      // Top-level strictly Agent Plugins 1.1.0 allowed fields
+      // Top-level strictly Agent Plugins 1.0.0 allowed fields (Codex CLI whitelist)
       expect(manifest.$schema).toBe(
-        'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+        'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
       )
       expect(manifest.interface).toBeUndefined()
       expect(manifest.suggestedPrompts).toBeUndefined()
@@ -469,7 +469,7 @@ describe('Multi-platform 2026 protocol alignment (Lane A)', () => {
 
       const mcp = JSON.parse(decodeBase64(built.tree.files['mcp.json']))
       expect(mcp.$schema).toBe(
-        'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+        'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
       )
 
       // No agents/*.md emitted; codex-agents/*.toml emitted instead

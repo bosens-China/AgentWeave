@@ -95,7 +95,7 @@ describe('@agentweave/core', () => {
       decodeBase64(codex.tree.files['plugin.json']),
     )
     expect(codexManifest.$schema).toBe(
-      'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+      'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
     )
     expect(codexManifest.name).toBe('team-kit')
     expect(codexManifest.license).toBe('MIT')
@@ -122,7 +122,7 @@ describe('@agentweave/core', () => {
     expect(codex.warnings.some((w) => w.includes('不含 rules'))).toBe(false)
     const codexMcp = JSON.parse(decodeBase64(codex.tree.files['mcp.json']))
     expect(codexMcp.$schema).toBe(
-      'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+      'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
     )
     expect(codexMcp.mcpServers.docs.type).toBe('streamable-http')
     expect(codexMcp.mcpServers.localTool.type).toBe('stdio')

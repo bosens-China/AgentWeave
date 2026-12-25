@@ -68,9 +68,9 @@ export const codexAdapter = definePlatformAdapter({
       installDir: '~/.codex/plugins',
       manifestPath: 'plugin.json',
       manifestSchema:
-        'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+        'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
       mcpPath: 'mcp.json',
-      mcpSchema: 'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+      mcpSchema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
       mcpVariant: 'codex',
       rootVariable: '${PLUGIN_ROOT}',
       supportsPluginData: true,
