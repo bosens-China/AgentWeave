@@ -26,7 +26,7 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 - CLI 与本地网页共用同一份中立中央仓库（默认 `~/AgentWeave/store/`，旧版 `codex/` 与 SQLite 仓库在首次读取时自动迁移并保留原目录备份）：
   - 全局规则：`store/AGENTS.md`（纯 Markdown 正文，不含注释标记）
   - Skills：`store/skills/<id>/SKILL.md` 及附属文件与可执行权限
-  - MCP：`store/mcp.json`（独立中立 JSON 标准格式，基于 MCP `2026-07-28` 的 `stdio` 与 `streamable-http` 并兼容旧版 `sse`，统一 `${VAR}` / `${PLUGIN_ROOT}` / `enabled` / `options.<targetId>`）
+  - MCP：`store/mcp.json`（独立中立 JSON 标准格式，基于 MCP `2026-07-28` 的 `stdio` 与 `streamable-http` 并兼容旧版 `sse`，统一 `${VAR}` / `${PLUGIN_ROOT}` / `enabled` / `options.<targetId>`；Codex 风格的可选放行白名单 `envVars` 仅写入 Codex `env_vars`，其余 stdio 目标默认继承父进程环境变量，不再把 `envVars` 强行展开成字面模板）
   - 插件：`store/plugins/<id>/`（导入常规内置平台插件时自动无感归一化为标准协议，并将平台专有 MCP 扩展字段保入 `options.<targetId>`；无法无损还原的特殊结构与双清单仓库自动保留原样；同步与扫描比对在文件语法合法前提下忽略无意义的 JSON 缩进/键序与文本换行差异，损坏的 JSON 绝不忽略）
   - 外部平台插件：`adapters/<id>/`（纯 TypeScript 模块，不再支持 `.json` / `adapter.json` 适配器）
 
@@ -36,9 +36,9 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 - **官方适配器（统一收口于 `adapters/`）**：在根级私有 workspace 包 `adapters/`（`@agentweave/adapters`，零第三方依赖）内分为两个目录——**核心内置 4 平台 `adapters/builtin/`**（Codex、Claude Code、Cursor、Antigravity，默认构建目标、完整插件支持）与**官方外展平台 `adapters/extended/`**（Pi 及后续按需收录的外展平台，有限支持），每个平台以 4 阶段纯 TypeScript 能力对象（`paths` / `resolvePaths`、`build`、`installer`、`manage`）声明能力，由 `adapters/index.ts` 集中注册。`@agentweave/core`、`@agentweave/install` 与 `@agentweave/cli` 三端按需消费并在 `tsdown` 构建时内联打包，不单独向 npm 发布适配器包：
   - **Codex**（`codex`）：共享技能池 `~/.agents/skills`、`~/.codex/config.toml`、`~/.codex/AGENTS.md`（含 `AGENTS.override.md`）、原生 CLI 插件（遵循 Agent Plugins `1.1.0` schema，OpenAI 专属元数据收敛至 `extensions["com.openai"]`）；即使清单带有 `$schema`，管理端也会将标准 `agents/*.md` 编译为 `$CODEX_HOME/agents/*.toml`，并保留用户自建文件。升级与卸载只清理首行标有 `# managed-by: agentweave:<pluginName>` 的过期 TOML 文件，跳过符号链接和 `.toml.bak` 备份。
   - **Claude Code**（`claude`）：`~/.claude/skills`、`~/.claude.json`、`~/.claude/CLAUDE.md`、原生 CLI 插件（支持 `${PLUGIN_DATA}` 自动映射至 `${CLAUDE_PLUGIN_DATA}`）。
-  - **Cursor**（`cursor`）：共享技能池 `~/.agents/skills`、`~/.cursor/mcp.json`、`~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true` 头与区块）、本地目录插件 `~/.cursor/plugins/local/`（子智能体保留 `readonly` 与 `model`；插件 MCP 输出 `mcp.json` 并兼容读取旧版 `.mcp.json`）。
-  - **Antigravity**（`antigravity`）：`~/.gemini/config/skills`、`~/.gemini/config/mcp_config.json`、`~/.gemini/GEMINI.md`、目录插件 `~/.gemini/config/plugins/`（原生 `plugin.json` 附官方 v1 `$schema`，标准 MCP 透传 `variables`）。
-  - **Pi**（`pi`）：有限支持（`partial`）；支持 `PI_CODING_AGENT_DIR` 环境变量覆盖默认根目录 `~/.pi/agent`；共享技能池 `~/.agents/skills`、`~/.pi/agent/mcp.json`（使用原生 `pi` MCP 变体，支持 `enabled: false`、拒绝不支持的旧版 SSE、校验服务名仅允许 `[A-Za-z0-9_-]`，且省略 stdio 的 `envVars` 及同名 `${VAR}` 透传以避免未设置变量触发 Pi 拒启）、`~/.pi/agent/AGENTS.override.md` / `AGENTS.md`，本地包交付 Skills 及 `.pi/` 下的 `extensions`/`prompts`/`themes`（自动写入 `package.json` 的 `pi` 字段并支持深度合并），MCP 自动拆包补发，不强行合成声明式 `hooks.json` 或子智能体。
+  - **Cursor**（`cursor`）：共享技能池 `~/.agents/skills`、`~/.cursor/mcp.json`、`~/.cursor/rules/agentweave.mdc`（自动维护 `alwaysApply: true` 头与区块）、本地目录插件 `~/.cursor/plugins/local/`（清单按白名单过滤 Codex 专属 `interface` 与 `extensions` 字段；子智能体保留 `readonly` 与 `model`；插件 MCP 输出 `mcp.json` 并兼容读取旧版 `.mcp.json`）。
+  - **Antigravity**（`antigravity`）：`~/.gemini/config/skills`、`~/.gemini/config/mcp_config.json`、`~/.gemini/GEMINI.md`、目录插件 `~/.gemini/config/plugins/`（原生 `plugin.json` 附官方 v1 `$schema`，兼容识别旧版 `.antigravity-plugin/plugin.json` 并在同步时平滑迁移，标准 MCP 透传 `variables`）。
+  - **Pi**（`pi`）：有限支持（`partial`）；支持 `PI_CODING_AGENT_DIR` 环境变量覆盖默认根目录 `~/.pi/agent`；共享技能池 `~/.agents/skills`、`~/.pi/agent/mcp.json`（使用原生 `pi` MCP 变体，支持 `enabled: false`、拒绝不支持的旧版 SSE、校验服务名仅允许 `[A-Za-z0-9_-]`，且省略 stdio 的 `envVars` 及同名 `${VAR}` 透传以避免未设置变量触发 Pi 拒启）、`~/.pi/agent/AGENTS.override.md` / `AGENTS.md`，本地包交付 Skills、`.pi/` 下的 `extensions`/`prompts`/`themes` 以及多平台仓库自带的原生 `package.json` `pi` 声明（自动写入/合并 `package.json` 的 `pi` 字段，存在 `package.json.files` 时按其白名单裁剪非运行期文件并保留 `pi` 声明路径），MCP 自动拆包补发，不强行合成声明式 `hooks.json` 或子智能体。
 - **纯 TypeScript 外部平台插件扩展**：
   - Core 与 Web / CLI 共用适配器协议，支持通过 `defineAdapter` 扩展私有或自定义平台，运行时通过 `jiti` 直接加载 TypeScript 入口。
   - 按插件能力分为三档：`full`（完整目录插件，声明 `pluginSpec` 或提供自定义驱动）、`partial`（部分插件，如本地包交付 Skills、MCP 自动拆包补发）、`none`（自动拆包分发 Skills 与 MCP，按 `parent` 追踪归属）。
@@ -63,7 +63,7 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 
 ### 同步与导入保护
 
-- 旧版插件记录与待恢复记录在原始指纹匹配后升级，保留首次覆盖前的备份。导入原生插件时，对序列化、重新读取和编译后的文件树进行比对，检查配置、规则、钩子、子智能体、脚本和执行权限。
+- 旧版插件记录与待恢复记录在原始指纹匹配后升级，保留首次覆盖前的备份；分发账本备份自动去重、不再重复内联组件二进制文件体（旧版膨胀账本在下次同步时自动瘦身），并在同步对齐或被独立安装器接管时自动自愈陈旧路径。导入原生插件时，对序列化、重新读取和编译后的文件树进行比对，检查配置、规则、钩子、子智能体、脚本和执行权限。
 - 插件规则正文不得嵌入个人或其他插件的区块标记。管理端记录每个规则区块的归属。卸载拆包插件时仅清理该插件的受管区块，组件冲突未解决时保留原规则。
 - 管理端静态读取源码配置中的规则开关，优先使用插件目录和所属包的设置，再读取仓库根配置。无法静态判断时提示并跳过全局规则写入，不执行导入的配置脚本；检测到源码配置声明了跨仓聚合 `imports` 时提示先构建或从 Release 归档导入完整合包产物。
 - Pi 管理端同步和独立构建共用扩展注册与清单合并逻辑，支持只含 Pi 扩展的插件，保留扩展依赖的共享文件及执行权限。
@@ -83,7 +83,7 @@ AgentWeave 是面向本机用户级全局配置的 Agent 资源平台，由四�
 
 - 插件写入与卸载同管理端同步共用用户级写入锁。重复安装时，已有目录内的文件内容和执行位全部一致则跳过目录替换；普通目录整树替换遇到宿主子目录句柄占用（`EPERM` / `EBUSY`）时自动回退为可回滚的原地增量文件同步。独立目标安装失败不阻断其他目标，失败结果写入 `failures`，命令以非零状态退出。
 - 写操作完成后会顺手静默清理已核实的残留目录，同时提供 `npx @agentweave/install cleanup`、管理型 CLI `agentweave plugin cleanup` 以及 Web「平台」页清理弹窗进行手动预览与确认清理。
-- 管理端检测到上次分发后的插件内容被外部修改时，默认保留当前平台版本，允许用户重新导入或明确覆盖。独立安装器更新 Pi 注册时，核验同名管理端包的归属并保留注册选项。未核验的目录链接及断链不作为规则残留清理。
+- 管理端检测到上次分发后的插件内容被外部修改时，默认保留当前平台版本，允许用户重新导入或明确覆盖。独立安装器更新 Pi 注册时，核验同名管理端包的归属并保留注册选项；安装、升级或卸载成功后自动清理 `~/.agentweave/distribution/<target>.json` 及 `.pending` 中陈旧的对应插件账本记录。未核验的目录链接及断链不作为规则残留清理。
 
 ## Web 与管理型 CLI（1:1 对标）
 
