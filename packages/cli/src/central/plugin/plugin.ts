@@ -18,9 +18,12 @@ export const nativeManifests = {
   codex: ['.codex-plugin/plugin.json'],
   claude: ['.claude-plugin/plugin.json'],
   cursor: ['.cursor-plugin/plugin.json'],
-  antigravity: ['plugin.json'],
+  antigravity: ['plugin.json', '.antigravity-plugin/plugin.json'],
 }
 export const nativeManifestPaths = Object.values(nativeManifests).flat()
+const nativeDotManifests = nativeManifestPaths.filter(
+  (p) => p !== 'plugin.json',
+)
 const portableSchema =
   /^https:\/\/agent-plugins\.org\/schemas\/[^/]+\/plugin\.schema\.json$/
 
@@ -179,19 +182,20 @@ function readManifest(
   const root = jsonAt(files, 'plugin.json')
   if (typeof root?.$schema === 'string' && portableSchema.test(root.$schema))
     return { manifest: root, format: 'portable' }
+  const has = (path: string) => Object.hasOwn(files, path)
+  const hasAgentWeaveConfig = AGENTWEAVE_CONFIG_FILES.some(has)
+  const hasNativeDotManifest = nativeDotManifests.some(has)
   const hasNativeAntigravityMarker =
-    Object.hasOwn(files, 'mcp_config.json') ||
-    Object.hasOwn(files, 'rules/AGENTS.md')
-  const hasStandardMarker = Object.keys(files).some((path) => {
+    has('mcp_config.json') || has('rules/AGENTS.md')
+  const filePaths = Object.keys(files)
+  const hasStandardMarker = filePaths.some((path) => {
     if (
-      AGENTWEAVE_CONFIG_FILES.some((cfg) => path === cfg) ||
       path === 'mcp.json' ||
       path.startsWith('agents/') ||
       (path.startsWith('rules/') && path !== 'rules/AGENTS.md') ||
       /^\.(codex|claude|cursor|antigravity|pi)\//.test(path)
-    ) {
+    )
       return true
-    }
     if (path === 'hooks.json') {
       try {
         return objectRecord(jsonAt(files, path)?.hooks)
@@ -199,37 +203,37 @@ function readManifest(
         return false
       }
     }
-    if (extraPrivateDirs?.size && path.includes('/')) {
-      return extraPrivateDirs.has(path.split('/')[0])
-    }
-    return false
+    return Boolean(
+      extraPrivateDirs?.size &&
+      path.includes('/') &&
+      extraPrivateDirs.has(path.split('/')[0]),
+    )
   })
-  const hasSkills = Object.keys(files).some((path) =>
-    path.startsWith('skills/'),
-  )
+  const hasSkills = filePaths.some((path) => path.startsWith('skills/'))
   if (
     (!preferredFormat || preferredFormat === 'portable') &&
     root &&
     validResourceId(root.name) &&
-    (hasStandardMarker || (hasSkills && !hasNativeAntigravityMarker))
-  ) {
+    (hasAgentWeaveConfig ||
+      (!hasNativeDotManifest &&
+        (hasStandardMarker || (hasSkills && !hasNativeAntigravityMarker))))
+  )
     return { manifest: root, format: 'portable' }
-  }
   const formats = preferredFormat
     ? [preferredFormat]
     : (Object.keys(nativeManifests) as (keyof typeof nativeManifests)[])
   for (const format of formats) {
     if (format === 'portable') continue
-    if (
-      format === 'antigravity' &&
-      !preferredFormat &&
-      !hasNativeAntigravityMarker &&
-      !hasSkills
-    ) {
-      // Avoid swallowing arbitrary root plugin.json files belonging to external adapters.
-      continue
-    }
     for (const path of nativeManifests[format]) {
+      // Avoid swallowing arbitrary root plugin.json files belonging to external adapters.
+      if (
+        format === 'antigravity' &&
+        path === 'plugin.json' &&
+        !preferredFormat &&
+        !hasNativeAntigravityMarker &&
+        !hasSkills
+      )
+        continue
       const manifest = jsonAt(files, path)
       if (manifest) return { manifest, format }
     }
@@ -338,7 +342,7 @@ export function pluginFromFiles(
     format !== 'portable' && Object.hasOwn(manifest, 'mcpServers'),
   ))
     components.set(`mcp:${server.id}`, server)
-  const plugin: Resource = {
+  return {
     kind: 'plugin',
     id: manifest.name,
     name: manifest.name,
@@ -346,9 +350,8 @@ export function pluginFromFiles(
     files,
     components: [...components.values()],
     unsupported: unsupportedComponents(files, manifest, extension),
+    ...(Object.keys(modes).length ? { modes } : {}),
   }
-  if (Object.keys(modes).length) plugin.modes = modes
-  return plugin
 }
 
 export function pluginFromFilesWithSpec(
@@ -357,35 +360,31 @@ export function pluginFromFilesWithSpec(
   spec: ExternalPluginSpec,
   validate = false,
 ): Resource | null {
-  const manifestPath = spec.manifestPath ?? 'plugin.json'
-  const manifest = jsonAt(files, manifestPath)
+  const manifest = jsonAt(files, spec.manifestPath ?? 'plugin.json')
   if (!manifest) return null
   if (!validResourceId(manifest.name))
     throw new Error('插件清单需要有效的 name')
   const components = new Map<string, Resource>()
   for (const { directory, resource } of findSkills(files, modes, 'skills')) {
+    const sourcePath = posix.join('skills', directory, 'SKILL.md')
     components.set(
       `skill:${resource.id}`,
-      validate
-        ? {
-            ...resource,
-            sourcePath: posix.join('skills', directory, 'SKILL.md'),
-          }
-        : resource,
+      validate ? { ...resource, sourcePath } : resource,
     )
   }
-  const mcpPath = spec.mcpPath ?? 'mcp.json'
   const mcpFormat: PluginFormat =
-    spec.mcpVariant === 'claude' ||
-    spec.mcpVariant === 'cursor' ||
-    spec.mcpVariant === 'antigravity' ||
-    spec.mcpVariant === 'codex'
-      ? spec.mcpVariant
+    spec.mcpVariant && Object.hasOwn(nativeManifests, spec.mcpVariant)
+      ? (spec.mcpVariant as PluginFormat)
       : 'portable'
-  for (const server of pluginMcp(files, mcpPath, mcpFormat, validate, false)) {
+  for (const server of pluginMcp(
+    files,
+    spec.mcpPath ?? 'mcp.json',
+    mcpFormat,
+    validate,
+    false,
+  ))
     components.set(`mcp:${server.id}`, server)
-  }
-  const plugin: Resource = {
+  return {
     kind: 'plugin',
     id: manifest.name,
     name: manifest.name,
@@ -393,7 +392,6 @@ export function pluginFromFilesWithSpec(
     files,
     components: [...components.values()],
     unsupported: unsupportedComponents(files, manifest, manifest),
+    ...(Object.keys(modes).length ? { modes } : {}),
   }
-  if (Object.keys(modes).length) plugin.modes = modes
-  return plugin
 }

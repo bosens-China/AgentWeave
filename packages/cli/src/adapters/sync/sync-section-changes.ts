@@ -70,8 +70,13 @@ export async function collectSectionChanges({
     const names = owners.get(key)
     if (names && !skipped[key] && !retiring.has(key)) {
       const old = ledger.records.get(key)
+      const nextRecord = !old
+        ? { origin: 'reused' as const, path, hash: local }
+        : kind === 'plugin' && (old.path !== path || old.hash !== local)
+          ? { ...old, path, hash: local }
+          : old
       ledger.records.set(key, {
-        ...(old ?? { origin: 'reused', path, hash: local }),
+        ...nextRecord,
         owners: [...new Set([...(old?.owners ?? []), ...names])].sort(),
       })
     }

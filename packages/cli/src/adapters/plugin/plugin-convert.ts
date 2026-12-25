@@ -12,7 +12,10 @@ import {
 import type { ExternalPluginSpec, Resource } from '@agentweave/protocol'
 import { errorMessage } from '../../errors.js'
 import { rulesFallbackEnabled } from '../../central/plugin/rules-config.js'
-import { pluginFromFiles } from '../../central/plugin/plugin.js'
+import {
+  nativeManifests,
+  pluginFromFiles,
+} from '../../central/plugin/plugin.js'
 import { checkName } from '../files.js'
 import { relocateServer, runtimeTree } from './plugin-runtime.js'
 import { encodeServer } from '../mcp/mcp-format.js'
@@ -33,6 +36,14 @@ function isCoreMultiPlatformSource(
   if (!files) return false
   if (AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file)))
     return true
+  if (
+    Object.hasOwn(files, '.codex-plugin/plugin.json') ||
+    Object.hasOwn(files, '.claude-plugin/plugin.json') ||
+    Object.hasOwn(files, '.cursor-plugin/plugin.json') ||
+    Object.hasOwn(files, '.antigravity-plugin/plugin.json')
+  ) {
+    return false
+  }
   return Object.keys(files).some((path) => {
     if (/^agents\/[^/]+\.md$/u.test(path)) return true
     if (path.startsWith('rules/') || path === 'hooks.json') return true
@@ -141,20 +152,36 @@ export function convertPlugin(
       return false
     }
   })()
+  const hasAgentWeaveConfig = Boolean(
+    resource.files &&
+    AGENTWEAVE_CONFIG_FILES.some((file) =>
+      Object.hasOwn(resource.files!, file),
+    ),
+  )
+  const hasTargetNativeManifest =
+    format !== 'custom' &&
+    format !== 'antigravity' &&
+    !hasAgentWeaveConfig &&
+    Boolean(
+      resource.files &&
+      nativeManifests[format].some((path) =>
+        Object.hasOwn(resource.files!, path),
+      ),
+    )
   if (
     format !== 'custom' &&
     (resource.format === format ||
+      hasTargetNativeManifest ||
       (!multiPlatformSource &&
         format === 'codex' &&
         resource.format === 'portable' &&
         hasPortableAgentPluginSchema))
   ) {
-    if (
-      !resource.files ||
-      !pluginFromFiles(resource.files, resource.modes, format)
-    )
-      throw new Error('原始插件清单无效')
-    const missing = (resource.components ?? []).some((item) => {
+    const nativePlugin = resource.files
+      ? pluginFromFiles(resource.files, resource.modes, format)
+      : null
+    if (!nativePlugin) throw new Error('原始插件清单无效')
+    const missing = (nativePlugin.components ?? []).some((item) => {
       try {
         relocateServer(resource, item, 'plugin-root')
         return false
@@ -165,7 +192,7 @@ export function convertPlugin(
         return true
       }
     })
-    if (resource.unsupported?.includes('hooks'))
+    if (nativePlugin.unsupported?.includes('hooks'))
       warnings.push(
         `${resource.name} 含有原生 hooks，启用后会由 ${target.name} 执行`,
       )
@@ -278,7 +305,7 @@ export function convertPlugin(
         : spec.mcpVariant === 'codex'
           ? 'standard'
           : spec.mcpVariant
-      const resolved = relocateServer(
+      const resolved: Resource = relocateServer(
         resource,
         item,
         spec.rootVariable && `${spec.rootVariable}/.agentweave-runtime`,
@@ -301,6 +328,14 @@ export function convertPlugin(
         if (item.config?.type === 'sse')
           throw new Error('便携插件格式无法表达 SSE')
         encoded.type = item.config?.url ? 'streamable-http' : 'stdio'
+        if (
+          spec.mcpVariant === 'codex' &&
+          !item.config?.url &&
+          Array.isArray(resolved.config?.envVars) &&
+          resolved.config.envVars.length
+        ) {
+          encoded.envVars = resolved.config.envVars
+        }
       }
       if (resolved !== item) {
         const runtime = runtimeTree(resource)

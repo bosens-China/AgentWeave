@@ -134,7 +134,7 @@ const remoteResource = (config: Record<string, unknown>): Resource => ({
   config,
 })
 
-test('writes native Cursor variable references to every supported field', () => {
+test('writes native Cursor variable references to supported fields and omits stdio envVars passthrough', () => {
   const cursor = targetFor('cursor')
   expect(
     encodeServer(
@@ -142,14 +142,14 @@ test('writes native Cursor variable references to every supported field', () => 
         command: '${BIN}',
         args: ['${ARG}'],
         env: { COPY: '${OTHER}' },
-        envVars: ['PASS'],
+        envVars: ['PASS', 'OPTIONAL_DIR'],
       }),
       cursor,
     ),
   ).toEqual({
     command: '${env:BIN}',
     args: ['${env:ARG}'],
-    env: { COPY: '${env:OTHER}', PASS: '${env:PASS}' },
+    env: { COPY: '${env:OTHER}' },
   })
   expect(
     encodeServer(
@@ -214,18 +214,25 @@ test('preserves Antigravity disable, env variable passthrough, and Copilot SSE',
   const stdioWithEnv = remoteResource({
     command: 'node',
     args: ['${ENTRY}'],
-    env: { TOKEN: '${API_TOKEN}' },
+    env: { TOKEN: '${API_TOKEN}', PLUGIN_DATA: '${PLUGIN_DATA}' },
     envVars: ['PASS_VAR'],
   })
-  const encodedStdio = encodeServer(stdioWithEnv, antigravity)
+  const encodedStdio = encodeServer(stdioWithEnv, antigravity, {}, [], {
+    rootVariable: '${PLUGIN_ROOT}',
+    dataVariable: '${PLUGIN_DATA}',
+  })
   expect(encodedStdio).toEqual({
     command: 'node',
     args: ['${ENTRY}'],
-    env: { TOKEN: '${API_TOKEN}', PASS_VAR: '${PASS_VAR}' },
+    env: { TOKEN: '${API_TOKEN}', PLUGIN_DATA: '${PLUGIN_DATA}' },
   })
   expect(
     sameContent(
-      stdioWithEnv,
+      remoteResource({
+        command: 'node',
+        args: ['${ENTRY}'],
+        env: { TOKEN: '${API_TOKEN}', PLUGIN_DATA: '${PLUGIN_DATA}' },
+      }),
       remoteResource(decodeServer(encodedStdio, antigravity)),
     ),
   ).toBe(true)
@@ -342,15 +349,15 @@ test('reports disable and variable limitations together for a target format with
     enabled: false,
     command: '${BIN}',
     args: ['${ARG}'],
-    envVars: ['FORWARD'],
+    env: { COPY: '${FORWARD}' },
+    envVars: ['OPTIONAL_ONLY'],
   })
   expect(() => encodeServer(resource, targetFor('unknown'))).toThrow(
-    /enabled.*args\[0\].*envVars\.FORWARD.*command/u,
+    /enabled.*args\[0\].*env\.COPY.*command/u,
   )
 })
 
-test('omits optional envVars passthrough and rejects invalid server names for Pi', () => {
-  const pi = targetFor('pi')
+test('omits optional envVars passthrough across non-Codex stdio targets and rejects invalid server names for Pi', () => {
   const fromCodex: Resource = {
     kind: 'mcp',
     id: 'codebase-memory-mcp',
@@ -360,9 +367,27 @@ test('omits optional envVars passthrough and rejects invalid server names for Pi
       envVars: ['CBM_CACHE_DIR', 'CBM_RUNTIME_DIR'],
     },
   }
-  expect(encodeServer(fromCodex, pi)).toEqual({
+  expect(encodeServer(fromCodex, targetFor('codex'))).toEqual({
+    command: '/usr/local/bin/codebase-memory-mcp',
+    env_vars: ['CBM_CACHE_DIR', 'CBM_RUNTIME_DIR'],
+  })
+  expect(encodeServer(fromCodex, targetFor('cursor'))).toEqual({
+    command: '/usr/local/bin/codebase-memory-mcp',
+  })
+  expect(encodeServer(fromCodex, targetFor('antigravity'))).toEqual({
+    command: '/usr/local/bin/codebase-memory-mcp',
+  })
+  expect(encodeServer(fromCodex, targetFor('claude'))).toEqual({
     type: 'stdio',
     command: '/usr/local/bin/codebase-memory-mcp',
+  })
+  expect(encodeServer(fromCodex, targetFor('pi'))).toEqual({
+    type: 'stdio',
+    command: '/usr/local/bin/codebase-memory-mcp',
+  })
+  expect(encodeServer(fromCodex, targetFor('opencode'))).toEqual({
+    type: 'local',
+    command: ['/usr/local/bin/codebase-memory-mcp'],
   })
 
   const withExplicitEnv: Resource = {
@@ -375,10 +400,14 @@ test('omits optional envVars passthrough and rejects invalid server names for Pi
       envVars: ['OPTIONAL_VAR'],
     },
   }
-  expect(encodeServer(withExplicitEnv, pi)).toEqual({
+  expect(encodeServer(withExplicitEnv, targetFor('pi'))).toEqual({
     type: 'stdio',
     command: 'node',
     env: { FIXED: '1', RENAMED: '${SOURCE_TOKEN}' },
+  })
+  expect(encodeServer(withExplicitEnv, targetFor('cursor'))).toEqual({
+    command: 'node',
+    env: { FIXED: '1', RENAMED: '${env:SOURCE_TOKEN}' },
   })
 
   const spaced: Resource = {
@@ -387,10 +416,10 @@ test('omits optional envVars passthrough and rejects invalid server names for Pi
     name: 'Astro docs',
     config: { command: 'npx', args: ['-y', 'astro-docs'] },
   }
-  expect(() => encodeServer(spaced, pi)).toThrow(/不符合 Pi 规范/u)
+  expect(() => encodeServer(spaced, targetFor('pi'))).toThrow(/不符合 Pi 规范/u)
 })
 
-test('inboundCandidates treats Pi MCP without omitted envVars as aligned with central repository', async () => {
+test('inboundCandidates treats non-Codex stdio MCP without omitted envVars as aligned with central repository', async () => {
   const centralMcp: Resource = {
     kind: 'mcp',
     id: 'codebase-memory-mcp',
@@ -400,7 +429,7 @@ test('inboundCandidates treats Pi MCP without omitted envVars as aligned with ce
       envVars: ['CBM_CACHE_DIR', 'CBM_RUNTIME_DIR'],
     },
   }
-  const piLocalMcp: Resource = {
+  const cleanLocalMcp: Resource = {
     kind: 'mcp',
     id: 'codebase-memory-mcp',
     name: 'codebase-memory-mcp',
@@ -414,7 +443,8 @@ test('inboundCandidates treats Pi MCP without omitted envVars as aligned with ce
       {
         id: 'pi:mcp:codebase-memory-mcp',
         targetId: 'pi',
-        resource: piLocalMcp,
+        readers: ['pi', 'cursor', 'antigravity'],
+        resource: cleanLocalMcp,
       },
     ],
     [centralMcp],
@@ -425,14 +455,14 @@ test('inboundCandidates treats Pi MCP without omitted envVars as aligned with ce
   expect(candidates[0].status).toBe('same')
   expect(candidates[0].conflictWithRepository).toBeUndefined()
 
-  // Multi-platform merged candidate (pi + cursor) must still flag conflict when cursor drifted
+  // Multi-platform merged candidate (pi + codex) must still flag conflict when Codex is missing env_vars
   const mergedDrift = inboundCandidates(
     [
       {
         id: 'pi:mcp:codebase-memory-mcp',
         targetId: 'pi',
-        readers: ['pi', 'cursor'],
-        resource: piLocalMcp,
+        readers: ['pi', 'codex'],
+        resource: cleanLocalMcp,
       },
     ],
     [centralMcp],

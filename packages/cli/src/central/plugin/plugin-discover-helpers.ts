@@ -190,6 +190,7 @@ export function isStandardRootPlugin(
     Object.hasOwn(files, '.codex-plugin/plugin.json') ||
     Object.hasOwn(files, '.claude-plugin/plugin.json') ||
     Object.hasOwn(files, '.cursor-plugin/plugin.json') ||
+    Object.hasOwn(files, '.antigravity-plugin/plugin.json') ||
     Object.hasOwn(files, 'mcp_config.json')
   ) {
     return false
@@ -234,6 +235,7 @@ export const NATIVE_DOT_MANIFEST_FORMAT: Record<string, PluginFormat> = {
   '.codex-plugin': 'codex',
   '.claude-plugin': 'claude',
   '.cursor-plugin': 'cursor',
+  '.antigravity-plugin': 'antigravity',
 }
 
 export function sortLayer2Plugins(

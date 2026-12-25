@@ -3,6 +3,10 @@ import type { Resource } from '@agentweave/protocol'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  pluginFromFiles,
+  pluginFromFilesWithSpec,
+} from '../../../central/plugin/plugin.js'
+import {
   fingerprint,
   optional,
   pathState,
@@ -10,7 +14,7 @@ import {
   object,
   keyOf,
 } from '../../files.js'
-import type { FileOperation, SectionPlan } from '../../types.js'
+import type { FileOperation, PluginLocation, SectionPlan } from '../../types.js'
 
 // The ledger and the detached files/config are staged in the same transaction.
 export type ComponentRecord = {
@@ -22,20 +26,141 @@ export type ComponentRecord = {
   backup?: Resource
   nativeMcp?: Record<string, unknown>
 }
+
+export function compactBackupResource(backup: Resource): Resource {
+  if (
+    backup.kind !== 'plugin' ||
+    !backup.files ||
+    !Object.keys(backup.files).length ||
+    !backup.components?.length
+  ) {
+    return backup
+  }
+  let changed = false
+  const components = backup.components.map((component) => {
+    const nested = component.components?.length
+      ? compactBackupResource(component)
+      : component
+    if (nested !== component) changed = true
+    if (nested.files === undefined && nested.modes === undefined) return nested
+    changed = true
+    const { files: _files, modes: _modes, ...rest } = nested
+    return rest
+  })
+  return changed ? { ...backup, components } : backup
+}
+
+function compactLedgerRecord(record: ComponentRecord): ComponentRecord {
+  if (!record.backup) return record
+  const backup = compactBackupResource(record.backup)
+  return backup === record.backup ? record : { ...record, backup }
+}
+
+function extractSkillSubtree(
+  backup: Resource,
+  skillId: string,
+): { files: Record<string, string>; modes?: Record<string, number> } | null {
+  const prefix = `skills/${skillId}/`
+  const files: Record<string, string> = {}
+  const modes: Record<string, number> = {}
+  for (const [rel, data] of Object.entries(backup.files ?? {})) {
+    if (!rel.startsWith(prefix)) continue
+    files[rel.slice(prefix.length)] = data
+  }
+  if (!Object.hasOwn(files, 'SKILL.md')) return null
+  for (const [rel, mode] of Object.entries(backup.modes ?? {})) {
+    if (!rel.startsWith(prefix)) continue
+    modes[rel.slice(prefix.length)] = mode
+  }
+  return Object.keys(modes).length ? { files, modes } : { files }
+}
+
+export function restoreBackupResource(
+  backup: Resource,
+  pluginLocation?: PluginLocation,
+): Resource {
+  if (
+    backup.kind !== 'plugin' ||
+    !backup.files ||
+    !Object.keys(backup.files).length
+  ) {
+    return backup
+  }
+  const needsHydration =
+    !backup.components?.length ||
+    backup.components.some((c) => c.kind === 'skill' && !c.files)
+  if (!needsHydration) return backup
+
+  let parsed: Resource | null
+  try {
+    parsed =
+      pluginLocation?.kind === 'custom'
+        ? pluginFromFilesWithSpec(
+            backup.files,
+            backup.modes,
+            pluginLocation.spec,
+          )
+        : pluginFromFiles(
+            backup.files,
+            backup.modes,
+            pluginLocation?.kind ?? backup.format,
+          )
+  } catch {
+    parsed = null
+  }
+  if (!backup.components?.length) {
+    return parsed?.components?.length
+      ? { ...backup, components: parsed.components }
+      : backup
+  }
+  const byKey = new Map((parsed?.components ?? []).map((c) => [keyOf(c), c]))
+  let changed = false
+  const components = backup.components.map((component) => {
+    if (component.files !== undefined) return component
+    const hydrated = byKey.get(keyOf(component))
+    if (hydrated && hydrated.files !== undefined) {
+      changed = true
+      return {
+        ...component,
+        files: hydrated.files,
+        ...(hydrated.modes !== undefined && { modes: hydrated.modes }),
+      }
+    }
+    if (component.kind === 'skill') {
+      const subtree = extractSkillSubtree(backup, component.id)
+      if (subtree) {
+        changed = true
+        return { ...component, ...subtree }
+      }
+    }
+    return component
+  })
+  return changed ? { ...backup, components } : backup
+}
+
 export async function openComponentLedger(home: string, targetId: string) {
   const path = join(home, '.agentweave', 'distribution', targetId + '.json')
   await assertParents(home, path)
   const expected = await pathState(path)
   const raw = await optional((p) => readFile(p, 'utf8'), path)
+  const rawEntries = Object.entries(raw ? JSON.parse(raw) : {}) as [
+    string,
+    ComponentRecord,
+  ][]
+  const original = fingerprint(Object.fromEntries(rawEntries))
   const records = new Map<string, ComponentRecord>(
-    Object.entries(raw ? JSON.parse(raw) : {}),
+    rawEntries.map(([key, record]) => [key, compactLedgerRecord(record)]),
   )
   const journal = path + '.pending'
   const pendingRaw = await optional((p) => readFile(p, 'utf8'), journal)
   const pending = new Map<string, ComponentRecord>(
-    Object.entries(pendingRaw ? JSON.parse(pendingRaw) : {}),
+    (
+      Object.entries(pendingRaw ? JSON.parse(pendingRaw) : {}) as [
+        string,
+        ComponentRecord,
+      ][]
+    ).map(([key, record]) => [key, compactLedgerRecord(record)]),
   )
-  const original = fingerprint(Object.fromEntries(records))
   return {
     records,
     pending,
@@ -43,9 +168,12 @@ export async function openComponentLedger(home: string, targetId: string) {
       return { path: journal, expected: await pathState(journal) }
     },
     async checkpoint(): Promise<FileOperation> {
-      const next = new Map(pending)
+      const next = new Map<string, ComponentRecord>()
+      for (const [key, record] of pending)
+        next.set(key, compactLedgerRecord(record))
       for (const [key, record] of records)
-        if (key.startsWith('plugin:')) next.set(key, record)
+        if (key.startsWith('plugin:'))
+          next.set(key, compactLedgerRecord(record))
       return {
         path: journal,
         expected: await pathState(journal),
@@ -54,7 +182,9 @@ export async function openComponentLedger(home: string, targetId: string) {
       }
     },
     operation(): FileOperation | undefined {
-      const data = Object.fromEntries(records)
+      const data = Object.fromEntries(
+        [...records].map(([key, record]) => [key, compactLedgerRecord(record)]),
+      )
       if (fingerprint(data) === original) return
       return { path, expected, text: JSON.stringify(data) + '\n', mode: 0o600 }
     },
@@ -198,6 +328,11 @@ export async function recordChanges({
   nativeMcp: Record<string, unknown>
   owners: Map<string, string[]>
 }) {
+  for (const key of retiring) {
+    if (!section.changes.some((change) => change.key === key)) {
+      ledger.records.delete(key)
+    }
+  }
   for (const change of section.changes) {
     const key = change.key
     if (retiring.has(key) || change.action === 'delete') {
@@ -236,6 +371,7 @@ export async function recordChanges({
           'SKILL.md': (await readFile(previous.path)).toString('base64'),
         },
       }
+    if (backup) backup = compactBackupResource(backup)
 
     const raw =
       original?.nativeMcp ??

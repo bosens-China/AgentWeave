@@ -6,6 +6,7 @@ import {
   envFormats,
   managedFields,
   mcpTransports,
+  normalizeMcpConfig,
   portableVariable,
   stringMap,
   strings,
@@ -31,6 +32,7 @@ export function encodeServer(
     detachedOwners?: string[]
   },
 ): Record<string, unknown> {
+  const normalized = normalizeMcpConfig(resource.config)
   const config = comparableMcpConfig(resource.config)
   const { variant } = target.mcp ?? {}
   if (!variant) throw new Error('缺少目标 MCP 格式')
@@ -140,21 +142,14 @@ export function encodeServer(
       expand(value, `args[${index}]`),
     )
     const vars = strings(config.envVars, 'envVars')
-    const env = stringMap(config.env, (value, key) =>
+    const explicitEnv = codex || pi ? config.env : normalized.env
+    const env = stringMap(explicitEnv, (value, key) =>
       expand(value, `env.${key}`),
     )
     if (codex) vars?.forEach(checkVariable)
-    // Pi 的 StdioTransport 默认继承完整 process.env；写成 "${VAR}" 反而会在变量未设置时被 Pi 强校验拒启
-    const mappedVars =
-      codex || pi
-        ? {}
-        : Object.fromEntries(
-            (vars ?? []).map((name) => [
-              name,
-              expand(`\${${name}}`, `envVars.${name}`),
-            ]),
-          )
-    const environment = { ...mappedVars, ...env }
+    // 仅 Codex 沙箱需要 env_vars 白名单；其余 stdio 客户端默认继承父进程 process.env，
+    // 不再把可选 envVars 硬展开成 "${VAR}" / "${env:VAR}"（避免变量未设置时传入字面量或触发拒启）
+    const environment = env ?? {}
     if (opencode) {
       encoded.type = 'local'
       encoded.command = [expand(config.command, 'command'), ...(args ?? [])]

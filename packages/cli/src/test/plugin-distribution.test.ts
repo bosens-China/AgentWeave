@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createService } from '../service/index.js'
 import { convertPlugin } from '../adapters/plugin/plugin-plan.js'
-import { pluginFromFiles } from '../central/plugin/plugin.js'
+import { discoverResources, pluginFromFiles } from '../central/plugin/plugin.js'
 import { installFixtureAgents } from './installed-fixture.js'
 import type { SyncRequest } from '@agentweave/protocol'
 
@@ -492,4 +492,295 @@ it('reports partial delivery on external adapter when plugin has unsupported hoo
       issue.reason.includes('组件适配'),
     ),
   ).toBe(true)
+})
+
+it('preserves native manifests, Cursor rules, Pi package extensions, and migrates legacy Antigravity layout for multi-platform third-party plugins', async () => {
+  const multiPlatform = pluginFromFiles(
+    {
+      'plugin.json': encode(JSON.stringify({ name: 'ponytail-demo' })),
+      '.codex-plugin/plugin.json': encode(
+        JSON.stringify({
+          name: 'ponytail-demo',
+          version: '5.4.0',
+          description: 'Lazy senior dev mode.',
+          skills: './skills/',
+          hooks: './hooks/claude-codex-hooks.json',
+        }),
+      ),
+      '.claude-plugin/plugin.json': encode(
+        JSON.stringify({
+          name: 'ponytail-demo',
+          version: '5.4.0',
+          description: 'Lazy senior dev mode.',
+          hooks: ['./hooks/claude-codex-hooks.json'],
+        }),
+      ),
+      '.cursor/rules/ponytail-demo.mdc': encode(
+        '---\nalwaysApply: true\n---\nStay lazy.\n',
+      ),
+      'hooks/claude-codex-hooks.json': encode(
+        JSON.stringify({
+          hooks: {
+            SessionStart: [
+              {
+                matcher: 'startup|resume',
+                hooks: [
+                  {
+                    type: 'command',
+                    command: 'node hooks/activate.js',
+                    statusMessage: 'Loading...',
+                  },
+                ],
+              },
+            ],
+          },
+        }),
+      ),
+      'hooks/activate.js': encode('module.exports = {}\n'),
+      'package.json': encode(
+        JSON.stringify({
+          name: '@example/ponytail-demo',
+          version: '5.4.0',
+          keywords: ['pi-package'],
+          pi: {
+            extensions: ['./pi-extension/index.js'],
+            skills: ['./skills'],
+          },
+        }),
+      ),
+      'pi-extension/index.js': encode('export default function () {}\n'),
+      'skills/demo/SKILL.md': encode(skill('demo')),
+    },
+    {},
+    undefined,
+  )!
+  expect(multiPlatform.format).toBe('codex')
+
+  // Claude passthrough keeps native .claude-plugin/plugin.json and hooks
+  const claudeOut = convertPlugin(
+    multiPlatform,
+    { id: 'claude', name: 'Claude Code', plugin: { kind: 'claude' } },
+    [],
+  )
+  const claudeManifest = JSON.parse(
+    Buffer.from(
+      claudeOut.files['.claude-plugin/plugin.json'],
+      'base64',
+    ).toString('utf8'),
+  )
+  expect(claudeManifest.version).toBe('5.4.0')
+  expect(claudeManifest.hooks).toEqual(['./hooks/claude-codex-hooks.json'])
+
+  // Cursor gets real metadata, .cursor/rules/*.mdc overlay, and no dangling Codex hooks field
+  const cursorOut = convertPlugin(
+    multiPlatform,
+    { id: 'cursor', name: 'Cursor', plugin: { kind: 'cursor' } },
+    [],
+  )
+  const cursorManifest = JSON.parse(
+    Buffer.from(
+      cursorOut.files['.cursor-plugin/plugin.json'],
+      'base64',
+    ).toString('utf8'),
+  )
+  expect(cursorManifest.version).toBe('5.4.0')
+  expect(cursorManifest.description).toBe('Lazy senior dev mode.')
+  expect(cursorManifest.hooks).toBeUndefined()
+  expect(cursorOut.files['rules/ponytail-demo.mdc']).toBeDefined()
+
+  // Antigravity migrates an existing legacy `.antigravity-plugin/plugin.json` directory cleanly
+  await file(
+    '.gemini/config/plugins/ponytail-demo/.antigravity-plugin/plugin.json',
+    JSON.stringify({ name: 'ponytail-demo', version: '1.0.0' }),
+  )
+  await file(
+    '.gemini/config/plugins/ponytail-demo/skills/demo/SKILL.md',
+    skill('old'),
+  )
+  await service.run('save-resource', { resource: multiPlatform })
+  const demoScope = {
+    kinds: ['plugin'] as ['plugin'],
+    keys: ['plugin:ponytail-demo'],
+  }
+  const agyPreview = await service.run('preview-sync', {
+    ...demoScope,
+    targetId: 'antigravity',
+  })
+  expect(
+    agyPreview.warnings.some((w) => w.includes('目标已有无法识别的内容')),
+  ).toBe(false)
+  expect(agyPreview.choices).toContain('plugin:ponytail-demo')
+  await apply({
+    ...demoScope,
+    targetId: 'antigravity',
+    preferComponents: ['plugin:ponytail-demo'],
+  })
+  const migratedManifest = JSON.parse(
+    await readFile(
+      join(home, '.gemini/config/plugins/ponytail-demo/plugin.json'),
+      'utf8',
+    ),
+  )
+  expect(migratedManifest).toMatchObject({
+    $schema: 'https://antigravity.google/schemas/v1/plugin.json',
+    name: 'ponytail-demo',
+    version: '5.4.0',
+    description: 'Lazy senior dev mode.',
+  })
+
+  // Pi delivers native pi-extension/index.js and package.json pi field
+  await installFixtureAgents(home, 'pi')
+  const piResult = await apply({ ...demoScope, targetId: 'pi' })
+  const piPkgChange = piResult.changes.find((c) => c.kind === 'plugin')
+  expect(piPkgChange).toBeDefined()
+  const piPkgJson = JSON.parse(
+    await readFile(join(piPkgChange!.path, 'package.json'), 'utf8'),
+  )
+  expect(piPkgJson.version).toBe('5.4.0')
+  expect(piPkgJson.pi).toEqual({
+    extensions: ['./pi-extension/index.js'],
+    skills: ['./skills'],
+  })
+  expect(
+    await readFile(join(piPkgChange!.path, 'pi-extension/index.js'), 'utf8'),
+  ).toContain('export default')
+})
+
+it('preserves Codex envVars in portableMcpTypes convertPlugin output and skips unrelated hooks warnings on cross-format passthrough', () => {
+  const portableWithEnvVars = pluginFromFiles(
+    {
+      'plugin.json': encode(JSON.stringify({ name: 'env-vars-kit' })),
+      'skills/review/SKILL.md': encode(skill('env-vars')),
+      'mcp.json': encode(
+        JSON.stringify({
+          mcpServers: {
+            db: {
+              command: 'node',
+              args: ['${PLUGIN_ROOT}/scripts/db.cjs'],
+              env: { FIXED: '1' },
+              envVars: ['DB_TOKEN', 'DB_REGION'],
+            },
+          },
+        }),
+      ),
+      'scripts/db.cjs': encode('console.log("ok")\n'),
+    },
+    {},
+    'portable',
+    true,
+  )!
+
+  const codexOut = convertPlugin(
+    portableWithEnvVars,
+    { id: 'codex', name: 'Codex', plugin: { kind: 'codex' } },
+    [],
+  )
+  const codexDb = JSON.parse(
+    Buffer.from(codexOut.files['mcp.json'], 'base64').toString('utf8'),
+  ).mcpServers.db
+  expect(codexDb).toMatchObject({
+    type: 'stdio',
+    command: 'node',
+    env: { FIXED: '1' },
+    envVars: ['DB_TOKEN', 'DB_REGION'],
+  })
+
+  // Cross-format passthrough to Claude uses native Claude manifest hooks/components rather than Codex's
+  const codexWithHooksClaudeWithout = pluginFromFiles(
+    {
+      '.codex-plugin/plugin.json': encode(
+        JSON.stringify({
+          name: 'cross-pass',
+          version: '1.0.0',
+          hooks: './codex-hooks.json',
+        }),
+      ),
+      '.claude-plugin/plugin.json': encode(
+        JSON.stringify({
+          name: 'cross-pass',
+          version: '1.0.0',
+        }),
+      ),
+      'codex-hooks.json': encode('{}'),
+      'skills/review/SKILL.md': encode(skill('pass')),
+    },
+    {},
+    'codex',
+  )!
+  expect(codexWithHooksClaudeWithout.unsupported).toContain('hooks')
+  const claudeWarnings: string[] = []
+  convertPlugin(
+    codexWithHooksClaudeWithout,
+    { id: 'claude', name: 'Claude Code', plugin: { kind: 'claude' } },
+    claudeWarnings,
+  )
+  expect(claudeWarnings.some((w) => w.includes('原生 hooks'))).toBe(false)
+})
+
+it('aligns slimmed Pi packages in scan inboundCandidates without false conflicts and discovers legacy .antigravity-plugin directories', async () => {
+  await installFixtureAgents(home, 'pi')
+  const slimmedCentral = pluginFromFiles(
+    {
+      'plugin.json': encode(JSON.stringify({ name: 'ponytail-slim' })),
+      '.codex-plugin/plugin.json': encode(
+        JSON.stringify({
+          name: 'ponytail-slim',
+          version: '5.4.0',
+          description: 'Slimmed Pi test',
+          skills: './skills/',
+        }),
+      ),
+      'package.json': encode(
+        JSON.stringify({
+          name: '@example/ponytail-slim',
+          version: '5.4.0',
+          keywords: ['pi-package'],
+          files: ['skills/', 'pi-extension/', '!pi-extension/test/'],
+          pi: {
+            extensions: ['./pi-extension/index.js'],
+            skills: ['./skills'],
+          },
+        }),
+      ),
+      'pi-extension/index.js': encode('export default function () {}\n'),
+      'pi-extension/test/index.test.js': encode('test("skip")\n'),
+      'assets/screenshot.png': encode('binary-image'),
+      'skills/review/SKILL.md': encode(skill('demo')),
+    },
+    {},
+    undefined,
+  )!
+
+  await service.run('save-resource', { resource: slimmedCentral })
+  await apply({
+    targetId: 'pi',
+    kinds: ['plugin'],
+    keys: ['plugin:ponytail-slim'],
+  })
+
+  const scan = await service.run('scan', { targetIds: ['pi'] })
+  const candidate = scan.candidates.find(
+    (c) => c.resource.kind === 'plugin' && c.resource.id === 'ponytail-slim',
+  )
+  expect(candidate).toBeDefined()
+  expect(candidate!.status).toBe('same')
+  expect(candidate!.conflictWithRepository).not.toBe(true)
+
+  // discoverResources recognizes pure .antigravity-plugin/plugin.json directory
+  const discovered = discoverResources(
+    {
+      '.antigravity-plugin/plugin.json': encode(
+        JSON.stringify({ name: 'legacy-agy-only', version: '1.0.0' }),
+      ),
+      'skills/review/SKILL.md': encode(skill('legacy-agy')),
+    },
+    {},
+    'legacy-agy-only',
+  )
+  expect(discovered).toHaveLength(1)
+  expect(discovered[0]).toMatchObject({
+    kind: 'plugin',
+    id: 'legacy-agy-only',
+    format: 'antigravity',
+  })
 })

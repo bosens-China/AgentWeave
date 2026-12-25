@@ -1,3 +1,5 @@
+import { buildPiPackageTree, stripOwnership } from '@agentweave/adapters'
+import { readPluginSource } from '@agentweave/core'
 import type {
   Candidate,
   Profile,
@@ -191,6 +193,22 @@ export function inboundCandidates(
     if (current.kind !== 'plugin') return candidate
     const target = targetFor(targets, candidate.targetId)
     try {
+      if (target.id === 'pi') {
+        const built = buildPiPackageTree(
+          { ...current, kind: 'plugin' },
+          readPluginSource,
+        )
+        if (
+          built &&
+          fingerprint(built.tree) ===
+            fingerprint(stripOwnership(candidate.resource))
+        )
+          return {
+            ...candidate,
+            resource: { ...current, tags: candidate.resource.tags },
+          }
+        return candidate
+      }
       const expected = convertPlugin(current, target, [])
       const actual = { ...candidate.resource.files }
       if (

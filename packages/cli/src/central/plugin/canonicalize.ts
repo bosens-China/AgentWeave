@@ -34,7 +34,10 @@ const NATIVE_MANIFEST_BY_FORMAT: Record<BuiltinTargetId, string[]> = {
   ],
   claude: [BUILTIN_COMPILE_SPECS.claude.manifestPath],
   cursor: [BUILTIN_COMPILE_SPECS.cursor.manifestPath],
-  antigravity: [BUILTIN_COMPILE_SPECS.antigravity.manifestPath],
+  antigravity: [
+    BUILTIN_COMPILE_SPECS.antigravity.manifestPath,
+    '.antigravity-plugin/plugin.json',
+  ],
 }
 
 function resolveCanonicalSourceFormat(

@@ -1,3 +1,5 @@
+import { buildPiPackageTree, stripOwnership } from '@agentweave/adapters'
+import { readPluginSource } from '@agentweave/core'
 import type { Candidate, Resource, ScanIssue } from '@agentweave/protocol'
 import { sameContent } from '../central/resource.js'
 import { actualPath, fingerprint, keyOf } from './files.js'
@@ -94,6 +96,21 @@ export async function mergeScanSections(
       return false
     }
     const candidateTarget = targetById.get(candidate.targetId)
+    if (candidate.targetId === 'pi') {
+      try {
+        const built = buildPiPackageTree(
+          { ...existing.resource, kind: 'plugin' },
+          readPluginSource,
+        )
+        return Boolean(
+          built &&
+          fingerprint(built.tree) ===
+            fingerprint(stripOwnership(candidate.resource)),
+        )
+      } catch {
+        return false
+      }
+    }
     if (!candidateTarget?.plugin) return false
     const warnings: string[] = []
     let expected: {

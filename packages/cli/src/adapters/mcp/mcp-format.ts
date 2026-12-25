@@ -1,3 +1,4 @@
+import { isPluginPathVariable } from '@agentweave/core'
 import type { McpTransport } from '@agentweave/protocol'
 import { object } from '../files.js'
 
@@ -198,7 +199,8 @@ export function comparableMcpConfig(config: unknown) {
     const forwarded = new Set(strings(normalized.envVars, 'envVars'))
     const env = stringMap(normalized.env, portableVariable)
     for (const [name, value] of Object.entries(env ?? {})) {
-      if (variable.exec(value)?.[1] !== name) continue
+      if (isPluginPathVariable(name) || variable.exec(value)?.[1] !== name)
+        continue
       forwarded.add(name)
       delete env?.[name]
     }
