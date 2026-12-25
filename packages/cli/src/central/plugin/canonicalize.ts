@@ -21,6 +21,11 @@ const CANONICALIZABLE_FORMATS = new Set<PluginFormat>([
   'antigravity',
 ])
 
+const AGENT_PLUGINS_1X_MANIFEST_SCHEMA_RE =
+  /^https:\/\/agent-plugins\.org\/schemas\/1\.[^/]+\/plugin\.schema\.json$/
+const AGENT_PLUGINS_1X_MCP_SCHEMA_RE =
+  /^https:\/\/agent-plugins\.org\/schemas\/1\.[^/]+\/mcp\.schema\.json$/
+
 function isBuiltinFormat(
   format: PluginFormat | undefined,
 ): format is BuiltinTargetId {
@@ -110,8 +115,20 @@ function nativeFingerprint(tree: CoreTree, format: BuiltinTargetId): string {
   if (manifestPath !== canonicalManifestPath) {
     delete files[manifestPath]
   }
+  const normalizedManifest: Record<string, unknown> = {
+    ...defaults,
+    ...manifest,
+  }
+  if (
+    format === 'codex' &&
+    BUILTIN_COMPILE_SPECS.codex.manifestSchema &&
+    typeof normalizedManifest.$schema === 'string' &&
+    AGENT_PLUGINS_1X_MANIFEST_SCHEMA_RE.test(normalizedManifest.$schema)
+  ) {
+    normalizedManifest.$schema = BUILTIN_COMPILE_SPECS.codex.manifestSchema
+  }
   files[canonicalManifestPath] = Buffer.from(
-    JSON.stringify({ ...defaults, ...manifest }),
+    JSON.stringify(normalizedManifest),
   ).toString('base64')
   if (format === 'codex') {
     const mcpPath = Object.hasOwn(files, 'mcp.json')
@@ -150,15 +167,23 @@ function nativeFingerprint(tree: CoreTree, format: BuiltinTargetId): string {
           ),
         )
         if (mcpPath !== 'mcp.json') delete files[mcpPath]
-        files['mcp.json'] = Buffer.from(
-          JSON.stringify({
-            ...(BUILTIN_COMPILE_SPECS.codex.mcpSchema && {
-              $schema: BUILTIN_COMPILE_SPECS.codex.mcpSchema,
-            }),
-            ...doc,
-            mcpServers: servers,
+        const normalizedMcp: Record<string, unknown> = {
+          ...(BUILTIN_COMPILE_SPECS.codex.mcpSchema && {
+            $schema: BUILTIN_COMPILE_SPECS.codex.mcpSchema,
           }),
-        ).toString('base64')
+          ...doc,
+          mcpServers: servers,
+        }
+        if (
+          BUILTIN_COMPILE_SPECS.codex.mcpSchema &&
+          typeof normalizedMcp.$schema === 'string' &&
+          AGENT_PLUGINS_1X_MCP_SCHEMA_RE.test(normalizedMcp.$schema)
+        ) {
+          normalizedMcp.$schema = BUILTIN_COMPILE_SPECS.codex.mcpSchema
+        }
+        files['mcp.json'] = Buffer.from(JSON.stringify(normalizedMcp)).toString(
+          'base64',
+        )
       }
     }
     for (const [path, bytes] of Object.entries(files)) {

@@ -412,10 +412,10 @@ describe('Codex .toml subagents managed sync', () => {
     await expect(readFile(tomlPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('recovers managed $CODEX_HOME/agents/*.toml during reverse import, canonicalizes Codex v1.1, and syncs back without false drift or deletion', async () => {
+  it('recovers managed $CODEX_HOME/agents/*.toml during reverse import, canonicalizes Codex 1.0.0 plugin, and syncs back without false drift or deletion', async () => {
     await installFixtureAgents(home, 'cursor', 'claude')
 
-    // Pre-install a Codex v1.1 plugin in Codex cache + managed subagent + user-owned sibling .toml
+    // Pre-install a Codex 1.0.0 plugin in Codex cache + managed subagent + user-owned sibling .toml
     const cacheDir = join(home, '.codex/plugins/cache/local-market/gamma/1.0.0')
     const agentsDir = join(home, '.codex/agents')
     await mkdir(join(cacheDir, 'skills/inspect'), { recursive: true })
@@ -431,10 +431,10 @@ describe('Codex .toml subagents managed sync', () => {
       join(cacheDir, 'plugin.json'),
       JSON.stringify(
         {
-          $schema: 'https://agent-plugins.org/schemas/1.1.0/plugin.schema.json',
+          $schema: 'https://agent-plugins.org/schemas/1.0.0/plugin.schema.json',
           name: 'gamma',
           version: '1.0.0',
-          description: 'Gamma Codex v1.1 plugin',
+          description: 'Gamma Codex 1.0.0 plugin',
           extensions: {
             'com.openai': {
               hooks: './hooks/hooks.json',
@@ -453,7 +453,7 @@ describe('Codex .toml subagents managed sync', () => {
       join(cacheDir, 'mcp.json'),
       JSON.stringify(
         {
-          $schema: 'https://agent-plugins.org/schemas/1.1.0/mcp.schema.json',
+          $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
           mcpServers: {
             helper: {
               type: 'stdio',
