@@ -79,8 +79,30 @@ export async function readPendingEntries(
   const file = pendingStorePath(home)
   try {
     const raw = (await readFile(file, 'utf8')).replace(/^\uFEFF/u, '')
-    const parsed = JSON.parse(raw) as Partial<PendingCleanupFile>
-    if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) {
+    const parsed = JSON.parse(raw) as Record<string, unknown>
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        items: [],
+        corrupted: true,
+        warning: `待清理记录文件格式异常，已保留原文件未修改：${file}`,
+      }
+    }
+    if (parsed.version !== 1) {
+      const versionLabel =
+        typeof parsed.version === 'number'
+          ? `v${parsed.version}`
+          : String(parsed.version ?? '缺失')
+      const hint =
+        typeof parsed.version === 'number' && parsed.version > 1
+          ? '，请升级 AgentWeave 后重试'
+          : ''
+      return {
+        items: [],
+        corrupted: true,
+        warning: `待清理记录文件版本（${versionLabel}）不受支持，已保留原文件未修改${hint}：${file}`,
+      }
+    }
+    if (!Array.isArray(parsed.items)) {
       return {
         items: [],
         corrupted: true,
@@ -90,11 +112,12 @@ export async function readPendingEntries(
     const items = parsed.items.filter(
       (item): item is PendingCleanupEntry =>
         Boolean(item) &&
-        typeof item.targetId === 'string' &&
-        typeof item.targetName === 'string' &&
-        typeof item.pluginName === 'string' &&
-        typeof item.path === 'string' &&
-        typeof item.reason === 'string',
+        typeof item === 'object' &&
+        typeof (item as PendingCleanupEntry).targetId === 'string' &&
+        typeof (item as PendingCleanupEntry).targetName === 'string' &&
+        typeof (item as PendingCleanupEntry).pluginName === 'string' &&
+        typeof (item as PendingCleanupEntry).path === 'string' &&
+        typeof (item as PendingCleanupEntry).reason === 'string',
     )
     return { items, corrupted: false }
   } catch (error) {

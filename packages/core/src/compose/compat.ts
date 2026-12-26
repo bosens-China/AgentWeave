@@ -1,38 +1,11 @@
 import { SUPPORTED_PLUGIN_PROTOCOL_VERSIONS } from '@agentweave/protocol'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import semver from 'semver'
+import { CORE_PACKAGE_VERSION } from '../adapter.js'
 import type { PluginMeta } from '../types.js'
 import type { ResolvedPluginImport } from './spec.js'
 
-let cachedCoreVersion: string | undefined
-
 export function getCoreVersion(): string {
-  if (cachedCoreVersion) return cachedCoreVersion
-  let current = dirname(fileURLToPath(import.meta.url))
-  for (let depth = 0; depth < 5; depth += 1) {
-    try {
-      const parsed = JSON.parse(
-        readFileSync(resolve(current, 'package.json'), 'utf8'),
-      ) as Record<string, unknown>
-      if (
-        parsed.name === '@agentweave/core' &&
-        typeof parsed.version === 'string' &&
-        parsed.version.trim()
-      ) {
-        cachedCoreVersion = parsed.version.trim()
-        return cachedCoreVersion
-      }
-    } catch {
-      // Walk up one directory.
-    }
-    const parent = dirname(current)
-    if (parent === current) break
-    current = parent
-  }
-  cachedCoreVersion = '0.0.0'
-  return cachedCoreVersion
+  return CORE_PACKAGE_VERSION
 }
 
 export function matchLocalOverride(

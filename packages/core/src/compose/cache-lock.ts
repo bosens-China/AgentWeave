@@ -145,8 +145,20 @@ export async function readCompositionLock(
       cause: error,
     })
   }
+  if (!isRecord(parsed)) {
+    throw new Error(
+      `锁文件 ${COMPOSITION_LOCK_FILE} 格式或版本不受支持（期望 version: ${COMPOSITION_LOCK_VERSION}）`,
+    )
+  }
   if (
-    !isRecord(parsed) ||
+    typeof parsed.version === 'number' &&
+    parsed.version > COMPOSITION_LOCK_VERSION
+  ) {
+    throw new Error(
+      `锁文件 ${COMPOSITION_LOCK_FILE} 版本（v${parsed.version}）高于当前支持版本（v${COMPOSITION_LOCK_VERSION}），请升级 @agentweave/core 与 @agentweave/cli`,
+    )
+  }
+  if (
     parsed.version !== COMPOSITION_LOCK_VERSION ||
     !isRecord(parsed.imports)
   ) {

@@ -1,5 +1,10 @@
 import type { PortableHookEvent } from './hooks.js'
 
+/**
+ * Frozen standard plugin protocol baseline (`1` and `2` are both accepted as
+ * the additive-only baseline; additive schema changes MUST NOT bump this
+ * version so existing 0.7.x+ plugins and builders stay interoperable).
+ */
 export const PLUGIN_PROTOCOL_VERSION = 2 as const
 export const SUPPORTED_PLUGIN_PROTOCOL_VERSIONS = [1, 2] as const
 

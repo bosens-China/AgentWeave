@@ -2,6 +2,7 @@ import { COMPOSITION_LOCK_FILE } from '@agentweave/protocol'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { CORE_PACKAGE_VERSION } from '../adapter.js'
 import { readCompositionLock } from '../compose/cache-lock.js'
 import { composePluginSources } from '../compose/merge.js'
 import { fetchRemoteImport, selectRemoteRevision } from '../compose/remote.js'
@@ -9,6 +10,7 @@ import { locateSkillsFromPaths } from '../compose/skills-discovery.js'
 import { extractGitSkillsOnlySource } from '../compose/skills-discovery-io.js'
 import {
   assertSourceCompatibility,
+  getCoreVersion,
   resolvePluginImports,
 } from '../compose/spec.js'
 import { loadLocalOverrides } from '../config.js'
@@ -138,6 +140,33 @@ describe('Plugin composition security & edge-case guards', () => {
       }),
     )
     await expect(readCompositionLock(dir)).rejects.toThrow('无效的 commit SHA')
+
+    await writeFile(
+      join(dir, COMPOSITION_LOCK_FILE),
+      JSON.stringify({ version: 99, entries: {} }),
+    )
+    await expect(readCompositionLock(dir)).rejects.toThrow(
+      '请升级 @agentweave/core',
+    )
+
+    await writeFile(
+      join(dir, COMPOSITION_LOCK_FILE),
+      JSON.stringify({ version: 0, imports: {} }),
+    )
+    await expect(readCompositionLock(dir)).rejects.toThrow(
+      '格式或版本不受支持',
+    )
+  })
+
+  it('uses bundled CORE_PACKAGE_VERSION in getCoreVersion() instead of falling back to 0.0.0', () => {
+    expect(getCoreVersion()).toBe(CORE_PACKAGE_VERSION)
+    expect(getCoreVersion()).not.toBe('0.0.0')
+    expect(() =>
+      assertSourceCompatibility(
+        { id: 'kit', name: 'kit', agentweave: '>=0.4.0' },
+        { originLabel: 'kit' },
+      ),
+    ).not.toThrow()
   })
 
   it('preserves workspace ./ args in MCPs and aligns isolated runtimeFiles with ${PLUGIN_ROOT}/.agentweave-runtime/', () => {
