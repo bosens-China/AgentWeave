@@ -280,16 +280,31 @@ describe('Codex .toml subagents managed sync', () => {
       'description = "v2"',
     )
 
-    // 6. Uninstall plugin: removes remaining managed .toml, preserves user custom .toml
+    // 6. Remove plugin from store: sync never implicitly deletes it; explicit prune removes remaining managed .toml and preserves user custom .toml
     await service.run('delete-resource', { key: 'plugin:alpha' })
-    const plan3 = await service.run('preview-sync', {
+    const syncAfterDelete = await service.run('preview-sync', {
       targetId: 'codex',
       kinds: ['plugin'],
     })
-    await service.run('apply-sync', {
-      targetId: 'codex',
+    expect(syncAfterDelete.changes).toEqual([])
+    expect(syncAfterDelete.untracked).toContainEqual(
+      expect.objectContaining({ key: 'plugin:alpha', reason: 'not-in-store' }),
+    )
+    expect(await readFile(join(agentsDir, 'reviewer.toml'), 'utf8')).toContain(
+      'description = "v2"',
+    )
+
+    const prunePlan = await service.run('preview-prune', {
+      targetIds: ['codex'],
       kinds: ['plugin'],
-      revision: plan3.revision,
+    })
+    expect(prunePlan.items).toContainEqual(
+      expect.objectContaining({ key: 'plugin:alpha' }),
+    )
+    await service.run('apply-prune', {
+      targetIds: ['codex'],
+      kinds: ['plugin'],
+      revision: prunePlan.revision,
     })
     await expect(
       readFile(join(agentsDir, 'reviewer.toml')),

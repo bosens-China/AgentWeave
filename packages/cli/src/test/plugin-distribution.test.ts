@@ -467,23 +467,38 @@ it('reports the chosen provider for each conflicting plugin and never writes a b
 })
 
 it.skipIf(process.platform === 'win32')(
-  'protects a private skill that another platform reads through an individual symlink',
+  'preserves symlinked private skill targets when syncing or pruning symlink aliases',
   async () => {
     const path = await file(
       '.config/opencode/skills/review/SKILL.md',
       skill('shared'),
     )
     await mkdir(join(home, '.claude/skills'), { recursive: true })
-    await symlink(dirname(path), join(home, '.claude/skills/alias'), 'dir')
+    const aliasPath = join(home, '.claude/skills/alias')
+    await symlink(dirname(path), aliasPath, 'dir')
     const request = { targetId: 'opencode', kinds: ['skill'] as ['skill'] }
     const kept = await apply(request)
     expect(kept.changes).toEqual([])
-    expect(kept.sharedCleanupPaths).toContain(dirname(path))
-    const cleanup = await service.run('preview-sync', {
-      ...request,
-      cleanShared: true,
+    expect(kept.untracked).toContainEqual(
+      expect.objectContaining({ key: 'skill:review', reason: 'not-in-store' }),
+    )
+
+    const prunePlan = await service.run('preview-prune', {
+      targetIds: ['claude'],
+      kinds: ['skill'],
     })
-    expect(cleanup.changes[0].affectedTargets).toContain('Claude Code')
+    expect(prunePlan.items).toContainEqual(
+      expect.objectContaining({
+        path: aliasPath,
+        isSymlink: true,
+      }),
+    )
+    await service.run('apply-prune', {
+      targetIds: ['claude'],
+      kinds: ['skill'],
+      revision: prunePlan.revision,
+    })
+    expect(await readFile(path, 'utf8')).toContain('shared')
   },
 )
 
