@@ -1,12 +1,13 @@
 import type { SyncChange, SyncRequest } from '@agentweave/protocol'
-import { rm } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { CliRun } from '../../cli-io.js'
 import { handleSyncCommand } from '../../commands/sync.js'
 import {
   cliContext,
   file,
+  home,
   plugin,
   saveSkill,
   service,
@@ -18,8 +19,13 @@ test.each(['before', 'after', 'subset'] as const)(
   'multi-target retries validate the %s contents of a confirmed write',
   async (difference) => {
     await saveSkill('central')
+    await service.run('create-resource', {
+      kind: 'skill',
+      id: 'second',
+      description: 'Second skill',
+      text: 'Second central',
+    })
     await file('.gemini/config/skills/guide/SKILL.md', skillText('local'))
-    const extra = await file('.gemini/config/skills/extra/SKILL.md', 'extra')
     const calls: string[] = []
     const run: CliRun = async (action, body) => {
       calls.push(action)
@@ -27,7 +33,11 @@ test.each(['before', 'after', 'subset'] as const)(
         action === 'apply-sync' &&
         calls.filter((a) => a === action).length === 2
       ) {
-        await rm(dirname(extra), { recursive: true })
+        const secondRaw = await readFile(
+          join(home, 'central/store/skills/second/SKILL.md'),
+          'utf8',
+        )
+        await file('.gemini/config/skills/second/SKILL.md', secondRaw)
         if (difference === 'before')
           await file(
             '.gemini/config/skills/guide/SKILL.md',
@@ -64,14 +74,15 @@ test.each(['before', 'after', 'subset'] as const)(
   },
 )
 
-test('CLI --target can clean an empty category and --all unpacks plugins for targets without plugin support', async () => {
+test('CLI --target reports untracked extras on empty category and --all unpacks plugins for targets without plugin support', async () => {
   const ctx = cliContext({ target: ['antigravity'], json: true })
   const { print } = ctx
   await file('.gemini/config/skills/extra/SKILL.md', 'extra')
   await handleSyncCommand(['skill'], ctx)
-  expect(print.mock.lastCall?.[0][0].changes).toMatchObject([
-    { action: 'delete', key: 'skill:extra' },
-  ])
+  expect(print.mock.lastCall?.[0][0].changes).toEqual([])
+  expect(print.mock.lastCall?.[0][0].untracked).toContainEqual(
+    expect.objectContaining({ kind: 'skill', key: 'skill:extra' }),
+  )
   await plugin()
   ctx.values = { all: true, json: true }
   await handleSyncCommand([], ctx)
@@ -148,15 +159,15 @@ test('bare CLI sync previews all kinds supported by the target', async () => {
 
 test('an expired first target needs a fresh confirmation, including explicit revision from a script', async () => {
   await saveSkill('central')
-  const extra = await file(
-    '.gemini/config/skills/extra/SKILL.md',
-    skillText('extra'),
+  const localGuide = await file(
+    '.gemini/config/skills/guide/SKILL.md',
+    skillText('local'),
   )
   const initial = await service.run('preview-sync', skillScope)
   const code = process.exitCode
   try {
     const run: CliRun = async (action, body) => {
-      if (action === 'apply-sync') await rm(extra, { force: true })
+      if (action === 'apply-sync') await rm(localGuide, { force: true })
       return service.run(action, { ...body })
     }
     const ctx = cliContext(

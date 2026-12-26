@@ -34,11 +34,12 @@ import {
   stringList,
   type Settings,
 } from './helpers.js'
+import { createInspectActions } from './inspect-actions.js'
+import { createPruneActions } from './prune-actions.js'
 import { createScanHelpers } from './scan.js'
 import { createScanActions } from './scan-actions.js'
 import { createSourceActions } from './source-actions.js'
 import { createResourceActions, slimOverviewResource } from './payload-slim.js'
-import { watchRepository } from './watch.js'
 import { capabilities, checkUpdate } from './update.js'
 
 export { RequestError }
@@ -166,6 +167,18 @@ export function createService({
       scanSource,
       mutate,
     }),
+    ...createInspectActions({
+      home,
+      repositoryRoot,
+      listResources: () => repository.list(),
+      readSettings,
+    }),
+    ...createPruneActions({
+      home,
+      repositoryRoot,
+      repository,
+      mutate,
+    }),
     ...createResourceActions({ repository, mutate }),
     import: (body) =>
       mutate(async () => {
@@ -285,7 +298,5 @@ export function createService({
 
   return {
     run,
-    watchChanges: (changed: () => void) =>
-      watchRepository(repositoryRoot, changed),
   }
 }

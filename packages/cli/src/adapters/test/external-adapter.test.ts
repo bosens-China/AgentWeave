@@ -13,7 +13,6 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { handleAdapterCommand } from '../../commands/adapters.js'
 import type { CliContext, CliValues } from '../../cli-io.js'
 import { createService } from '../../service/index.js'
-import { watchRepository } from '../../service/watch.js'
 import { applySync, previewSync } from '../index.js'
 import {
   installExternalAdapter,
@@ -58,74 +57,63 @@ it('validates platform adapter configs and rejects built-in platform IDs', () =>
   })
 })
 
-it('supports CLI adapter add/list/remove for pure TS plugins, rejects .json files, and notifies watcher', async () => {
+it('supports CLI adapter add/list/remove for pure TS plugins and rejects .json files', async () => {
   const home = await mkdtemp(join(tmpdir(), 'aw-ext-adapter-'))
   temps.push(home)
   const root = join(home, 'AgentWeave')
   const service = createService({ home, root })
   await mkdir(join(home, '.pi/agent'), { recursive: true })
 
-  let changes = 0
-  const stop = await watchRepository(root, () => {
-    changes += 1
+  const jsonFile = join(home, 'pi.json')
+  await writeFile(
+    jsonFile,
+    JSON.stringify({ id: 'pi', name: 'Pi', root: '~/.pi/agent' }),
+  )
+  await expect(installExternalAdapter(root, jsonFile)).rejects.toThrow(
+    'TypeScript',
+  )
+
+  const adapterFile = join(home, 'pi.ts')
+  await writeFile(
+    adapterFile,
+    tsAdapter({
+      id: 'pi',
+      name: 'Pi',
+      root: '~/.pi/agent',
+      usesSharedSkills: true,
+      instructions: '~/.pi/agent/AGENTS.md',
+    }),
+  )
+
+  const makeCtx = (values: CliValues = { json: true }): CliContext => ({
+    values,
+    run: service.run,
+    print: vi.fn(),
+    question: vi.fn(),
+    confirm: async () => true,
+    chooseCandidates: vi.fn(),
+    printPlan: vi.fn(),
   })
-  try {
-    const jsonFile = join(home, 'pi.json')
-    await writeFile(
-      jsonFile,
-      JSON.stringify({ id: 'pi', name: 'Pi', root: '~/.pi/agent' }),
-    )
-    await expect(installExternalAdapter(root, jsonFile)).rejects.toThrow(
-      'TypeScript',
-    )
 
-    const adapterFile = join(home, 'pi.ts')
-    await writeFile(
-      adapterFile,
-      tsAdapter({
-        id: 'pi',
-        name: 'Pi',
-        root: '~/.pi/agent',
-        usesSharedSkills: true,
-        instructions: '~/.pi/agent/AGENTS.md',
-      }),
-    )
+  const addCtx = makeCtx()
+  await handleAdapterCommand(['add', adapterFile], addCtx)
+  expect(addCtx.print).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'pi', name: 'Pi' }),
+  )
 
-    const makeCtx = (values: CliValues = { json: true }): CliContext => ({
-      values,
-      run: service.run,
-      print: vi.fn(),
-      question: vi.fn(),
-      confirm: async () => true,
-      chooseCandidates: vi.fn(),
-      printPlan: vi.fn(),
-    })
+  const listCtx = makeCtx()
+  await handleAdapterCommand(['list'], listCtx)
+  expect(listCtx.print).toHaveBeenCalledWith([
+    expect.objectContaining({ id: 'pi' }),
+  ])
 
-    const addCtx = makeCtx()
-    await handleAdapterCommand(['add', adapterFile], addCtx)
-    expect(addCtx.print).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'pi', name: 'Pi' }),
-    )
+  const overview = await service.run('overview', { checkDrift: false })
+  expect(overview.targets.some((t) => t.id === 'pi' && t.detected)).toBe(true)
 
-    const listCtx = makeCtx()
-    await handleAdapterCommand(['list'], listCtx)
-    expect(listCtx.print).toHaveBeenCalledWith([
-      expect.objectContaining({ id: 'pi' }),
-    ])
-
-    const overview = await service.run('overview', { checkDrift: false })
-    expect(overview.targets.some((t) => t.id === 'pi' && t.detected)).toBe(true)
-
-    await new Promise((resolve) => setTimeout(resolve, 180))
-    expect(changes).toBeGreaterThan(0)
-
-    const removeCtx = makeCtx()
-    await handleAdapterCommand(['remove', 'pi'], removeCtx)
-    expect(removeCtx.print).toHaveBeenCalledWith({ removed: true })
-    expect(await service.run('list-adapters')).toEqual([])
-  } finally {
-    stop()
-  }
+  const removeCtx = makeCtx()
+  await handleAdapterCommand(['remove', 'pi'], removeCtx)
+  expect(removeCtx.print).toHaveBeenCalledWith({ removed: true })
+  expect(await service.run('list-adapters')).toEqual([])
 })
 
 it('reinstalls a TS plugin directory in place and stages replacements safely', async () => {
@@ -276,7 +264,7 @@ it('supports compiled JS/MJS community adapter packages and enforces adapterApi 
         },
       },
       peerDependencies: {
-        '@agentweave/core': '>=0.1.0 <1.0.0',
+        '@agentweave/core': '>=0.1.0 <2.0.0',
       },
       agentweave: {
         adapterApi: 1,

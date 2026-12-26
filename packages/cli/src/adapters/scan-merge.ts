@@ -208,15 +208,16 @@ export async function mergeScanSections(
       payload.kind === 'skill'
         ? (source.physicalHash ??
           fingerprint({ files: payload.files, modes: payload.modes ?? {} }))
-        : [payload, candidate.builtin ?? false]
+        : [payload, candidate.managedBy ?? candidate.builtin ?? false]
     const id = fingerprint([path, content])
     source.id = id
     const previous =
       physical.get(id) ??
-      (!candidate.builtin
+      (!candidate.builtin && !candidate.managedBy
         ? all.find(
             (existing) =>
               !existing.builtin &&
+              !existing.managedBy &&
               !existing.readers?.includes(candidate.targetId) &&
               existing.resource.kind === candidate.resource.kind &&
               existing.resource.id.normalize('NFC').toLowerCase() ===

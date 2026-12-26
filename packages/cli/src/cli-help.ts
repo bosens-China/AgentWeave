@@ -1,7 +1,14 @@
 export const help = `AgentWeave
 
   agentweave                           首次导入或查看状态
-  agentweave ui [--no-open]             打开本地网页
+  agentweave inspect [AGENT ...] [--target AGENT ...] [--kind KIND ...] [--all] [--json]
+                                         只读盘点本机各平台非内置资源、路径与中央仓库对比状态（--all 含内置/账号项）
+  agentweave sync AGENT [KIND ...] [--resource KIND:ID ...] [--apply] [--yes] [--json]
+                                         确定性单向新增+覆盖分发（不隐式删除未纳管项，返回 untracked 列表）
+  agentweave sync --all [--target AGENT ...] [KIND ...] [--apply] [--yes] [--json]
+                                         向多个或全部已检测 Agent 分发中央仓库资源
+  agentweave prune [AGENT ...] [--all] [--target AGENT ...] [--kind KIND ...] [--resource KIND:ID ...] [--clean-shared] [--apply --yes] [--json]
+                                         预览或清理不在中央仓库中的非内置冗余插件、MCP、散装 Skill 与孤立规则区块
   agentweave capabilities --json        查询 CLI 兼容版本和接入能力
   agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--update] [--override SRC=PATH ...] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]]  构建静态产物（支持多仓聚合 imports）
   agentweave update [DIR] [SOURCE ...] [--source SRC ...] [--override SRC=PATH ...]  刷新聚合导入源并更新 agentweave-lock.json
@@ -39,10 +46,6 @@ export const help = `AgentWeave
   agentweave adapter add SOURCE          接入外部平台适配器（npm 包名、本地 TS 文件或目录）
   agentweave adapter remove ID           移除外部平台适配器
   agentweave profile [AGENT [KIND ...]]  查看或设置启动时检查的类型（省略类型则清除）
-  agentweave sync AGENT [KIND ...]       预览类别同步（--resource KIND:ID 可省略 KIND；插件与全局 Skills/MCP 独立分发）
-  同批多插件拆包冲突可用 --prefer-component plugin:ID/skill:ID 选择版本；--clean-shared 清理共享文件，--clean-duplicates 清理私有目录与共享池重复
-  agentweave sync --all [--target AGENT ...] [--apply]
-                                         向多个或全部已检测 Agent 分发中央仓库资源
   agentweave github list                 列出已添加的 GitHub 来源
   agentweave github preview URL [--mode auto|git|release] [--release] [--ref REF] [--asset FILE] [--sub-path DIR]
                                          预览 GitHub 来源中的可导入资源（支持 owner/repo、分支与 Releases）
@@ -51,7 +54,6 @@ export const help = `AgentWeave
   agentweave github check                检查已添加的 GitHub 来源
   agentweave github sync SOURCE_ID [--yes] [--replace-shared]
   agentweave check-update                检查 AgentWeave 版本更新
-  同步可按平台授权 --clean-shared-on AGENT、--clean-duplicates-on AGENT、--prefer-component-on AGENT=组件键
   agentweave status                      查看本机与跨平台同步状态
 
 全局选项  --root PATH  --json  --yes  --help  --version

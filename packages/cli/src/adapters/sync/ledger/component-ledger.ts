@@ -3,139 +3,38 @@ import type { Resource } from '@agentweave/protocol'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  pluginFromFiles,
-  pluginFromFilesWithSpec,
-} from '../../../central/plugin/plugin.js'
-import {
+  assertParents,
   fingerprint,
+  keyOf,
   optional,
   pathState,
-  assertParents,
-  object,
-  keyOf,
 } from '../../files.js'
-import type { FileOperation, PluginLocation, SectionPlan } from '../../types.js'
+import type { FileOperation, SectionPlan } from '../../types.js'
 
-// The ledger and the detached files/config are staged in the same transaction.
+// Lightweight distribution metadata ledger (zero base64 backups).
 export type ComponentRecord = {
   owners: string[]
   path: string
   hash: string
-  origin: 'created' | 'reused' | 'replaced'
+  origin: 'created' | 'reused'
   detached?: boolean
-  backup?: Resource
-  nativeMcp?: Record<string, unknown>
 }
 
-export function compactBackupResource(backup: Resource): Resource {
-  if (
-    backup.kind !== 'plugin' ||
-    !backup.files ||
-    !Object.keys(backup.files).length ||
-    !backup.components?.length
-  ) {
-    return backup
-  }
-  let changed = false
-  const components = backup.components.map((component) => {
-    const nested = component.components?.length
-      ? compactBackupResource(component)
-      : component
-    if (nested !== component) changed = true
-    if (nested.files === undefined && nested.modes === undefined) return nested
-    changed = true
-    const { files: _files, modes: _modes, ...rest } = nested
-    return rest
-  })
-  return changed ? { ...backup, components } : backup
+type RawComponentRecord = Omit<ComponentRecord, 'origin'> & {
+  origin?: 'created' | 'reused' | 'replaced'
+  backup?: unknown
+  nativeMcp?: unknown
 }
 
-function compactLedgerRecord(record: ComponentRecord): ComponentRecord {
-  if (!record.backup) return record
-  const backup = compactBackupResource(record.backup)
-  return backup === record.backup ? record : { ...record, backup }
-}
-
-function extractSkillSubtree(
-  backup: Resource,
-  skillId: string,
-): { files: Record<string, string>; modes?: Record<string, number> } | null {
-  const prefix = `skills/${skillId}/`
-  const files: Record<string, string> = {}
-  const modes: Record<string, number> = {}
-  for (const [rel, data] of Object.entries(backup.files ?? {})) {
-    if (!rel.startsWith(prefix)) continue
-    files[rel.slice(prefix.length)] = data
+function stripLegacyRecord(record: RawComponentRecord): ComponentRecord {
+  const { origin, owners, path, hash, detached } = record
+  return {
+    owners: Array.isArray(owners) ? owners : [],
+    path,
+    hash,
+    origin: origin === 'reused' ? 'reused' : 'created',
+    ...(detached && { detached: true }),
   }
-  if (!Object.hasOwn(files, 'SKILL.md')) return null
-  for (const [rel, mode] of Object.entries(backup.modes ?? {})) {
-    if (!rel.startsWith(prefix)) continue
-    modes[rel.slice(prefix.length)] = mode
-  }
-  return Object.keys(modes).length ? { files, modes } : { files }
-}
-
-export function restoreBackupResource(
-  backup: Resource,
-  pluginLocation?: PluginLocation,
-): Resource {
-  if (
-    backup.kind !== 'plugin' ||
-    !backup.files ||
-    !Object.keys(backup.files).length
-  ) {
-    return backup
-  }
-  const needsHydration =
-    !backup.components?.length ||
-    backup.components.some((c) => c.kind === 'skill' && !c.files)
-  if (!needsHydration) return backup
-
-  let parsed: Resource | null
-  try {
-    parsed =
-      pluginLocation?.kind === 'custom'
-        ? pluginFromFilesWithSpec(
-            backup.files,
-            backup.modes,
-            pluginLocation.spec,
-          )
-        : pluginFromFiles(
-            backup.files,
-            backup.modes,
-            pluginLocation?.kind ?? backup.format,
-          )
-  } catch {
-    parsed = null
-  }
-  if (!backup.components?.length) {
-    return parsed?.components?.length
-      ? { ...backup, components: parsed.components }
-      : backup
-  }
-  const byKey = new Map((parsed?.components ?? []).map((c) => [keyOf(c), c]))
-  let changed = false
-  const components = backup.components.map((component) => {
-    if (component.files !== undefined) return component
-    const hydrated = byKey.get(keyOf(component))
-    if (hydrated && hydrated.files !== undefined) {
-      changed = true
-      return {
-        ...component,
-        files: hydrated.files,
-        ...(hydrated.modes !== undefined && { modes: hydrated.modes }),
-      }
-    }
-    if (component.kind === 'skill') {
-      const subtree = extractSkillSubtree(backup, component.id)
-      if (subtree) {
-        changed = true
-        return { ...component, ...subtree }
-      }
-    }
-    return component
-  })
-  return changed ? { ...backup, components } : backup
 }
 
 export async function openComponentLedger(home: string, targetId: string) {
@@ -145,11 +44,11 @@ export async function openComponentLedger(home: string, targetId: string) {
   const raw = await optional((p) => readFile(p, 'utf8'), path)
   const rawEntries = Object.entries(raw ? JSON.parse(raw) : {}) as [
     string,
-    ComponentRecord,
+    RawComponentRecord,
   ][]
   const original = fingerprint(Object.fromEntries(rawEntries))
   const records = new Map<string, ComponentRecord>(
-    rawEntries.map(([key, record]) => [key, compactLedgerRecord(record)]),
+    rawEntries.map(([key, record]) => [key, stripLegacyRecord(record)]),
   )
   const journal = path + '.pending'
   const pendingRaw = await optional((p) => readFile(p, 'utf8'), journal)
@@ -157,9 +56,9 @@ export async function openComponentLedger(home: string, targetId: string) {
     (
       Object.entries(pendingRaw ? JSON.parse(pendingRaw) : {}) as [
         string,
-        ComponentRecord,
+        RawComponentRecord,
       ][]
-    ).map(([key, record]) => [key, compactLedgerRecord(record)]),
+    ).map(([key, record]) => [key, stripLegacyRecord(record)]),
   )
   return {
     records,
@@ -170,10 +69,9 @@ export async function openComponentLedger(home: string, targetId: string) {
     async checkpoint(): Promise<FileOperation> {
       const next = new Map<string, ComponentRecord>()
       for (const [key, record] of pending)
-        next.set(key, compactLedgerRecord(record))
+        next.set(key, stripLegacyRecord(record))
       for (const [key, record] of records)
-        if (key.startsWith('plugin:'))
-          next.set(key, compactLedgerRecord(record))
+        if (key.startsWith('plugin:')) next.set(key, stripLegacyRecord(record))
       return {
         path: journal,
         expected: await pathState(journal),
@@ -183,7 +81,7 @@ export async function openComponentLedger(home: string, targetId: string) {
     },
     operation(): FileOperation | undefined {
       const data = Object.fromEntries(
-        [...records].map(([key, record]) => [key, compactLedgerRecord(record)]),
+        [...records].map(([key, record]) => [key, stripLegacyRecord(record)]),
       )
       if (fingerprint(data) === original) return
       return { path, expected, text: JSON.stringify(data) + '\n', mode: 0o600 }
@@ -241,15 +139,9 @@ export function retireComponents({
   plugins,
   includePlugins,
   selective,
-  local,
-  affected,
-  cleanShared,
   desired,
   owners,
   retiring,
-  restore,
-  warnings,
-  sharedCleanupPaths,
 }: {
   kind: Resource['kind']
   ledger: Ledger
@@ -257,21 +149,17 @@ export function retireComponents({
   plugins: Resource[]
   includePlugins: boolean
   selective: boolean
-  local: Entry[]
-  affected: Map<string, string[]>
-  cleanShared: boolean
   desired: Map<string, Resource>
   owners: Map<string, string[]>
   retiring: Set<string>
-  restore: Map<string, Record<string, unknown>>
-  warnings: string[]
-  sharedCleanupPaths: string[]
 }) {
+  // vNext sync is strictly one-way Add + Overwrite; never implicitly delete or restore backups.
+  // Only prune stale owner metadata when a central plugin no longer contains a component.
   const selectedOwners = new Set(requestedPlugins.map((p) => p.name))
   for (const [key, record] of ledger.records) {
     if (!key.startsWith(kind + ':')) continue
     const id = key.slice(kind.length + 1)
-    if (desired.has(id) || owners.has(key)) continue
+    if (desired.has(id) || owners.has(key) || retiring.has(key)) continue
     const scope =
       includePlugins &&
       (!selective || record.owners.some((name) => selectedOwners.has(name)))
@@ -281,33 +169,9 @@ export function retireComponents({
       const source = plugins.find((p) => p.name === name)
       return source?.components?.some((c) => keyOf(c) === key)
     })
-    if (retained.length) {
+    if (retained.length !== record.owners.length) {
       record.owners = retained
-      continue
     }
-    const current = local.find(
-      (e) => e.path === record.path && keyOf(e.resource) === key,
-    )
-    const owned = current ? isPluginOwned(ledger, current) : false
-    if (current && owned && affected.get(record.path)?.length && !cleanShared)
-      sharedCleanupPaths.push(current.path)
-    if (
-      !current ||
-      !owned ||
-      (affected.get(record.path)?.length && !cleanShared)
-    ) {
-      warnings.push(key + '：保留已有或共享副本 ' + record.path)
-      if (record.origin === 'reused') {
-        record.owners = []
-      }
-      continue
-    }
-    if (record.backup) {
-      desired.set(id, record.backup)
-      if (record.nativeMcp) restore.set(id, record.nativeMcp)
-      warnings.push(key + '：恢复覆盖前保存的版本')
-    }
-    retiring.add(key)
   }
 }
 
@@ -316,16 +180,14 @@ export async function recordChanges({
   kind,
   retiring,
   ledger,
-  entries,
-  nativeMcp,
   owners,
 }: {
   section: SectionPlan
   kind: Resource['kind']
   retiring: Set<string>
   ledger: Ledger
-  entries: Entry[]
-  nativeMcp: Record<string, unknown>
+  entries?: Entry[]
+  nativeMcp?: Record<string, unknown>
   owners: Map<string, string[]>
 }) {
   for (const key of retiring) {
@@ -345,44 +207,12 @@ export async function recordChanges({
       continue
     }
     if (!change.afterHash) continue
-    const previous = entries.find(
-      (e) =>
-        keyOf(e.resource) === key &&
-        (kind === 'plugin' || e.path === change.path),
-    )
     const old = ledger.records.get(key)
-    const original =
-      old &&
-      old.origin !== 'reused' &&
-      previous &&
-      (kind === 'plugin'
-        ? old.hash === change.beforeHash ||
-          matchesSyncHash(old.hash, previous.resource)
-        : isManagedComponent(ledger, previous))
-        ? old
-        : undefined
-    let backup =
-      original?.backup ??
-      (!original && previous ? previous.resource : undefined)
-    if (backup && previous?.flat && !original)
-      backup = {
-        ...backup,
-        files: {
-          'SKILL.md': (await readFile(previous.path)).toString('base64'),
-        },
-      }
-    if (backup) backup = compactBackupResource(backup)
-
-    const raw =
-      original?.nativeMcp ??
-      (backup && kind === 'mcp' ? nativeMcp[backup.id] : undefined)
     ledger.records.set(key, {
       owners: [...new Set([...(old?.owners ?? []), ...names])].sort(),
       path: change.afterPath ?? change.path,
       hash: change.afterHash,
-      origin: backup ? 'replaced' : 'created',
-      backup,
-      ...(object(raw) && { nativeMcp: raw }),
+      origin: 'created',
     })
   }
 }

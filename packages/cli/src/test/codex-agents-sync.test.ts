@@ -398,16 +398,27 @@ describe('Codex .toml subagents managed sync', () => {
       ),
     ).toBe(false)
 
-    // Delete plugin cleanly removes managed .toml
+    // Deleting from central repo does not implicitly delete on sync; explicit prune removes plugin and managed .toml
     await service.run('delete-resource', { key: 'plugin:beta' })
-    const removePlan = await service.run('preview-sync', {
+    const syncAfterDelete = await service.run('preview-sync', {
       targetId: 'codex',
       kinds: ['plugin'],
     })
-    await service.run('apply-sync', {
-      targetId: 'codex',
+    expect(syncAfterDelete.changes).toEqual([])
+    expect(syncAfterDelete.untracked).toContainEqual(
+      expect.objectContaining({ kind: 'plugin', key: 'plugin:beta' }),
+    )
+    const prunePlan = await service.run('preview-prune', {
+      targetIds: ['codex'],
       kinds: ['plugin'],
-      revision: removePlan.revision,
+    })
+    expect(prunePlan.items).toContainEqual(
+      expect.objectContaining({ kind: 'plugin', key: 'plugin:beta' }),
+    )
+    await service.run('apply-prune', {
+      targetIds: ['codex'],
+      kinds: ['plugin'],
+      revision: prunePlan.revision,
     })
     await expect(readFile(tomlPath)).rejects.toMatchObject({ code: 'ENOENT' })
   })

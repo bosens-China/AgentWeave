@@ -133,9 +133,22 @@ test('translates portable MCP entries and preserves adjacent target configuratio
   expect(cleanup.warnings).toContain(
     `OpenCode 的 MCP custom（${path}）：无法转换该 MCP 传输类型`,
   )
-  expect(cleanup.changes.map(({ action, key }) => [action, key])).toEqual([
-    ['delete', 'mcp:local'],
-  ])
+  expect(cleanup.changes).toEqual([])
+  expect(cleanup.untracked).toContainEqual(
+    expect.objectContaining({ kind: 'mcp', key: 'mcp:local' }),
+  )
+  const prunePlan = await service.run('preview-prune', {
+    targetIds: ['opencode'],
+    kinds: ['mcp'],
+  })
+  expect(prunePlan.items.map((i) => i.key)).toEqual(['mcp:local'])
+  expect(prunePlan.skipped).toContainEqual(
+    expect.objectContaining({
+      kind: 'mcp',
+      key: 'mcp:custom',
+      reason: 'unparseable',
+    }),
+  )
 })
 
 test('applies the same MCP validation at creation, editing and distribution', async () => {

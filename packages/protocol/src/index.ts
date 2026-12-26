@@ -7,6 +7,8 @@ import type {
   PluginSupport,
 } from './adapter.js'
 
+import type { ManagedOrigin, UntrackedItem } from './inspect-prune.js'
+
 export * from './mcp.js'
 export * from './hooks.js'
 export * from './adapter.js'
@@ -14,6 +16,7 @@ export * from './build-manifest.js'
 export * from './composition.js'
 export * from './instruction-block.js'
 export * from './progress.js'
+export * from './inspect-prune.js'
 
 export type ResourceKind = 'skill' | 'mcp' | 'instructions' | 'plugin'
 export type NewResource = { id: string; tags?: string[] } & (
@@ -97,6 +100,7 @@ export type Candidate = {
   resource: Resource
   updatedAt?: string
   builtin?: boolean
+  managedBy?: ManagedOrigin
   bundledBy?: string[]
   componentConflict?: string[]
   componentAlternatives?: string[]
@@ -131,6 +135,7 @@ export type ComparedCandidate = Candidate & {
 export type Selection = { id: string; replace?: boolean }
 export type ScanIssue = {
   builtin?: boolean
+  managedBy?: ManagedOrigin
   id: string
   targetId: string
   kind: ResourceKind
@@ -222,6 +227,7 @@ export type SyncPlan = {
   deliveries?: PluginDelivery[]
   notices?: SyncNotice[]
   changes: SyncChange[]
+  untracked?: UntrackedItem[]
   warnings: string[]
   skillConflicts?: SkillShadowConflict[]
   affectedTargets: string[]
@@ -365,8 +371,6 @@ export type {
   PluginCleanupReason,
   PluginCleanupResult,
   PluginInstructionBlockStatus,
-  SocketRequest,
-  SocketResponse,
   TargetInstructionFileSnapshot,
   TargetInstructionPluginBlock,
 } from './api.js'

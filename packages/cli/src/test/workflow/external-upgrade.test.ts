@@ -6,7 +6,7 @@ import { applyFileOperations, pathState } from '../../adapters/files.js'
 import { pluginFromFiles } from '../../central/plugin/plugin.js'
 import { fixture } from './workflow-fixture.js'
 
-it('requires an explicit choice before replacing a plugin updated outside the repository', async () => {
+it('deterministically overwrites a plugin updated outside the repository without blocking', async () => {
   const { home, service } = await fixture()
   const plugin = pluginFromFiles({
     '.cursor-plugin/plugin.json': Buffer.from(
@@ -29,18 +29,13 @@ it('requires an explicit choice before replacing a plugin updated outside the re
     '.cursor/plugins/local/kit/.cursor-plugin/plugin.json',
   )
   await writeFile(file, '{"name":"kit","version":"0.5.0"}')
-  const protect = await service.run('preview-sync', options)
-  expect(protect.choices).toContain('plugin:kit')
-  expect(protect.changes.some((c) => c.key === 'plugin:kit')).toBe(false)
-  await service.run('apply-sync', { ...options, revision: protect.revision })
-  expect(JSON.parse(await readFile(file, 'utf8')).version).toBe('0.5.0')
-  const forced = await service.run('preview-sync', {
-    ...options,
-    preferComponents: ['plugin:kit'],
-  })
-  expect(forced.changes).toContainEqual(
+  const overwritePlan = await service.run('preview-sync', options)
+  expect(overwritePlan.choices).toBeUndefined()
+  expect(overwritePlan.changes).toContainEqual(
     expect.objectContaining({ key: 'plugin:kit', action: 'overwrite' }),
   )
+  await service.run('apply-sync', { ...options, revision: overwritePlan.revision })
+  expect(JSON.parse(await readFile(file, 'utf8')).version).toBe('0.4.0')
 })
 
 it('protects instruction blocks for linked and broken plugin entries', async () => {
@@ -292,7 +287,7 @@ it('preserves un-imported installer Pi packages on full sync and cleans them up 
   })
   expect((await lstat(installerPkg)).isDirectory()).toBe(true)
 
-  // 2. Central repo adds solo-kit v2 -> protected by default, and once preferred, replaces & cleans old installer dir
+  // 2. Central repo adds solo-kit v2 -> deterministically overwrites and cleans old installer dir
   const v2 = pluginFromFiles({
     'plugin.json': Buffer.from('{"name":"solo-kit","version":"0.2.0"}').toString(
       'base64',
@@ -303,25 +298,19 @@ it('preserves un-imported installer Pi packages on full sync and cleans them up 
   })!
   await service.run('save-resource', { resource: v2 })
 
-  const protectedPreview = await service.run('preview-sync', {
-    targetId: 'pi',
-    kinds: ['plugin'],
-    keys: ['plugin:solo-kit'],
-  })
-  expect(protectedPreview.choices).toContain('plugin:solo-kit')
-  expect(protectedPreview.changes).toEqual([])
-
   const adoptPreview = await service.run('preview-sync', {
     targetId: 'pi',
     kinds: ['plugin'],
     keys: ['plugin:solo-kit'],
-    preferComponents: ['plugin:solo-kit'],
   })
+  expect(adoptPreview.choices).toBeUndefined()
+  expect(adoptPreview.changes).toContainEqual(
+    expect.objectContaining({ key: 'plugin:solo-kit', action: 'overwrite' }),
+  )
   await service.run('apply-sync', {
     targetId: 'pi',
     kinds: ['plugin'],
     keys: ['plugin:solo-kit'],
-    preferComponents: ['plugin:solo-kit'],
     revision: adoptPreview.revision,
   })
   const settingsAfter = JSON.parse(

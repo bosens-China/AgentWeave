@@ -11,7 +11,6 @@ import type {
   TargetSyncDetail,
   TargetSyncStatus,
 } from '@agentweave/protocol'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -56,7 +55,7 @@ export const recordBaselines =
 export class RequestError extends Error {
   constructor(
     message: string,
-    readonly status: ContentfulStatusCode = 400,
+    readonly status: number = 400,
   ) {
     super(message)
   }

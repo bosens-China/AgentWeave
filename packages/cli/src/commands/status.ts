@@ -177,7 +177,7 @@ export async function handleOverviewCommand(
     `中央仓库 ${overview.resources.length} 项资源（${overview.workspacePath}），已检测到 ${overview.targets.filter(({ detected }) => detected).length} 个 Agent。`,
   )
   if (!overview.initialized)
-    print('运行 agentweave init 或 agentweave ui 开始首次设置。')
+    print('运行 agentweave init 或 agentweave inspect 开始首次设置。')
   if (overview.resources.length && syncStatus.length) {
     const statusByTarget = new Map(
       syncStatus.map((entry) => [entry.targetId, entry]),
@@ -202,12 +202,9 @@ export async function handleOverviewCommand(
         else if (state === 'outdated') outdated.push(target.id)
         else if (state === 'missing') missing.push(target.id)
         else if (state === 'error') {
-          const isProtected =
-            entry?.protected?.some((notice) => notice.key === key) ||
-            entry?.details?.[key]?.componentIssues?.some(
-              (issue) => issue.reason === '保留现有安装',
-            ) ||
-            entry?.errors?.[key]?.includes('保留原版')
+          const isProtected = entry?.protected?.some(
+            (notice) => notice.key === key,
+          )
           if (isProtected) {
             protectedTargets.push(target.id)
           } else {
@@ -221,7 +218,7 @@ export async function handleOverviewCommand(
         outdated.length ? `有差异:${outdated.join(',')}` : '',
         missing.length ? `未安装:${missing.join(',')}` : '',
         protectedTargets.length
-          ? `需确认覆盖:${protectedTargets.join(',')}`
+          ? `平台保护:${protectedTargets.join(',')}`
           : '',
         errors.length ? `无法分发:${errors.join(',')}` : '',
       ].filter(Boolean)

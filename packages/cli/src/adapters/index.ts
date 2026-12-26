@@ -92,7 +92,11 @@ export async function scanTargets({
       const sources: ScanSource[] = []
       const warningRoots = new Map<
         string,
-        { pluginRoot: string; builtin?: boolean }
+        {
+          pluginRoot: string
+          builtin?: boolean
+          managedBy?: PluginEntry['managedBy']
+        }
       >()
       const builtinPlugins = new Set<string>()
       function add({
@@ -106,9 +110,10 @@ export async function scanTargets({
         'resource' | 'path' | 'managedBy' | 'updatedAt' | 'physicalHash'
       >) {
         const builtin = managedBy === 'builtin'
+        const protectedOrigin = Boolean(managedBy)
         const id = fingerprint(
-          builtin
-            ? [target.id, path, resource, 'builtin']
+          protectedOrigin
+            ? [target.id, path, resource, managedBy]
             : [target.id, path, resource],
         )
         sources.push({
@@ -116,7 +121,7 @@ export async function scanTargets({
           targetId: target.id,
           resourcePath: path,
           physicalHash,
-          ...(builtin && { readOnly: true }),
+          ...(protectedOrigin && { readOnly: true }),
           path:
             resource.kind === 'skill' && !path.endsWith('.md')
               ? join(path, 'SKILL.md')
@@ -133,9 +138,14 @@ export async function scanTargets({
             targetId: target.id,
             ...(updatedAt && { updatedAt }),
             ...(builtin && { builtin: true }),
+            ...(managedBy && { managedBy }),
             resource: {
               ...checked,
-              tags: builtin ? [target.id, '内置'] : [target.id],
+              tags: builtin
+                ? [target.id, '内置']
+                : managedBy === 'account'
+                  ? [target.id, '账号同步']
+                  : [target.id],
             },
           })
         } catch (error) {
@@ -151,7 +161,8 @@ export async function scanTargets({
             warning,
             reason,
             ...(builtin && { builtin: true }),
-            editable: true,
+            ...(managedBy && { managedBy }),
+            editable: !protectedOrigin,
           })
         }
       }
@@ -202,7 +213,10 @@ export async function scanTargets({
               warning,
               reason: detail.replace(/^(?:[^：\n]+\/)+[^：\n]+：\s*/u, ''),
               ...(warningSource?.builtin && { builtin: true }),
-              editable: !!path,
+              ...(warningSource?.managedBy && {
+                managedBy: warningSource.managedBy,
+              }),
+              editable: !!path && !warningSource?.managedBy,
             })
           }
         }

@@ -15,7 +15,7 @@ import {
   restartService,
 } from './sync-policy-fixture.js'
 
-test('empty reconcile cleans extras, selected validates its keys and keeps unrelated files', async () => {
+test('empty sync reports untracked instead of deleting, prune cleans extras, and selected validates its keys', async () => {
   const path = await file('.gemini/config/skills/extra/SKILL.md', 'extra')
   for (const keys of [undefined, []])
     await expect(
@@ -24,16 +24,28 @@ test('empty reconcile cleans extras, selected validates its keys and keeps unrel
   await expect(
     service.run('preview-sync', { ...skillScope, mode: 'typo' }),
   ).rejects.toThrow('模式无效')
-  const status = (await service.run('sync-status')).find(
-    (s) => s.targetId === 'antigravity',
-  )!
-  expect(status.extras).toMatchObject([
-    { key: 'skill:extra', action: 'delete', localRisk: 'local-only' },
-  ])
-  expect(
-    (await apply({ ...skillScope, mode: 'reconcile', keys: ['skill:stale'] }))
-      .changes,
-  ).toMatchObject([{ action: 'delete', key: 'skill:extra' }])
+  const preview = await service.run('preview-sync', {
+    ...skillScope,
+    mode: 'reconcile',
+  })
+  expect(preview.changes).toEqual([])
+  expect(preview.untracked).toContainEqual(
+    expect.objectContaining({ kind: 'skill', key: 'skill:extra' }),
+  )
+  expect(await readFile(path, 'utf8')).toBe('extra')
+
+  const prunePlan = await service.run('preview-prune', {
+    targetIds: ['antigravity'],
+    kinds: ['skill'],
+  })
+  expect(prunePlan.items).toContainEqual(
+    expect.objectContaining({ kind: 'skill', key: 'skill:extra' }),
+  )
+  await service.run('apply-prune', {
+    targetIds: ['antigravity'],
+    kinds: ['skill'],
+    revision: prunePlan.revision,
+  })
   await expect(readFile(path)).rejects.toMatchObject({ code: 'ENOENT' })
   await file('.gemini/config/skills/extra/SKILL.md', 'extra')
   await saveSkill('central')
@@ -176,8 +188,15 @@ test('active plugins never suppress global instructions, and shared Skill consum
   expect(await readFile(join(home, '.codex/AGENTS.md'), 'utf8')).toBe(
     '<!-- agentweave:start -->\nglobal\n<!-- agentweave:end -->\n',
   )
-  // Shared skill still used by Cursor is preserved when Codex has no standalone skills
-  expect(plan.sharedCleanupPaths).toContain(dirname(shared))
+  // Shared skill is preserved by sync and reported in untracked (never implicitly deleted)
+  expect(plan.untracked).toContainEqual(
+    expect.objectContaining({
+      kind: 'skill',
+      key: 'skill:guide',
+      path: dirname(shared),
+      shared: true,
+    }),
+  )
   expect(await readFile(shared, 'utf8')).toBe(skillText('plugin'))
   await writeFile(
     join(home, '.codex/AGENTS.md'),

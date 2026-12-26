@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { installFixtureAgents } from '../../test/installed-fixture.js'
 import { saveExternalAdapter } from '../external/external.js'
 import { resolveTargets } from '../targets.js'
+import { applyPrune, previewPrune } from '../prune/index.js'
 import { applySync, previewSync } from '../index.js'
 import type { SyncOptions } from '../types.js'
 import { bytes, docsPlugin, home, sync } from './sync-fixture.js'
@@ -41,7 +42,7 @@ it('shares ~/.agents/skills across Codex and Cursor using usedBy reference track
     revision: cursorPlan.revision,
   })
 
-  // Reconciling Codex to empty keeps the file because Cursor still uses it
+  // Reconciling Codex to empty keeps the file and reports untracked (sync never implicitly deletes)
   const codexRemove = await previewSync({
     home,
     targetId: 'codex',
@@ -49,35 +50,52 @@ it('shares ~/.agents/skills across Codex and Cursor using usedBy reference track
     resources: [],
   })
   expect(codexRemove.changes).toEqual([])
-  expect(codexRemove.warnings.join(' ')).toContain('Cursor')
-  expect(codexRemove.sharedCleanupPaths).toContain(
-    join(home, '.agents/skills/review'),
+  expect(codexRemove.untracked).toContainEqual(
+    expect.objectContaining({
+      kind: 'skill',
+      key: 'skill:review',
+      shared: true,
+    }),
   )
-  await applySync({
-    home,
-    targetId: 'codex',
-    kinds: ['skill'],
-    resources: [],
-    revision: codexRemove.revision,
-  })
   expect(await readFile(sharedPath, 'utf8')).toContain('Check diff')
 
-  // Once Cursor also drops the skill, the last reference is released and the shared folder is deleted
-  const cursorRemove = await previewSync({
+  // Single-target prune keeps shared pool conservatively unless --clean-shared is passed
+  const singlePrune = await previewPrune({
     home,
-    targetId: 'cursor',
+    targetIds: ['codex'],
     kinds: ['skill'],
     resources: [],
   })
-  expect(cursorRemove.changes).toMatchObject([
-    { action: 'delete', key: 'skill:review' },
-  ])
-  await applySync({
+  expect(singlePrune.items).toEqual([])
+  expect(singlePrune.skipped).toContainEqual(
+    expect.objectContaining({
+      kind: 'skill',
+      key: 'skill:review',
+      reason: 'shared-in-use',
+    }),
+  )
+
+  // Unified multi-target prune covering all shared-pool consumers cleans ~/.agents/skills/
+  const unifiedPrune = await previewPrune({
     home,
-    targetId: 'cursor',
+    allTargets: true,
     kinds: ['skill'],
     resources: [],
-    revision: cursorRemove.revision,
+  })
+  expect(unifiedPrune.unifiedSharedPool).toBe(true)
+  expect(unifiedPrune.items).toContainEqual(
+    expect.objectContaining({
+      kind: 'skill',
+      key: 'skill:review',
+      shared: true,
+    }),
+  )
+  await applyPrune({
+    home,
+    allTargets: true,
+    kinds: ['skill'],
+    resources: [],
+    revision: unifiedPrune.revision,
   })
   await expect(readFile(sharedPath)).rejects.toHaveProperty('code', 'ENOENT')
 })
@@ -238,7 +256,7 @@ async function installSkill(directory: string, id: string) {
   }
 }
 
-it('requires explicit cleanup for an untracked skill read by another detected platform', async () => {
+it('requires explicit cleanup via prune --clean-shared for an untracked shared skill read by another detected platform', async () => {
   await installFixtureAgents(home, 'codex')
   const pool = join(home, '.agents/skills')
   await installSkill(pool, 'manual')
@@ -250,14 +268,34 @@ it('requires explicit cleanup for an untracked skill read by another detected pl
   }
   const kept = await sync(options)
   expect(kept.changes).toEqual([])
-  expect(kept.sharedCleanupPaths).toContain(join(pool, 'manual'))
+  expect(kept.untracked).toContainEqual(
+    expect.objectContaining({
+      kind: 'skill',
+      key: 'skill:manual',
+      shared: true,
+    }),
+  )
   expect(await readFile(join(pool, 'manual/SKILL.md'), 'utf8')).toContain(
     'Check',
   )
-  const cleaned = await sync({ ...options, cleanShared: true })
-  expect(cleaned.changes).toMatchObject([
-    { action: 'delete', key: 'skill:manual' },
-  ])
+  const pruned = await previewPrune({
+    home,
+    targetIds: ['cursor'],
+    kinds: ['skill'],
+    resources: [],
+    cleanShared: true,
+  })
+  expect(pruned.items).toContainEqual(
+    expect.objectContaining({ kind: 'skill', key: 'skill:manual', shared: true }),
+  )
+  await applyPrune({
+    home,
+    targetIds: ['cursor'],
+    kinds: ['skill'],
+    resources: [],
+    cleanShared: true,
+    revision: pruned.revision,
+  })
   await expect(readFile(join(pool, 'manual/SKILL.md'))).rejects.toHaveProperty(
     'code',
     'ENOENT',

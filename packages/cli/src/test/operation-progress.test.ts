@@ -1,16 +1,10 @@
-import type {
-  OperationProgressEvent,
-  SocketResponse,
-} from '@agentweave/protocol'
-import { once } from 'node:events'
+import type { OperationProgressEvent } from '@agentweave/protocol'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import WebSocket from 'ws'
 import { createCliProgressRenderer } from '../cli-progress.js'
 import { runCli } from '../cli-runner.js'
-import { startServer } from '../server.js'
 import { createService } from '../service/index.js'
 import { installFixtureAgents } from './installed-fixture.js'
 
@@ -29,7 +23,7 @@ afterEach(async () => {
   await rm(home, { recursive: true, force: true })
 })
 
-describe('operation progress across service, WebSocket, and CLI', () => {
+describe('operation progress across service and CLI', () => {
   it('emits structured progress events from service.run while staying backward compatible', async () => {
     await service.run('create-resource', {
       kind: 'skill',
@@ -104,69 +98,6 @@ describe('operation progress across service, WebSocket, and CLI', () => {
         (e) => e.phase === 'acquire' && e.status === 'success',
       ),
     ).toBe(true)
-  })
-
-  it('pushes { id, event: "progress", progress } frames over /ws before the final result', async () => {
-    await service.run('create-resource', {
-      kind: 'skill',
-      id: 'ws-skill',
-      description: 'WS skill',
-      text: 'Hello over WS.',
-    })
-    const preview = await service.run('preview-sync', {
-      targetId: 'cursor',
-      kinds: ['skill'],
-    })
-
-    const { server, url } = await startServer(service, { port: 0 })
-    const wsUrl = url.replace(/^http:/, 'ws:') + '/ws'
-    const ws = new WebSocket(wsUrl, {
-      headers: { Origin: url },
-    })
-    try {
-      await once(ws, 'open')
-      const received: SocketResponse[] = []
-      const finished = new Promise<void>((resolve, reject) => {
-        ws.on('message', (raw) => {
-          const parsed = JSON.parse(raw.toString()) as SocketResponse
-          received.push(parsed)
-          if ('id' in parsed && !('event' in parsed)) {
-            if ('error' in parsed) reject(new Error(parsed.error))
-            else resolve()
-          }
-        })
-        ws.on('error', reject)
-      })
-      ws.send(
-        JSON.stringify({
-          id: 'req-42',
-          action: 'apply-sync',
-          payload: {
-            targetId: 'cursor',
-            kinds: ['skill'],
-            revision: preview.revision,
-          },
-        }),
-      )
-      await finished
-
-      const progressFrames = received.filter(
-        (msg): msg is Extract<SocketResponse, { event: 'progress' }> =>
-          'event' in msg && msg.event === 'progress',
-      )
-      expect(progressFrames.length).toBeGreaterThanOrEqual(3)
-      expect(progressFrames.every((msg) => msg.id === 'req-42')).toBe(true)
-      const resultFrame = received.find(
-        (msg) => 'id' in msg && !('event' in msg),
-      )
-      expect(resultFrame).toBeDefined()
-      expect(received.indexOf(resultFrame!)).toBeGreaterThan(
-        received.indexOf(progressFrames[0]),
-      )
-    } finally {
-      ws.close()
-      server.close()
-    }
   })
 
   it('renders TTY spinner with duration, clean non-TTY lines without CR, and stays silent under --json', async () => {

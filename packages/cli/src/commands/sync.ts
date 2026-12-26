@@ -207,6 +207,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
       targetId: string
       status: 'applied' | 'unchanged' | 'failed'
       changes?: SyncChange[]
+      untracked?: SyncPlan['untracked']
       warnings?: string[]
       skillConflicts?: SyncPlan['skillConflicts']
       error?: string
@@ -217,6 +218,7 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
           targetId,
           status: 'unchanged',
           changes: [],
+          ...(plan.untracked?.length && { untracked: plan.untracked }),
           warnings: plan.warnings,
           ...(plan.skillConflicts?.length && {
             skillConflicts: plan.skillConflicts,

@@ -128,14 +128,28 @@ export async function planPluginRulesFallback({
 
   const prefix = 'instructions:plugin:'
   const requested = new Set(requestedPlugins.map((p) => p.id.toLowerCase()))
+  const deletedPlugins = new Set(
+    changes
+      .filter(
+        (c) =>
+          c.kind === 'plugin' &&
+          c.action === 'delete' &&
+          c.key.startsWith('plugin:') &&
+          !c.key.includes('/'),
+      )
+      .map((c) => c.key.slice('plugin:'.length).toLowerCase()),
+  )
   const cleanupPlugins = new Map<string, { id: string; name: string }>()
-  // 拆包卸载只会产生 Skill/MCP 变更。按规则自己的归属记录清理，保留独立安装的区块。
+  // vNext: only clean plugin rule blocks when explicitly targeted for deletion via selectedKeys/deletedPlugins,
+  // or when a requested plugin's rules become empty/disabled. Orphaned blocks are cleaned by `prune`.
   for (const [key, record] of records) {
     if (!key.startsWith(prefix)) continue
     const id = key.slice(prefix.length)
-    if (requested.has(id.toLowerCase())) continue
-    if (selectedKeys && !selectedKeys.has('plugin:' + id)) continue
-    cleanupPlugins.set(id, { id, name: record.owners[0] ?? id })
+    const lower = id.toLowerCase()
+    if (requested.has(lower)) continue
+    if (selectedKeys?.has('plugin:' + id) || deletedPlugins.has(lower)) {
+      cleanupPlugins.set(id, { id, name: record.owners[0] ?? id })
+    }
   }
   if (!requested.size && !cleanupPlugins.size) return deliveredRulesPaths
 

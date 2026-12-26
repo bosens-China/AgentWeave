@@ -1,5 +1,5 @@
 import type { Resource, ResourceKind, SyncMode } from '@agentweave/protocol'
-import { keyOf } from '../files.js'
+import { keyOf, object, validResourceId } from '../files.js'
 import { matchesBuiltinMcp } from '../builtin/codex-builtin-mcp.js'
 import type { NativeTarget } from '../types.js'
 
@@ -169,6 +169,74 @@ export function collectSyncKinds({
     }
   }
   return { syncKinds, extraKinds }
+}
+
+export function computeCentralIds(
+  resources: Resource[],
+  plugins: Resource[],
+  target: NativeTarget,
+  supportsNativePlugin: boolean,
+) {
+  const centralPluginIds = new Set(plugins.map((p) => p.id.toLowerCase()))
+  const centralSkillIds = new Set(
+    resources
+      .filter((r) => r.kind === 'skill')
+      .map((r) => r.id.toLowerCase()),
+  )
+  const centralMcpIds = new Set(
+    resources.filter((r) => r.kind === 'mcp').map((r) => r.id),
+  )
+  for (const plugin of plugins) {
+    for (const comp of plugin.components ?? []) {
+      if (!supportsNativePlugin && comp.kind === 'skill') {
+        centralSkillIds.add(comp.id.toLowerCase())
+      }
+      if (!target.plugin && comp.kind === 'mcp') {
+        centralMcpIds.add(comp.id)
+      }
+    }
+  }
+  return { centralPluginIds, centralSkillIds, centralMcpIds }
+}
+
+export function buildDesiredMap({
+  selectedResources,
+  kind,
+  extraKinds,
+  targetId,
+  protectedKeys,
+  warnings,
+  skipped,
+}: {
+  selectedResources: Resource[]
+  kind: ResourceKind
+  extraKinds: Set<ResourceKind>
+  targetId: string
+  protectedKeys: Set<string>
+  warnings: string[]
+  skipped: Record<string, string>
+}) {
+  const desired = new Map<string, Resource>()
+  for (const resource of selectedResources) {
+    if (extraKinds.has(kind) || !object(resource) || resource.kind !== kind)
+      continue
+    if (targetId === 'codex' && protectedKeys.has(keyOf(resource))) {
+      const reason = '目标中的同名内置 MCP 由平台维护，本次保留'
+      warnings.push(resource.name + '：' + reason)
+      skipped[keyOf(resource)] = reason
+      continue
+    }
+    if (!validResourceId(resource.id)) {
+      const reason = `「${resource.name}」的资源标识无效，跳过分发：${resource.id}`
+      warnings.push(reason)
+      skipped[keyOf(resource)] = reason
+      continue
+    }
+    if (desired.has(resource.id))
+      throw new Error(`中央仓库中存在重复资源：${keyOf(resource)}`)
+    desired.set(resource.id, resource)
+  }
+  return desired
 }
 
 export function filterProtectedResources(

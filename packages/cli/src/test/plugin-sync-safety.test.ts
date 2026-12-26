@@ -81,17 +81,21 @@ it('rejects nested markers without claiming a successful delivery', async () => 
   await expect(readFile(instructions)).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
-it('preserves identical unmanaged text when removing a plugin', async () => {
+it('preserves identical unmanaged text when removing a plugin via prune', async () => {
   await writeFile(instructions, 'Keep this.\n')
   await save(plugin({ ...skill, 'rules/r.md': b64('Keep this.') }))
   await sync()
   expect(await readFile(instructions, 'utf8')).toContain('agentweave:kit:start')
   await service.run('delete-resource', { key: 'plugin:kit' })
-  await sync()
+  const prunePlan = await service.run('preview-prune', { targetIds: ['pi'] })
+  await service.run('apply-prune', {
+    targetIds: ['pi'],
+    revision: prunePlan.revision,
+  })
   expect(await readFile(instructions, 'utf8')).toBe('Keep this.\n')
 })
 
-it('retires only the requested detached MCP rule and preserves independent blocks', async () => {
+it('retires only the requested detached MCP rule on selective delete and preserves independent blocks', async () => {
   const independent = upsertManagedBlock(
     null,
     'Standalone',
@@ -109,9 +113,14 @@ it('retires only the requested detached MCP rule and preserves independent block
   await service.run('delete-resource', { key: 'plugin:kit' })
   await sync({ ...pi, keys: ['plugin:different'] })
   expect(await readFile(instructions, 'utf8')).toContain('From kit')
-  const result = await sync()
-  expect(result.changes.map((c) => c.key)).toContain('mcp:docs')
+  const result = await sync({ ...pi, keys: ['plugin:kit'] })
+  expect(result.changes.map((c) => c.key)).toContain('instructions:plugin:kit')
   expect(await readFile(instructions, 'utf8')).toBe(independent)
+  const pruneMcp = await service.run('preview-prune', {
+    targetIds: ['pi'],
+    kinds: ['mcp'],
+  })
+  expect(pruneMcp.items.map((i) => i.key)).toContain('mcp:docs')
 })
 
 it('honors explicit opt-out from a scoped repository without evaluating its code', async () => {
@@ -185,14 +194,14 @@ it.each([false, true])(
   },
 )
 
-it('migrates raw ledger and pending hashes and restores the original backup after upgrade', async () => {
+it('migrates raw ledger and pending hashes without storing backups and leaves removed plugin untracked', async () => {
   const scope: SyncRequest = { targetId: 'cursor', kinds: ['plugin'] }
   const root = join(home, '.cursor/plugins/local/kit')
   await mkdir(join(root, '.cursor-plugin'), { recursive: true })
   const original = '{"name":"kit","description":"original"}'
   await writeFile(join(root, '.cursor-plugin/plugin.json'), original)
   await save(plugin(skill))
-  await sync({ ...scope, preferComponents: ['plugin:kit'] })
+  await sync(scope)
   const ledgerPath = join(home, '.agentweave/distribution/cursor.json')
   const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'))
   const tree = await readTree(root)
@@ -205,15 +214,17 @@ it('migrates raw ledger and pending hashes and restores the original backup afte
   expect(migrated['plugin:kit'].hash).toBe(
     syncHash({ ...plugin(skill), ...tree }),
   )
+  expect(migrated['plugin:kit'].backup).toBeUndefined()
   await expect(readFile(ledgerPath + '.pending')).rejects.toMatchObject({
     code: 'ENOENT',
   })
   await save(plugin({ ...skill, 'CHANGELOG.md': b64('v2') }))
   await sync(scope)
   await service.run('delete-resource', { key: 'plugin:kit' })
-  await sync(scope)
-  expect(await readFile(join(root, '.cursor-plugin/plugin.json'), 'utf8')).toBe(
-    original,
+  const afterDelete = await sync(scope)
+  expect(afterDelete.changes).toEqual([])
+  expect(afterDelete.untracked).toContainEqual(
+    expect.objectContaining({ kind: 'plugin', key: 'plugin:kit' }),
   )
 })
 

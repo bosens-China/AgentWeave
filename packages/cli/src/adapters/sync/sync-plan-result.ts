@@ -4,11 +4,16 @@ import type {
   SkillShadowConflict,
   SyncChange,
   SyncNotice,
+  UntrackedItem,
 } from '@agentweave/protocol'
 import { planCodexAgents } from '../plugin/codex-agents.js'
 import { describeDelivery } from '../plugin/plugin-delivery.js'
 import { runtimeTree } from '../plugin/plugin-runtime.js'
 import { planPluginRulesFallback } from './plugin-rules-fallback.js'
+import {
+  collectUntrackedRuleBlocks,
+  dedupeUntracked,
+} from './sync-untracked.js'
 import { fingerprint, keyOf, pathState, readTree } from '../files.js'
 import type { openComponentLedger } from './ledger/component-ledger.js'
 import type { SharedSkillsLedger } from './ledger/shared-skills-ledger.js'
@@ -22,6 +27,7 @@ import type {
 
 export async function finishSyncPlan({
   home,
+  repositoryRoot,
   targetId,
   target,
   ledger,
@@ -39,6 +45,7 @@ export async function finishSyncPlan({
   operations,
   pluginOperations,
   changes,
+  untracked = [],
   notices,
   updates,
   skipped,
@@ -56,6 +63,7 @@ export async function finishSyncPlan({
   protectedPlugins,
 }: {
   home: string
+  repositoryRoot?: string
   targetId: string
   target: NativeTarget
   ledger: Awaited<ReturnType<typeof openComponentLedger>>
@@ -73,6 +81,7 @@ export async function finishSyncPlan({
   operations: FileOperation[]
   pluginOperations: PluginOperation[]
   changes: SyncChange[]
+  untracked?: UntrackedItem[]
   notices: SyncNotice[]
   updates: Record<string, SyncBaselines[string] | null>
   skipped: Record<string, string>
@@ -177,6 +186,23 @@ export async function finishSyncPlan({
       rulesFallbackPaths,
     }),
   )
+  const finalUntracked = [...untracked]
+  if (syncKinds.includes('instructions') || syncKinds.includes('plugin')) {
+    const activePluginIds = new Set<string>([
+      ...packaged,
+      ...requestedPlugins.map((p) => p.id.toLowerCase()),
+    ])
+    finalUntracked.push(
+      ...(await collectUntrackedRuleBlocks({
+        home,
+        repositoryRoot,
+        target,
+        plannedChanges: changes,
+        activePluginIds,
+      })),
+    )
+  }
+  const uniqueUntracked = dedupeUntracked(finalUntracked)
   const messages = [...new Set(warnings)]
   const revision = fingerprint({
     home,
@@ -203,6 +229,7 @@ export async function finishSyncPlan({
     updates,
     output: {
       changes,
+      ...(uniqueUntracked.length && { untracked: uniqueUntracked }),
       ...(deliveries.length && { deliveries }),
       ...(Object.keys(sharedPaths).length && { sharedSkills: sharedPaths }),
       ...(tracking && { tracking: true }),

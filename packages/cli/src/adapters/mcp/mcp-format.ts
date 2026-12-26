@@ -1,12 +1,11 @@
 import { isPluginPathVariable } from '@agentweave/core'
-import type { McpTransport } from '@agentweave/protocol'
+import { MCP_PROTOCOL_BASELINE, type McpTransport } from '@agentweave/protocol'
 import { object } from '../files.js'
 
 export type McpTarget = { id: string; name: string; mcp?: { variant: string } }
 
 export { encodeServer, mcpTransport } from './mcp-encode.js'
-
-export const MCP_PROTOCOL_BASELINE = '2026-07-28'
+export { MCP_PROTOCOL_BASELINE }
 
 export function mcpTransports(variant: string): McpTransport[] {
   const transports: McpTransport[] = ['stdio', 'streamable-http']

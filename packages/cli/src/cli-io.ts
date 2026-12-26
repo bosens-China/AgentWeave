@@ -6,7 +6,6 @@ import type {
   Selection,
   SyncPlan,
 } from '@agentweave/protocol'
-import { spawn } from 'node:child_process'
 import { stdin, stdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { parseArgs, stripVTControlCharacters } from 'node:util'
@@ -21,7 +20,6 @@ export function parseCliArgs(args?: string[]) {
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
       root: { type: 'string' },
-      port: { type: 'string' },
       json: { type: 'boolean' },
       yes: { type: 'boolean', short: 'y' },
       apply: { type: 'boolean' },
@@ -70,8 +68,6 @@ export function parseCliArgs(args?: string[]) {
       header: { type: 'string', multiple: true },
       url: { type: 'string' },
       transport: { type: 'string' },
-      'no-open': { type: 'boolean' },
-      dev: { type: 'boolean' },
     },
   })
 }
@@ -118,20 +114,6 @@ export function decodeResourceFile(encoded: string) {
   } catch {
     return null
   }
-}
-
-export function openBrowser(url: string, print: (value: unknown) => void) {
-  const launcher =
-    process.platform === 'darwin'
-      ? 'open'
-      : process.platform === 'win32'
-        ? 'rundll32.exe'
-        : 'xdg-open'
-  const args =
-    process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url]
-  const child = spawn(launcher, args, { stdio: 'ignore', detached: true })
-  child.on('error', () => print(`请在浏览器中打开 ${url}`))
-  child.unref()
 }
 
 export type CliContextOptions = {
@@ -221,7 +203,7 @@ export function createCliContext(
     )
     const answer = await question(
       source === 'local'
-        ? '输入序号逐项导入，all 采用网页默认勾选，回车跳过：'
+        ? '输入序号逐项导入，all 采用默认勾选，回车跳过：'
         : '输入序号逐项导入，all 选择全部，回车跳过：',
     )
     if (!answer) return []
@@ -244,6 +226,7 @@ export function createCliContext(
 
   function printPlan({
     changes,
+    untracked = [],
     notices = [],
     warnings,
     skillConflicts = [],
@@ -365,6 +348,19 @@ export function createCliContext(
         `${actionLabel}  ${name} (${kind})  ${path}${localRisk ? '  ' + risks[localRisk] : ''}`,
       )
     })
+    if (untracked.length) {
+      const reasonLabels = {
+        'not-in-store': '不在中央仓库',
+        'plugin-shadowed-skill': '被已安装插件遮蔽',
+        'orphaned-rule-block': '孤立插件规则区块',
+      } as const
+      print(`未纳管项（${untracked.length} 项，sync 不隐式删除，可按需导入或执行 agentweave prune）：`)
+      for (const item of untracked) {
+        print(
+          `  未纳管  ${item.key}  ${reasonLabels[item.reason]}${item.shared ? ' · 共享池' : ''}  ${item.path}`,
+        )
+      }
+    }
   }
 
   return {

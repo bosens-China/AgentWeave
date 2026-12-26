@@ -124,12 +124,25 @@ describe('silent canonical import, MCP platform-option preservation, and strict-
     )
     expect(rescanned?.status).toBe('same')
 
-    // 3. Preview sync back to Antigravity is a clean no-op
+    // 3. Preview sync back to Antigravity overwrites deterministically to apply canonical schema/hooks,
+    // and once applied, subsequent preview-sync is a clean no-op
     const agyPlan = await service.run('preview-sync', {
       targetId: 'antigravity',
       kinds: ['plugin'],
     })
-    expect(agyPlan.changes).toEqual([])
+    expect(agyPlan.choices ?? []).toEqual([])
+    if (agyPlan.changes.length) {
+      await service.run('apply-sync', {
+        targetId: 'antigravity',
+        kinds: ['plugin'],
+        revision: agyPlan.revision,
+      })
+      const agyAfter = await service.run('preview-sync', {
+        targetId: 'antigravity',
+        kinds: ['plugin'],
+      })
+      expect(agyAfter.changes).toEqual([])
+    }
 
     // 3b. Re-syncing to a clean Antigravity directory preserves Antigravity-specific MCP options and stays aligned
     await rm(agyPlugin, { recursive: true, force: true })

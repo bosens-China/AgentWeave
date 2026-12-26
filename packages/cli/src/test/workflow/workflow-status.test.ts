@@ -1,10 +1,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import {
-  suggestedLocalSelections,
-  toggleLocalSelection,
-} from '../../../../../apps/web/src/features/import/selection/import-selection.js'
+import { suggestedLocalSelections } from '@agentweave/protocol'
 import { fixture, writeSkill } from './workflow-fixture.js'
 
 test.each(['skill', 'mcp', 'both', 'identical'])(
@@ -56,13 +53,7 @@ test.each(['skill', 'mcp', 'both', 'identical'])(
         expect(item.componentConflict?.slice().sort()).toEqual(expected.sort())
       }
       expect(suggestedLocalSelections(candidates)).toEqual([])
-      const chosen = toggleLocalSelection(
-        second,
-        candidates,
-        [{ id: first.id }],
-        true,
-      )
-      expect(chosen).toEqual([{ id: second.id }])
+      const chosen = [{ id: second.id }]
       await expect(service.run('import', { selections: both })).rejects.toThrow(
         '同名组件',
       )

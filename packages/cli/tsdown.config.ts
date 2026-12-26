@@ -10,7 +10,7 @@ export default defineConfig({
   platform: 'node',
   target: 'node22.13',
   fixedExtension: true,
-  clean: ['dist/*.mjs'],
+  clean: true,
   deps: {
     alwaysBundle: [
       '@agentweave/core',

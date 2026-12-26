@@ -1,4 +1,10 @@
-import { stripPluginManagedBlocks, type Resource } from '@agentweave/protocol'
+import {
+  DEFAULT_INSTRUCTION_BLOCK_ID,
+  findManagedBlockIds,
+  formatManagedBlock,
+  stripPluginManagedBlocks,
+  type Resource,
+} from '@agentweave/protocol'
 import { utf8Text } from '../../central/validation.js'
 import type { NativeTarget, ResourceEntry, SectionPlan } from '../types.js'
 import { readFile } from 'node:fs/promises'
@@ -25,6 +31,16 @@ function isMdcPath(path: string): boolean {
   return path.toLowerCase().endsWith('.mdc')
 }
 
+export function isInstructionFileEmpty(path: string, text: string): boolean {
+  if (!text.trim()) return true
+  if (!isMdcPath(path)) return false
+  const { frontmatter, body } = splitMdcFrontmatter(text)
+  return (
+    instructionsMatch(frontmatter.trimEnd(), DEFAULT_MDC_FRONTMATTER.trimEnd()) &&
+    !body.trim()
+  )
+}
+
 function splitMdcFrontmatter(rawText: string): {
   frontmatter: string
   body: string
@@ -32,6 +48,63 @@ function splitMdcFrontmatter(rawText: string): {
   const match = rawText.match(MDC_FRONTMATTER_RE)
   if (!match) return { frontmatter: '', body: rawText }
   return { frontmatter: match[0], body: rawText.slice(match[0].length) }
+}
+
+function wrapUnmanagedBody(
+  rawBody: string,
+  desiredContent: string,
+  blockId = DEFAULT_INSTRUCTION_BLOCK_ID,
+): ReturnType<typeof upsertManagedBlock> {
+  if (
+    blockId === DEFAULT_INSTRUCTION_BLOCK_ID &&
+    instructionsMatch(rawBody, desiredContent)
+  ) {
+    return upsertManagedBlock(rawBody, desiredContent, blockId)
+  }
+  if (blockId === DEFAULT_INSTRUCTION_BLOCK_ID) {
+    const pluginIds = findManagedBlockIds(rawBody)
+    if (pluginIds.length) {
+      const stripped = stripPluginManagedBlocks(rawBody)
+      if (instructionsMatch(stripped.trim(), desiredContent.trim())) {
+        try {
+          const eol = rawBody.match(/\r?\n/)?.[0] ?? '\n'
+          const blocks: Array<{ start: number; end: number; raw: string }> = []
+          for (const id of pluginIds) {
+            const match = extractManagedBlock(rawBody, id)
+            if (match.found) {
+              blocks.push({
+                start: match.startIndex,
+                end: match.endIndex,
+                raw: rawBody.slice(match.startIndex, match.endIndex),
+              })
+            }
+          }
+          blocks.sort((a, b) => a.start - b.start)
+          const textBeforeFirst = blocks.length
+            ? rawBody.slice(0, blocks[0].start).trim()
+            : ''
+          const wrappedPersonal = formatManagedBlock(
+            desiredContent,
+            blockId,
+          ).replaceAll('\n', eol)
+          const parts = textBeforeFirst
+            ? [wrappedPersonal, ...blocks.map((b) => b.raw)]
+            : [...blocks.map((b) => b.raw), wrappedPersonal]
+          return { text: parts.join(eol + eol) + eol, mode: 'wrap' }
+        } catch {
+          // Fall back to standard append when a plugin block marker is malformed.
+        }
+      }
+    } else if (instructionsMatch(rawBody.trim(), desiredContent.trim())) {
+      const eol = rawBody.match(/\r?\n/)?.[0] ?? '\n'
+      const wrappedPersonal = formatManagedBlock(
+        desiredContent,
+        blockId,
+      ).replaceAll('\n', eol)
+      return { text: wrappedPersonal + eol, mode: 'wrap' }
+    }
+  }
+  return upsertManagedBlock(rawBody, desiredContent, blockId)
 }
 
 export type InstructionEntry = ResourceEntry & {
@@ -114,15 +187,7 @@ export function planInstructions(
     for (const entry of managedEntries) {
       const removed = removeManagedBlock(entry.rawText, blockId)
       if (!removed.found) continue
-      const { frontmatter, body } = splitMdcFrontmatter(removed.text)
-      const empty =
-        removed.empty ||
-        (isMdcPath(entry.path) &&
-          instructionsMatch(
-            frontmatter.trimEnd(),
-            DEFAULT_MDC_FRONTMATTER.trimEnd(),
-          ) &&
-          !body.trim())
+      const empty = removed.empty || isInstructionFileEmpty(entry.path, removed.text)
       changes.push({
         beforeHash: fingerprint(
           normalizeInstructionText(entry.resource.text ?? ''),
@@ -183,16 +248,16 @@ export function planInstructions(
       upserted = upsertManagedBlock(current.rawText, resource.text, blockId)
     } else {
       const { frontmatter, body } = splitMdcFrontmatter(current.rawText)
-      const base = upsertManagedBlock(
-        body.trim() ? body : null,
-        resource.text,
-        blockId,
-      )
+      const base = body.trim()
+        ? wrapUnmanagedBody(body, resource.text, blockId)
+        : upsertManagedBlock(null, resource.text, blockId)
       upserted = {
         ...base,
         text: `${frontmatter || DEFAULT_MDC_FRONTMATTER}${base.text}`,
       }
     }
+  } else if (current && !current.managed) {
+    upserted = wrapUnmanagedBody(current.rawText, resource.text, blockId)
   } else {
     upserted = upsertManagedBlock(
       current?.rawText ?? null,

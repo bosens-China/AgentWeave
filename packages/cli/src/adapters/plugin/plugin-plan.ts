@@ -169,10 +169,11 @@ export async function planPlugins(
       skipped[keyOf(resource)] = errorMessage(error)
     }
   }
-  if (!selective || deletedPluginIds?.size)
+  // vNext: never implicitly delete untracked plugins during sync; only delete explicitly requested IDs.
+  if (deletedPluginIds?.size)
     for (const [id, entries] of installed) {
       if (desiredNames.has(id)) continue
-      if (selective && !deletedPluginIds?.has(id)) continue
+      if (!deletedPluginIds.has(id)) continue
       for (const current of entries) {
         if (current.managedBy) {
           warnings.push(

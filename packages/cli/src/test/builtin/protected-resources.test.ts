@@ -1,7 +1,8 @@
 import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { suggestedLocalSelections } from '../../../../../apps/web/src/features/import/selection/import-selection.js'
+import { suggestedLocalSelections } from '@agentweave/protocol'
+import { previewPrune } from '../../adapters/prune/index.js'
 import { previewSync } from '../../adapters/index.js'
 import {
   home,
@@ -184,7 +185,10 @@ test('offers a verified builtin as an explicit read-only import and protects its
   ])
   expect(status.extras).toEqual([])
   expect(mirror.changes).toEqual([])
-  expect(mirror.warnings.join(' ')).toContain('notes')
+  expect(mirror.untracked).toContainEqual(
+    expect.objectContaining({ kind: 'plugin', key: 'plugin:notes' }),
+  )
+  expect(mirror.untracked?.some((u) => u.key === 'plugin:browser')).toBe(false)
   await service.run('import', { selections: [{ id: builtin.id }] })
   const [copy] = (await service.run('overview')).resources
   expect(copy.tags).toContain('内置')
@@ -251,10 +255,29 @@ test('preserves unverified installs and refuses to substitute a different shippe
     resources: [],
   })
   expect(plan.changes.map((c) => c.key)).not.toContain('plugin:browser')
-  expect(plan.warnings.join(' ')).toContain('无法核实')
+  expect(plan.notices).toContainEqual(
+    expect.objectContaining({
+      key: 'plugin:browser',
+      management: 'unverified-bundle',
+      reason: 'protected',
+    }),
+  )
+  const prunePlan = await previewPrune({
+    home,
+    targetIds: ['codex'],
+    kinds: ['plugin'],
+    resources: [],
+  })
+  expect(prunePlan.items.map((i) => i.key)).not.toContain('plugin:browser')
+  expect(prunePlan.skipped).toContainEqual(
+    expect.objectContaining({
+      key: 'plugin:browser',
+      reason: 'unverified-bundle',
+    }),
+  )
 })
 
-test('never deletes cross-platform builtin node_repl MCP on Cursor during reconcile sync', async () => {
+test('never deletes cross-platform builtin node_repl MCP on Cursor during sync or prune', async () => {
   await file(
     join(home, '.cursor/mcp.json'),
     JSON.stringify(
@@ -279,5 +302,17 @@ test('never deletes cross-platform builtin node_repl MCP on Cursor during reconc
     kinds: ['mcp'],
     resources: [],
   })
-  expect(plan.changes.map((c) => c.key)).toEqual(['mcp:user_mcp'])
+  expect(plan.changes).toEqual([])
+  expect(plan.untracked?.map((u) => u.key)).toEqual(['mcp:user_mcp'])
+
+  const prunePlan = await previewPrune({
+    home,
+    targetIds: ['cursor'],
+    kinds: ['mcp'],
+    resources: [],
+  })
+  expect(prunePlan.items.map((i) => i.key)).toEqual(['mcp:user_mcp'])
+  expect(prunePlan.skipped).toContainEqual(
+    expect.objectContaining({ key: 'mcp:node_repl', reason: 'builtin' }),
+  )
 })

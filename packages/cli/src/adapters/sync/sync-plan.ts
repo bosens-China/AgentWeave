@@ -3,6 +3,7 @@ import type {
   SkillShadowConflict,
   SyncChange,
   SyncNotice,
+  UntrackedItem,
 } from '@agentweave/protocol'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
@@ -15,23 +16,22 @@ import {
   planSyncComponents,
   installedProviders,
 } from './components/sync-component-plan.js'
-import {
-  createSkillDeletePolicy,
-  prepareSharedSkills,
-} from './components/sync-shared-skills.js'
+import { planSkillSection } from './components/sync-skills-section.js'
 import { collectSectionChanges } from './sync-section-changes.js'
 import { finishSyncPlan } from './sync-plan-result.js'
 import {
+  buildDesiredMap,
   collectSyncKinds,
+  computeCentralIds,
   filterProtectedResources,
   prepareSelectedResources,
   selectSyncResources,
 } from './sync-selection.js'
-import {
-  planPrivateSkillDuplicates,
-  resolveSkillConflictProviders,
-} from './components/sync-private-skills.js'
 import { createSyncReaders } from './sync-readers.js'
+import {
+  collectUntrackedMcps,
+  collectUntrackedPlugins,
+} from './sync-untracked.js'
 import {
   matchesBuiltinMcp,
   readCodexBuiltinMcps,
@@ -44,13 +44,12 @@ import type {
   SyncOptions,
 } from '../types.js'
 import { hasRuntimePluginDriver } from '../external/external.js'
-import { keyOf, object, validResourceId } from '../files.js'
+import { keyOf } from '../files.js'
 import {
   planInstructions,
   readInstructions,
 } from '../instructions/instructions.js'
 import { planMcp } from '../mcp/mcp.js'
-import { planSkills, sharedSkillWarnings } from '../skills.js'
 import { resolveTargets, targetFor } from '../targets.js'
 export async function buildSyncPlan({
   home = homedir(),
@@ -93,6 +92,8 @@ export async function buildSyncPlan({
   const sharedCleanupPaths: string[] = []
   const changes: SyncChange[] = []
   const warnings: string[] = []
+  const untracked: UntrackedItem[] = []
+  const builtinPlugins = new Set<string>()
   const skillConflicts: SkillShadowConflict[] = []
   const codexAgents: Record<string, Record<string, string>> = {}
   // 其他平台的提示可能在同一批分发中变化，不能让已确认的写入计划失效。
@@ -127,50 +128,34 @@ export async function buildSyncPlan({
   const runtimeTrees = new Map<string, Resource>()
   const runtimeOf = new Map<Resource, string>()
   const { sharedRead, skillRead, mcpRead } = createSyncReaders(target)
+  const { centralPluginIds, centralSkillIds, centralMcpIds } =
+    computeCentralIds(resources, plugins, target, supportsNativePlugin)
   for (const kind of [...syncKinds].sort(
     (a, b) => Number(b === 'plugin') - Number(a === 'plugin'),
   )) {
     if (kind === 'plugin' && !supportsNativePlugin) continue
-    const desired = new Map<string, Resource>()
-    for (const resource of selectedResources) {
-      if (extraKinds.has(kind) || !object(resource) || resource.kind !== kind)
-        continue
-      if (targetId === 'codex' && protectedKeys.has(keyOf(resource))) {
-        const reason = '目标中的同名内置 MCP 由平台维护，本次保留'
-        warnings.push(resource.name + '：' + reason)
-        skipped[keyOf(resource)] = reason
-        continue
-      }
-      if (!validResourceId(resource.id)) {
-        const reason = `「${resource.name}」的资源标识无效，跳过分发：${resource.id}`
-        warnings.push(reason)
-        skipped[keyOf(resource)] = reason
-        continue
-      }
-      if (desired.has(resource.id))
-        throw new Error(`中央仓库中存在重复资源：${keyOf(resource)}`)
-      desired.set(resource.id, resource)
-    }
+    const desired = buildDesiredMap({
+      selectedResources,
+      kind,
+      extraKinds,
+      targetId,
+      protectedKeys,
+      warnings,
+      skipped,
+    })
     let section: SectionPlan
     const componentKeys =
       selective || extraKinds.has(kind) ? selectedKeys : undefined
     let entries: Entry[] = []
     let nativeMcp: Record<string, unknown> = {}
-    const restore = new Map<string, Record<string, unknown>>()
     const retiring = new Set<string>(
       [...deletedKeys].filter((key) => key.startsWith(`${kind}:`)),
     )
-    const unconvertible = new Set<string>()
-    function components(
-      local: Entry[],
-      shared: Entry[],
-      affected = new Map<string, string[]>(),
-    ) {
+    function components(local: Entry[], shared: Entry[]) {
       entries = local
       return planSyncComponents({
         local,
         shared,
-        affected,
         kind,
         plugins,
         protectedPlugins,
@@ -181,7 +166,6 @@ export async function buildSyncPlan({
         runtimeOf,
         warnings,
         skipped,
-        unconvertible,
         desired,
         notices,
         owners,
@@ -191,88 +175,42 @@ export async function buildSyncPlan({
         requestedPlugins,
         kinds,
         selective,
-        cleanShared,
         retiring,
-        restore,
-        sharedCleanupPaths,
       })
     }
     if (kind === 'skill') {
-      const snapshot = await skillRead()
-      const shared = await sharedRead()
-      warnings.push(...snapshot.warnings)
-      const affected = new Map(
-        await Promise.all(
-          snapshot.entries.map(
-            async (e) => [e.path, await consumers(kind, e.path)] as const,
-          ),
-        ),
-      )
-      const allow = components(snapshot.entries, shared, affected)
-      await prepareSharedSkills({
+      section = await planSkillSection({
+        target,
+        targets,
+        targetId,
+        skillRead,
+        sharedRead,
+        consumers,
+        components,
         desired,
-        entries: snapshot.entries,
-        shared,
         ledger,
+        sharedLedger,
         owners,
         preferred,
         plugins,
         sharedPaths,
         skipped,
         warnings,
-      })
-      if (target.usesSharedSkills) {
-        for (const [id, resource] of desired) {
-          sharedLedger.markUsed(id, targetId, owners.get(keyOf(resource)))
-        }
-      }
-      const { pluginSkills, canClean } = await resolveSkillConflictProviders({
-        target,
+        advisoryWarnings,
         provided,
         syncKinds,
+        extraKinds,
         supportsNativePlugin,
         pluginReadIncomplete,
-        selectedKeys: selective ? selectedKeys : undefined,
-        warnings,
-      })
-      section = await planSkills(
-        target,
-        snapshot,
-        desired,
-        createSkillDeletePolicy({
-          target,
-          targets,
-          allow,
-          pluginSkills: canClean ? pluginSkills : null,
-          sharedLedger,
-          affected,
-          cleanShared,
-          sharedCleanupPaths,
-          warnings,
-        }),
-        warnings,
-      )
-      await planPrivateSkillDuplicates({
-        target,
-        snapshot,
-        shared,
-        desired,
-        pluginSkills,
-        affected,
         selective,
-        cleanDuplicates: cleanDuplicates && canClean,
-        section,
-        warnings,
+        selectedKeys,
+        cleanShared,
+        cleanDuplicates,
+        sharedCleanupPaths,
         skillConflicts,
+        centralSkillIds,
+        untracked,
       })
-      advisoryWarnings.push(
-        ...(await sharedSkillWarnings(
-          target,
-          targets,
-          snapshot.entries,
-          desired,
-        )),
-      )
     } else if (kind === 'mcp') {
       const snapshot = await mcpRead()
       warnings.push(...snapshot.warnings)
@@ -287,10 +225,23 @@ export async function buildSyncPlan({
           !matchesBuiltinMcp(entry.resource, builtins, target.id) &&
           allowDelete(entry),
         warnings,
-        restore,
+        undefined,
         owners,
       )
       collectActiveRuntime(desired, section, runtimeOf, activeRuntime)
+      if (!extraKinds.has('mcp')) {
+        untracked.push(
+          ...collectUntrackedMcps({
+            target,
+            entries: snapshot.entries.values(),
+            centralMcpIds,
+            protectedKeys,
+            builtins,
+            builtinPlugins,
+            deletedKeys: retiring,
+          }),
+        )
+      }
     } else if (kind === 'instructions') {
       section = planInstructions(
         target,
@@ -301,33 +252,33 @@ export async function buildSyncPlan({
         retiring.size > 0,
       )
     } else {
+      const deletedPluginIds = new Set(
+        [...retiring].map((key) => key.slice('plugin:'.length).toLowerCase()),
+      )
       const native = await planNativeDelivery({
         target,
         desired,
         selective,
-        deletedPluginIds: new Set(
-          [...retiring].map((key) => key.slice('plugin:'.length).toLowerCase()),
-        ),
+        deletedPluginIds,
         ledger,
         warnings,
         skipped,
         preferred,
         choices,
-        readSkills: async () => [
-          ...(await skillRead()).entries,
-          ...(await sharedRead()),
-        ],
-        readMcp: async () => {
-          const snapshot = await mcpRead()
-          return [
-            ...snapshot.entries.values(),
-            ...snapshot.invalidEntries.map(({ id }) => ({
-              resource: { kind: 'mcp' as const, id, name: id },
-            })),
-          ]
-        },
       })
       const { snapshot } = native
+      for (const entry of snapshot.entries) {
+        if ('managedBy' in entry && entry.managedBy === 'builtin') {
+          builtinPlugins.add(entry.resource.id)
+        }
+      }
+      untracked.push(
+        ...collectUntrackedPlugins({
+          entries: snapshot.entries,
+          centralPluginIds,
+          deletedPluginIds,
+        }),
+      )
       pluginReadIncomplete = snapshot.warnings.length > 0
       section = native.section
       entries = snapshot.entries
@@ -363,6 +314,7 @@ export async function buildSyncPlan({
   }
   return finishSyncPlan({
     home,
+    repositoryRoot,
     targetId,
     target,
     ledger,
@@ -380,6 +332,7 @@ export async function buildSyncPlan({
     operations,
     pluginOperations,
     changes,
+    untracked,
     notices,
     updates,
     skipped,

@@ -139,18 +139,28 @@ it('authoritatively deletes removed plugin skills and updates changed ones via p
   const plan = await apply(scope)
   expect(plan.changes).toEqual(
     expect.arrayContaining([
-      expect.objectContaining({ action: 'delete', key: 'skill:review' }),
-      expect.objectContaining({ action: 'delete', key: 'mcp:demo' }),
       expect.objectContaining({ action: 'add', key: 'skill:next-skill' }),
     ]),
   )
-  await expect(readFile(reviewSkill)).rejects.toHaveProperty('code', 'ENOENT')
   expect(
     await readFile(
       join(home, '.config/opencode/skills/next-skill/SKILL.md'),
       'utf8',
     ),
   ).toContain('v2')
+  // Sync does not implicitly delete removed components; prune cleans them explicitly
+  const prunePlan = await service.run('preview-prune', {
+    targetIds: ['opencode'],
+  })
+  expect(prunePlan.items.map((i) => i.key).sort()).toEqual([
+    'mcp:demo',
+    'skill:review',
+  ])
+  await service.run('apply-prune', {
+    targetIds: ['opencode'],
+    revision: prunePlan.revision,
+  })
+  await expect(readFile(reviewSkill)).rejects.toHaveProperty('code', 'ENOENT')
 })
 
 it('overwrites existing standalone component when unpacking plugin and keeps standalone skill after standalone overwrite', async () => {
@@ -196,6 +206,16 @@ it('keeps reused resources after the final reference is released and removes man
   expect(raw).toContain('main.cjs')
   await service.run('delete-resource', { key: 'plugin:two' })
   await apply({ targetId: 'opencode', kinds: ['plugin'] })
+  // Sync does not implicitly delete unpacked copies; prune cleans extra MCP cleanly
+  const prunePlan = await service.run('preview-prune', {
+    targetIds: ['opencode'],
+    kinds: ['mcp'],
+  })
+  await service.run('apply-prune', {
+    targetIds: ['opencode'],
+    kinds: ['mcp'],
+    revision: prunePlan.revision,
+  })
   raw = await readFile(join(home, '.config/opencode/opencode.json'), 'utf8')
   expect(raw).not.toContain('main.cjs')
   expect(await readFile(original, 'utf8')).toBe(skill('plugin'))
@@ -398,7 +418,7 @@ it.skipIf(process.platform === 'win32')(
   },
 )
 
-it('keeps an untracked native package until selected and restores its original files on removal', async () => {
+it('deterministically overwrites an existing native package and reports untracked after central removal', async () => {
   const path = await file(
     '.cursor/plugins/local/pack/.cursor-plugin/plugin.json',
     '{"name":"pack","description":"original"}',
@@ -406,14 +426,21 @@ it('keeps an untracked native package until selected and restores its original f
   const pack = plugin()
   await service.run('save-resource', { resource: pack })
   const request = { ...scope, targetId: 'cursor' }
-  const kept = await apply(request)
-  expect(kept.choices).toContain('plugin:pack')
-  expect(await readFile(path, 'utf8')).toContain('original')
-  await apply({ ...request, preferComponents: ['plugin:pack'] })
+  const overwritten = await apply(request)
+  expect(overwritten.choices).toBeUndefined()
+  expect(overwritten.changes).toContainEqual(
+    expect.objectContaining({ key: 'plugin:pack', action: 'overwrite' }),
+  )
   expect(await readFile(path, 'utf8')).not.toContain('original')
   await service.run('delete-resource', { key: 'plugin:pack' })
-  await apply({ targetId: 'cursor', kinds: ['plugin'] })
-  expect(await readFile(path, 'utf8')).toContain('original')
+  const afterRemove = await service.run('preview-sync', {
+    targetId: 'cursor',
+    kinds: ['plugin'],
+  })
+  expect(afterRemove.changes).toEqual([])
+  expect(afterRemove.untracked).toContainEqual(
+    expect.objectContaining({ key: 'plugin:pack', reason: 'not-in-store' }),
+  )
 })
 
 it('reports the chosen provider for each conflicting plugin and never writes a broken MCP dependency', async () => {
@@ -609,11 +636,13 @@ it('preserves native manifests, Cursor rules, Pi package extensions, and migrate
   expect(
     agyPreview.warnings.some((w) => w.includes('目标已有无法识别的内容')),
   ).toBe(false)
-  expect(agyPreview.choices).toContain('plugin:ponytail-demo')
+  expect(agyPreview.choices).toBeUndefined()
+  expect(agyPreview.changes).toContainEqual(
+    expect.objectContaining({ key: 'plugin:ponytail-demo', action: 'overwrite' }),
+  )
   await apply({
     ...demoScope,
     targetId: 'antigravity',
-    preferComponents: ['plugin:ponytail-demo'],
   })
   const migratedManifest = JSON.parse(
     await readFile(

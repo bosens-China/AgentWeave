@@ -3,8 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import { readNpmBundle } from '../../central/npm-bundle.js'
-import { startServer } from '../../server.js'
-import { connectSocket, fixture, rpc, writeSkill } from './workflow-fixture.js'
+import { fixture, writeSkill } from './workflow-fixture.js'
 
 test('imports only checked resources', async () => {
   const { home, service } = await fixture()
@@ -84,24 +83,15 @@ test('scans and imports a local plugin larger than 32 MiB', async () => {
   expect(
     Buffer.from(imported[0].files!['large.bin'], 'base64').byteLength,
   ).toBe(33 * 1024 * 1024)
-  const { server, url } = await startServer(service, { port: 0 })
-  const socket = await connectSocket(url)
-  try {
-    const { resourceRevisions } = await service.run('overview', {
-      checkDrift: false,
-    })
-    const response = await rpc(socket, 'save', 'save-resource', {
-      resource: imported[0],
-      replace: true,
-      revision: resourceRevisions['plugin:large'],
-    })
-    expect(response).toMatchObject({ result: { id: 'large' } })
-  } finally {
-    socket.terminate()
-    await new Promise<void>((resolve, reject) =>
-      server.close((error) => (error ? reject(error) : resolve())),
-    )
-  }
+  const { resourceRevisions } = await service.run('overview', {
+    checkDrift: false,
+  })
+  const saved = await service.run('save-resource', {
+    resource: imported[0],
+    replace: true,
+    revision: resourceRevisions['plugin:large'],
+  })
+  expect(saved).toMatchObject({ id: 'large' })
 }, 30000)
 
 test('rebuilds plugin components from edited files and rejects stale saves', async () => {

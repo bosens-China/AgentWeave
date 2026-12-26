@@ -35,7 +35,6 @@ export function collectActiveRuntime(
 export function planSyncComponents({
   local,
   shared,
-  affected,
   kind,
   plugins,
   protectedPlugins,
@@ -46,7 +45,6 @@ export function planSyncComponents({
   runtimeOf,
   warnings,
   skipped,
-  unconvertible,
   desired,
   notices,
   owners,
@@ -56,14 +54,10 @@ export function planSyncComponents({
   requestedPlugins,
   kinds,
   selective,
-  cleanShared,
   retiring,
-  restore,
-  sharedCleanupPaths,
 }: {
   local: Entry[]
   shared: Entry[]
-  affected: Map<string, string[]>
   kind: ResourceKind
   plugins: Resource[]
   protectedPlugins: Set<string>
@@ -74,7 +68,6 @@ export function planSyncComponents({
   runtimeOf: Map<Resource, string>
   warnings: string[]
   skipped: Record<string, string>
-  unconvertible: Set<string>
   desired: Map<string, Resource>
   notices: SyncNotice[]
   owners: Map<string, string[]>
@@ -84,10 +77,7 @@ export function planSyncComponents({
   requestedPlugins: Resource[]
   kinds: ResourceKind[]
   selective: boolean
-  cleanShared: boolean
   retiring: Set<string>
-  restore: Map<string, Record<string, unknown>>
-  sharedCleanupPaths: string[]
 }) {
   const hasExplicitPluginComponent = Boolean(
     componentKeys && [...componentKeys].some((k) => k.startsWith('plugin:')),
@@ -131,12 +121,11 @@ export function planSyncComponents({
           plugin.name + ' / ' + item.name + '：' + errorMessage(error),
         )
         skipped[keyOf(plugin) + '/' + keyOf(item)] = errorMessage(error)
-        unconvertible.add(keyOf(item))
         return []
       }
     }),
   }))
-  const { duplicates, allowUntracked } = planComponents({
+  planComponents({
     kind: kind as 'skill' | 'mcp',
     desired,
     plugins: available,
@@ -155,15 +144,9 @@ export function planSyncComponents({
     plugins,
     includePlugins: kinds.includes('plugin'),
     selective,
-    local,
-    affected,
-    cleanShared,
     desired,
     owners,
     retiring,
-    restore,
-    warnings,
-    sharedCleanupPaths,
   })
   if (kind === 'mcp') {
     const localIds = new Set(local.map((entry) => entry.resource.id))
@@ -177,13 +160,10 @@ export function planSyncComponents({
       }
     }
   }
+  // vNext sync is one-way Add + Overwrite; only allow deletion when explicitly targeted via retiring (--resource).
   return (entry: Entry) => {
     const key = keyOf(entry.resource)
-    if (retiring.has(key)) return true
-    if (unconvertible.has(key) || skipped[key]) return false
-    const record = ledger.records.get(key)
-    if (duplicates.has(entry)) return record?.origin !== 'replaced'
-    return !record && allowUntracked(entry)
+    return retiring.has(key)
   }
 }
 

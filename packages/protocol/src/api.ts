@@ -1,5 +1,10 @@
 import type { ExternalAdapterConfig } from './adapter.js'
-import type { OperationProgressEvent } from './progress.js'
+import type {
+  InspectResult,
+  PrunePlan,
+  PruneRequest,
+  PruneResult,
+} from './inspect-prune.js'
 import type {
   BundlePlan,
   BundleRequest,
@@ -16,6 +21,7 @@ import type {
   Overview,
   Profile,
   Resource,
+  ResourceKind,
   Scan,
   Selection,
   SyncPlan,
@@ -30,6 +36,15 @@ export interface Api {
   overview: { request: { checkDrift?: boolean }; response: Overview }
   'sync-status': { request: object; response: TargetSyncStatus[] }
   scan: { request: { targetIds?: string[]; record?: boolean }; response: Scan }
+  inspect: {
+    request: { targetIds?: string[]; kinds?: ResourceKind[]; all?: boolean }
+    response: InspectResult
+  }
+  'preview-prune': { request: PruneRequest; response: PrunePlan }
+  'apply-prune': {
+    request: PruneRequest & { revision: string }
+    response: PruneResult
+  }
   'list-scan-files': {
     request: { id: string }
     response: { files: string[] }
@@ -253,13 +268,3 @@ export type PluginCleanupResult = {
 }
 
 export type ApiAction = keyof Api
-export type SocketRequest = {
-  id: string
-  action: ApiAction
-  payload: Api[ApiAction]['request']
-}
-export type SocketResponse =
-  | { id: string; result: unknown }
-  | { id: string; error: string }
-  | { id: string; event: 'progress'; progress: OperationProgressEvent }
-  | { event: 'workspace-changed' }

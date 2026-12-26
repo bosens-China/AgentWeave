@@ -2,7 +2,6 @@ import { createService } from './service/index.js'
 import {
   createCliContext,
   help,
-  openBrowser,
   parseCliArgs,
   type CliRun,
 } from './cli-io.js'
@@ -14,6 +13,8 @@ import {
   handleUpdateCommand,
 } from './commands/build.js'
 import { handlePluginCommand } from './commands/cleanup.js'
+import { handleInspectCommand } from './commands/inspect.js'
+import { handlePruneCommand } from './commands/prune.js'
 import { handleRulesCommand } from './commands/rules.js'
 import { handleOverviewCommand } from './commands/status.js'
 import {
@@ -64,19 +65,6 @@ export async function runCli(options: RunCliOptions = {}) {
   if (values.version) return ctx.print((await run('capabilities')).version)
   if (command === 'capabilities')
     return write(JSON.stringify(await run('capabilities'), null, 2))
-  if (command === 'ui' || command === 'serve') {
-    const port = values.port === undefined ? 10107 : Number(values.port)
-    if (!Number.isInteger(port) || port < 0 || port > 65535)
-      throw new Error('端口必须是 0–65535 内的整数。')
-    const { startServer } = await import('./server.js')
-    const { url } = await startServer(service, {
-      port,
-      dev: values.dev === true,
-    })
-    ctx.print(url)
-    if (command === 'ui' && !values['no-open']) openBrowser(url, ctx.print)
-    return
-  }
 
   if (
     command === 'init' ||
@@ -110,6 +98,8 @@ export async function runCli(options: RunCliOptions = {}) {
   if (command === 'plugin') return handlePluginCommand(args, ctx)
   if (command === 'adapter') return handleAdapterCommand(args, ctx)
   if (command === 'profile') return handleProfileCommand(args, ctx)
+  if (command === 'inspect') return handleInspectCommand(args, ctx)
+  if (command === 'prune') return handlePruneCommand(args, ctx)
   if (command === 'sync') return handleSyncCommand(args, ctx)
   if (command === 'distribute') return handleDistributeCommand(ctx)
   if (await handleLocalCommands(command, args, ctx)) return

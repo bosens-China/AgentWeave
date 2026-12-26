@@ -272,6 +272,7 @@ type PluginWarningSource = {
   warning: string
   pluginRoot: string
   builtin?: boolean
+  managedBy?: PluginEntry['managedBy']
 }
 
 export async function readPlugins(
@@ -362,6 +363,7 @@ export async function readPlugins(
           warning,
           pluginRoot: record.path,
           builtin: record.managedBy === 'builtin',
+          ...(record.managedBy && { managedBy: record.managedBy }),
         })
     }
   }

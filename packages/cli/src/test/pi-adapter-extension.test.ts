@@ -138,7 +138,6 @@ it('exposes the unified Pi adapter out of the box with partial-plugin sync along
   expect(updatePlan.changes).toEqual(
     expect.arrayContaining([
       expect.objectContaining({ action: 'overwrite', key: 'plugin:kit' }),
-      expect.objectContaining({ action: 'delete', key: 'mcp:docs' }),
     ]),
   )
   await service.run('apply-sync', { ...piScope, revision: updatePlan.revision })
@@ -156,6 +155,19 @@ it('exposes the unified Pi adapter out of the box with partial-plugin sync along
   await expect(
     readFile(join(settingsAfter.packages[0], 'skills/review/SKILL.md')),
   ).rejects.toHaveProperty('code', 'ENOENT')
+  // Sync does not implicitly delete removed MCP; prune removes extra MCP explicitly
+  const prunePlan = await service.run('preview-prune', {
+    targetIds: ['pi'],
+    kinds: ['mcp'],
+  })
+  expect(prunePlan.items).toContainEqual(
+    expect.objectContaining({ kind: 'mcp', key: 'mcp:docs' }),
+  )
+  await service.run('apply-prune', {
+    targetIds: ['pi'],
+    kinds: ['mcp'],
+    revision: prunePlan.revision,
+  })
   const mcpAfter = JSON.parse(
     await readFile(join(home, '.pi/agent/mcp.json'), 'utf8'),
   )
@@ -213,15 +225,13 @@ async function installedPiKit() {
   }
 }
 
-it('repairs a modified package in place and retains its declaration', async () => {
+it('repairs a modified package in place deterministically and retains its declaration', async () => {
   const { distribute, installed, withSkill, skillText, readPackages } =
     await installedPiKit()
   const file = join(installed, 'skills/review/SKILL.md')
   await writeFile(file, 'edited locally')
-  const protectedPlan = await distribute(withSkill)
-  expect(protectedPlan.choices).toContain('plugin:kit')
-  expect(await readFile(file, 'utf8')).toBe('edited locally')
-  const repair = await distribute(withSkill, ['plugin:kit'])
+  const repair = await distribute(withSkill)
+  expect(repair.choices).toBeUndefined()
   expect(repair.changes).toContainEqual(
     expect.objectContaining({ action: 'overwrite', path: installed }),
   )
