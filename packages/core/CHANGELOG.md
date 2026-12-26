@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/core-v0.7.1...core-v1.0.0) (2026-12-26)
+
+
+### Features
+
+* **core:** 冻结 1.0 外部标准协议基线并加固打包版本与锁文件前向兼容 ([78d5636](https://github.com/bosens-China/AgentWeave/commit/78d5636fa712524bb6698b18513421313c9ef48b))
+
 ## [0.7.1](https://github.com/bosens-China/AgentWeave/compare/core-v0.7.0...core-v0.7.1) (2026-12-25)
 
 

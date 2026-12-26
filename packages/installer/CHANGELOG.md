@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.7.1...install-v1.0.0) (2026-12-26)
+
+
+### Tests
+
+* **install:** 补齐 1.0 协议前向兼容测试并适配官方图标路径 ([4ab4227](https://github.com/bosens-China/AgentWeave/commit/4ab4227f04a1db86a392eafa2102501f8fe25949))
+
 ## [0.7.1](https://github.com/bosens-China/AgentWeave/compare/install-v0.7.0...install-v0.7.1) (2026-12-25)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.10.1...plugin-v1.0.0) (2026-12-26)
+
+
+### Features
+
+* **plugin:** 同步 1.0 AI-First CLI 与 GitHub Action 指南并迁移官方图标 ([3915907](https://github.com/bosens-China/AgentWeave/commit/3915907645a750a016e5f0c51086ede5e05274e3))
+
 ## [0.10.1](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.10.0...plugin-v0.10.1) (2026-12-25)
 
 
