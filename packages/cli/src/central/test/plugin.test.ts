@@ -1,3 +1,4 @@
+import type { Resource } from '@agentweave/protocol'
 import { mkdtemp, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,10 +11,15 @@ import {
 } from '../plugin/plugin.js'
 import { decodeServer } from '../../adapters/mcp/mcp-format.js'
 import {
+  narrowGithubEntries,
   parseGithubUrl,
   resolveGithubRevision,
   selectedEntries,
 } from '../github/github.js'
+import {
+  githubCandidates,
+  githubUpdateCandidates,
+} from '../github/repository-github.js'
 
 function encode(text: unknown) {
   return Buffer.from(
@@ -237,4 +243,155 @@ it('bounds GitHub blob reads by selected bytes and file count before fetching co
     entry(`skill/${i}`, 0),
   ).join('')
   expect(() => selectedEntries(Buffer.from(many), scope)).toThrow('6000')
+})
+
+it('does not emit a stripped Pi portable duplicate when native platform manifests coexist', () => {
+  const files = {
+    'plugin.json': encode({ name: 'ponytail' }),
+    '.codex-plugin/plugin.json': encode({
+      name: 'ponytail',
+      version: '5.4.0',
+      description: 'Full multi-platform plugin',
+      skills: './skills/',
+      hooks: './hooks/claude-codex-hooks.json',
+    }),
+    '.claude-plugin/plugin.json': encode({
+      name: 'ponytail',
+      version: '5.4.0',
+      description: 'Full multi-platform plugin',
+    }),
+    'package.json': encode({
+      name: '@demo/ponytail',
+      version: '5.4.0',
+      files: ['hooks/', 'skills/', 'pi-extension/'],
+      pi: { extensions: ['./pi-extension/index.js'], skills: ['./skills'] },
+    }),
+    'pi-extension/index.js': encode('export default {}'),
+    'hooks/claude-codex-hooks.json': encode('{"hooks":{}}'),
+    'skills/ponytail/SKILL.md': encode(
+      '---\nname: ponytail\ndescription: Lazy senior dev mode\n---\nKeep it small.',
+    ),
+  }
+  const resources = discoverResources(files, {}, 'ponytail')
+  expect(resources.map((r) => [r.kind, r.id, r.format])).toEqual([
+    ['plugin', 'ponytail', 'codex'],
+    ['plugin', 'ponytail', 'claude'],
+  ])
+  expect(resources[0].files).toHaveProperty('pi-extension/index.js')
+  expect(resources[0].files).toHaveProperty('hooks/claude-codex-hooks.json')
+})
+
+it('preserves package.json and Pi extensions when discovering a Pi-only remote package', () => {
+  const files = {
+    'package.json': encode({
+      name: '@team/pi-kit',
+      version: '1.2.0',
+      description: 'Pure Pi extension package',
+      files: ['pi-extension/', 'hooks/', 'skills/', '!pi-extension/test/'],
+      pi: { extensions: ['./pi-extension/index.js'], skills: ['./skills'] },
+    }),
+    'pi-extension/index.js': encode('export default function init() {}'),
+    'pi-extension/test/ext.test.js': encode('ignored test'),
+    'hooks/runtime.js': encode('module.exports = {}'),
+    'skills/helper/SKILL.md': encode(
+      '---\nname: helper\ndescription: Pi helper skill\n---\nHelp.',
+    ),
+    'tests/unrelated.test.js': encode('not included'),
+  }
+  const resources = discoverResources(files, {}, 'pi-kit')
+  expect(resources).toHaveLength(1)
+  expect(resources[0]).toMatchObject({
+    kind: 'plugin',
+    id: 'pi-kit',
+    format: 'portable',
+  })
+  expect(resources[0].files).toHaveProperty('package.json')
+  expect(resources[0].files).toHaveProperty('pi-extension/index.js')
+  expect(resources[0].files).toHaveProperty('hooks/runtime.js')
+  expect(resources[0].files).toHaveProperty('skills/helper/SKILL.md')
+  expect(resources[0].files).not.toHaveProperty('pi-extension/test/ext.test.js')
+  expect(resources[0].files).not.toHaveProperty('tests/unrelated.test.js')
+})
+
+it('narrows full-repo GitHub entries to plugin and skill subtrees on large code repositories', () => {
+  const entries = [
+    { path: '.claude-plugin/marketplace.json', mode: '100644', oid: 'a' },
+    { path: 'plugin/.claude-plugin/plugin.json', mode: '100644', oid: 'b' },
+    { path: 'plugin/.mcp.json', mode: '100644', oid: 'c' },
+    { path: 'graph-ui/package.json', mode: '100644', oid: 'd' },
+    { path: 'internal/cbm/parser.c', mode: '100644', oid: 'e' },
+    { path: 'packages/pi-ext/package.json', mode: '100644', oid: 'f' },
+    { path: 'packages/pi-ext/extensions/index.js', mode: '100644', oid: 'g' },
+  ]
+  const narrowed = narrowGithubEntries(
+    entries,
+    ['internal/cbm/symlink-file'],
+    { directory: '', name: 'codebase-memory-mcp' },
+  )
+  expect(narrowed.entries.map((item) => item.path)).toEqual([
+    'plugin/.claude-plugin/plugin.json',
+    'plugin/.mcp.json',
+    'packages/pi-ext/package.json',
+    'packages/pi-ext/extensions/index.js',
+  ])
+  expect(narrowed.unsupported).toEqual([])
+
+  // Repos with a root plugin manifest keep all entries intact
+  const rootPlugin = [
+    { path: '.codex-plugin/plugin.json', mode: '100644', oid: 'a' },
+    { path: 'scripts/helper.js', mode: '100644', oid: 'b' },
+  ]
+  expect(
+    narrowGithubEntries(rootPlugin, [], { directory: '', name: 'ponytail' })
+      .entries,
+  ).toHaveLength(2)
+})
+
+it('migrates legacy portable GitHub bindings to native format candidates when watchAll is false', () => {
+  const sourceBase = {
+    id: 'src-ponytail',
+    url: 'https://github.com/dietrichgebert/ponytail',
+    revision: 'a'.repeat(40),
+  }
+  const [legacyPortable] = githubCandidates(sourceBase, [
+    {
+      kind: 'plugin',
+      id: 'ponytail',
+      name: 'ponytail',
+      format: 'portable',
+      sourcePath: '',
+      files: {},
+    },
+  ])
+  const foundNative: Resource[] = [
+    {
+      kind: 'plugin',
+      id: 'ponytail',
+      name: 'ponytail',
+      format: 'codex',
+      sourcePath: '',
+      files: { '.codex-plugin/plugin.json': encode({ name: 'ponytail' }) },
+    },
+    {
+      kind: 'plugin',
+      id: 'ponytail',
+      name: 'ponytail',
+      format: 'claude',
+      sourcePath: '',
+      files: { '.claude-plugin/plugin.json': encode({ name: 'ponytail' }) },
+    },
+  ]
+  const { eligible, bindings } = githubUpdateCandidates(
+    {
+      ...sourceBase,
+      bindings: { [legacyPortable.id]: 'plugin:ponytail' },
+      excluded: [],
+      watchAll: false,
+    },
+    foundNative,
+    new Map(),
+  )
+  expect(eligible).toHaveLength(1)
+  expect(eligible[0].resource.format).toBe('codex')
+  expect(bindings.get(eligible[0].id)).toBe('plugin:ponytail')
 })

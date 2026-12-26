@@ -11,7 +11,7 @@ import {
   downloadGithubReleaseTree,
   inspectGithubRelease,
 } from './github-release.js'
-import { selectedScope } from './github-scope.js'
+import { narrowGithubEntries, selectedScope } from './github-scope.js'
 import {
   buildGithubSourceId,
   parseGithubUrl,
@@ -19,7 +19,7 @@ import {
   type GithubSnapshot,
 } from './github-url.js'
 
-export { selectedScope } from './github-scope.js'
+export { narrowGithubEntries, selectedScope } from './github-scope.js'
 export {
   parseGithubUrl,
   resolveGithubRevision,
@@ -38,7 +38,13 @@ function git(
     cwd = tmpdir(),
     input,
     limit = maxBytes,
-  }: { cwd?: string; input?: string; limit?: number } = {},
+    timeoutMs = 30_000,
+  }: {
+    cwd?: string
+    input?: string
+    limit?: number
+    timeoutMs?: number
+  } = {},
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const env = Object.fromEntries(
@@ -74,7 +80,7 @@ function git(
     const timer = setTimeout(() => {
       failure = 'GitHub 请求超时，请稍后重试'
       child.kill()
-    }, 30_000)
+    }, timeoutMs)
     child.stdout.on('data', (chunk) => {
       size += chunk.length
       if (size <= limit) chunks.push(chunk)
@@ -162,9 +168,10 @@ export async function inspectGithub(
   return resolveGithubRevision(source, refs)
 }
 
-export function selectedEntries(
+function parseSelectedEntries(
   tree: Buffer,
   scope: ReturnType<typeof selectedScope>,
+  enforceLimits: boolean,
 ) {
   const prefix = scope.directory ? `${scope.directory}/` : ''
   const entries = []
@@ -190,15 +197,25 @@ export function selectedEntries(
       unsupported.push(path)
       continue
     }
-    const size = Number(bytes)
-    total += size
-    if (total > maxSelectedBytes || entries.length >= maxSelectedFiles)
-      throw new Error(
-        'GitHub 选区超过 256 MiB 或 6000 个文件，请指定更小的目录',
-      )
+    const hasSize = bytes !== undefined && bytes !== '-'
+    const size = hasSize ? Number(bytes) : 0
+    if (enforceLimits) {
+      if (hasSize) total += size
+      if (total > maxSelectedBytes || entries.length >= maxSelectedFiles)
+        throw new Error(
+          'GitHub 选区超过 256 MiB 或 6000 个文件，请指定更小的目录',
+        )
+    }
     entries.push({ path, mode, oid, size })
   }
   return { entries, unsupported }
+}
+
+export function selectedEntries(
+  tree: Buffer,
+  scope: ReturnType<typeof selectedScope>,
+) {
+  return parseSelectedEntries(tree, scope, true)
 }
 
 function extractFiles(
@@ -208,14 +225,27 @@ function extractFiles(
   const files: Record<string, string> = Object.create(null)
   const modes: Record<string, number> = Object.create(null)
   let cursor = 0
-  for (const { path, mode, oid, size } of entries) {
+  let total = 0
+  for (const { path, mode, oid } of entries) {
     const newline = batch.indexOf(10, cursor)
+    if (newline === -1)
+      throw new Error(`GitHub 返回了不完整的资源：${path}`)
+    const header = batch.toString('utf8', cursor, newline)
+    const prefix = `${oid} blob `
+    if (!header.startsWith(prefix))
+      throw new Error(`GitHub 返回了不完整的资源：${path}`)
+    const size = Number.parseInt(header.slice(prefix.length), 10)
     if (
-      newline === -1 ||
-      batch.toString('utf8', cursor, newline) !== `${oid} blob ${size}` ||
+      !Number.isFinite(size) ||
+      size < 0 ||
       batch[newline + size + 1] !== 10
     )
       throw new Error(`GitHub 返回了不完整的资源：${path}`)
+    total += size
+    if (total > maxSelectedBytes)
+      throw new Error(
+        'GitHub 选区超过 256 MiB 或 6000 个文件，请指定更小的目录',
+      )
     files[path] = batch.toString('base64', newline + 1, newline + size + 1)
     if (mode === '100755') modes[path] = 0o755
     cursor = newline + size + 2
@@ -251,18 +281,22 @@ export async function readGithub(
   const directory = await mkdtemp(join(tmpdir(), 'agentweave-github-'))
   try {
     await git(['init', '--bare', '--template='], { cwd: directory })
+    await git(['remote', 'add', '--', 'origin', snapshot.remote], {
+      cwd: directory,
+    })
     await git(
       [
         'fetch',
         '--depth=1',
+        '--filter=blob:none',
         '--no-tags',
         '--no-recurse-submodules',
         '--no-auto-gc',
         '--',
-        snapshot.remote,
+        'origin',
         snapshot.revision,
       ],
-      { cwd: directory },
+      { cwd: directory, timeoutMs: 60_000 },
     )
     const scope = selectedScope(snapshot, externalAdapters)
     const path = scope.exact ?? scope.directory
@@ -271,17 +305,27 @@ export async function readGithub(
         '--literal-pathspecs',
         'ls-tree',
         '--full-tree',
-        '-rlz',
+        '-rz',
         'FETCH_HEAD',
         '--',
         ...(path ? [path] : []),
       ],
       {
         cwd: directory,
-        limit: 8 * 1024 * 1024,
+        limit: 16 * 1024 * 1024,
       },
     )
-    const { entries, unsupported } = selectedEntries(tree, scope)
+    const raw = parseSelectedEntries(tree, scope, false)
+    const { entries, unsupported } = narrowGithubEntries(
+      raw.entries,
+      raw.unsupported,
+      scope,
+      externalAdapters,
+    )
+    if (entries.length > maxSelectedFiles)
+      throw new Error(
+        'GitHub 选区超过 256 MiB 或 6000 个文件，请指定更小的目录',
+      )
     const unsupportedDefinition = unsupported.find((path) =>
       [
         'SKILL.md',
@@ -293,12 +337,33 @@ export async function readGithub(
     )
     if (unsupportedDefinition)
       throw new Error(`GitHub 资源定义无法复制：${unsupportedDefinition}`)
-    const batch = await git(['cat-file', '--batch'], {
-      cwd: directory,
-      input: entries.map(({ oid }) => `${oid}\n`).join(''),
-      limit: maxSelectedBytes + 512 * 1024,
-    })
-    const { files, modes } = extractFiles(batch, entries)
+    let files: Record<string, string> = Object.create(null)
+    let modes: Record<string, number> = Object.create(null)
+    if (entries.length) {
+      const uniqueOids = [...new Set(entries.map(({ oid }) => oid))]
+      await git(
+        [
+          'fetch',
+          '--no-tags',
+          '--no-write-fetch-head',
+          '--no-recurse-submodules',
+          '--no-auto-gc',
+          '--stdin',
+          'origin',
+        ],
+        {
+          cwd: directory,
+          input: `${uniqueOids.join('\n')}\n`,
+          timeoutMs: 60_000,
+        },
+      )
+      const batch = await git(['cat-file', '--batch'], {
+        cwd: directory,
+        input: entries.map(({ oid }) => `${oid}\n`).join(''),
+        limit: maxSelectedBytes + 512 * 1024,
+      })
+      ;({ files, modes } = extractFiles(batch, entries))
+    }
     const warnings: string[] = []
     const resources = discoverResources(
       files,

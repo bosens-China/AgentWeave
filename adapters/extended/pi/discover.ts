@@ -1,8 +1,21 @@
 import {
+  buildPiFileFilter,
+  compilePathMatcher,
+  PI_MANIFEST_PATH_KEYS,
+} from './package-files.js'
+import {
+  decodeJson,
   encodeJson,
   skillNameFromMarkdown,
   type SkillResource,
 } from './shared.js'
+
+const NATIVE_PLUGIN_MANIFESTS = [
+  '.codex-plugin/plugin.json',
+  '.claude-plugin/plugin.json',
+  '.cursor-plugin/plugin.json',
+  '.antigravity-plugin/plugin.json',
+] as const
 
 export function discoverRemotePiPackages({
   files,
@@ -56,8 +69,15 @@ export function discoverRemotePiPackages({
     ) {
       continue
     }
-    const piSection = pkg.pi as Record<string, unknown>
     const scopedFiles = sourcePath ? helpers.subtree(files, sourcePath) : files
+    if (
+      NATIVE_PLUGIN_MANIFESTS.some((manifest) =>
+        Object.hasOwn(scopedFiles, manifest),
+      )
+    ) {
+      continue
+    }
+    const piSection = pkg.pi as Record<string, unknown>
     const scopedModes = sourcePath ? helpers.subtree(modes, sourcePath) : modes
     const id = String(pkg.name || sourcePath.split('/').pop() || 'pi-package')
       .replace(/^@[^/]+\//, '')
@@ -73,8 +93,42 @@ export function discoverRemotePiPackages({
         version: typeof pkg.version === 'string' ? pkg.version : '1.0.0',
         description: typeof pkg.description === 'string' ? pkg.description : id,
       }),
+      'package.json': scopedFiles['package.json'],
     }
     const normalizedModes: Record<string, number> = {}
+    const fileFilter = buildPiFileFilter(
+      scopedFiles['package.json'],
+      'package.json',
+      decodeJson,
+    )
+    if (fileFilter) {
+      for (const [rel, data] of Object.entries(scopedFiles)) {
+        if (rel === 'plugin.json' || rel === 'package.json') continue
+        if (!fileFilter(rel)) continue
+        normalizedFiles[rel] = data
+        if (scopedModes[rel]) normalizedModes[rel] = scopedModes[rel]
+      }
+    } else {
+      const extraMatchers: Array<(path: string) => boolean> = []
+      for (const key of PI_MANIFEST_PATH_KEYS) {
+        if (key === 'skills') continue
+        const entries = piSection[key]
+        if (!Array.isArray(entries)) continue
+        for (const entry of entries) {
+          if (typeof entry !== 'string') continue
+          const matcher = compilePathMatcher(entry)
+          if (matcher) extraMatchers.push(matcher)
+        }
+      }
+      if (extraMatchers.length) {
+        for (const [rel, data] of Object.entries(scopedFiles)) {
+          if (rel === 'plugin.json' || rel === 'package.json') continue
+          if (!extraMatchers.some((match) => match(rel))) continue
+          normalizedFiles[rel] = data
+          if (scopedModes[rel]) normalizedModes[rel] = scopedModes[rel]
+        }
+      }
+    }
     for (const rawDir of skillDirs) {
       if (typeof rawDir !== 'string') continue
       const dir = rawDir.replace(/^\.\//, '').replace(/\/$/, '')
@@ -104,7 +158,10 @@ export function discoverRemotePiPackages({
         }
       }
     }
-    if (!components.length) continue
+    const hasPiAssets = Object.keys(normalizedFiles).some(
+      (rel) => rel !== 'plugin.json' && rel !== 'package.json',
+    )
+    if (!components.length && !hasPiAssets) continue
     found.push({
       kind: 'plugin',
       id,

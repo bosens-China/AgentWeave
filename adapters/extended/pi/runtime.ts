@@ -17,6 +17,21 @@ import {
   type SkillResource,
 } from './shared.js'
 
+function normalizeFsPath(value: string): string {
+  let clean = value
+  if (clean.startsWith('\\\\?\\UNC\\')) {
+    clean = `\\\\${clean.slice(8)}`
+  } else if (clean.startsWith('\\\\?\\')) {
+    clean = clean.slice(4)
+  }
+  const resolved = resolve(clean)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function samePath(a: string, b: string): boolean {
+  return normalizeFsPath(a) === normalizeFsPath(b)
+}
+
 export async function readPlugins({
   target,
   home,
@@ -78,7 +93,7 @@ export async function readPlugins({
       if (!info.isDirectory()) continue
       const tree = await helpers.readTree(pkgPath)
       const hasOwnership =
-        dirname(pkgPath) === managedRoot &&
+        samePath(dirname(pkgPath), managedRoot) &&
         Object.hasOwn(tree.files, OWNERSHIP_FILE)
       const marker = hasOwnership ? decodeJson(tree.files[OWNERSHIP_FILE]) : {}
       const isManaged = hasOwnership && marker.managedBy !== 'installer'
@@ -122,7 +137,6 @@ export async function planPlugins({
   target,
   snapshot,
   desired,
-  selective,
   deletedPluginIds,
   warnings,
   helpers,
@@ -130,7 +144,7 @@ export async function planPlugins({
   target: { root: string }
   snapshot: { entries: PiEntry[]; state: PiSnapshotState }
   desired: Map<string, PluginResource>
-  selective: boolean
+  selective?: boolean
   deletedPluginIds?: Set<string>
   warnings: string[]
   helpers: {
@@ -148,8 +162,17 @@ export async function planPlugins({
   const provided: Array<{ plugin: string; resource: SkillResource }> = []
   const desiredIds = new Set([...desired.keys()].map((id) => id.toLowerCase()))
 
+  const managedRoot = join(target.root, PACKAGE_FOLDER)
+  function isOwnedPackageDir(entry: PiEntry) {
+    return (
+      entry.managed ||
+      (samePath(dirname(entry.path), managedRoot) &&
+        Object.hasOwn(entry.resource.files ?? {}, OWNERSHIP_FILE))
+    )
+  }
+
   function removeOldDir(entry: PiEntry) {
-    if (!entry.managed) return
+    if (!isOwnedPackageDir(entry)) return
     cleanup.set(entry.path, {
       path: entry.path,
       expected: entry.expected,
@@ -228,7 +251,7 @@ export async function planPlugins({
       PACKAGE_FOLDER,
       `${resource.id}-${sig.slice(0, 16)}`,
     )
-    if (current?.path === destPath) {
+    if (current && samePath(current.path, destPath)) {
       operations.push({
         path: destPath,
         expected: current.expected,
@@ -281,11 +304,11 @@ export async function planPlugins({
   const deletedIds = new Set(
     [...(deletedPluginIds ?? [])].map((id) => id.toLowerCase()),
   )
+  // vNext: never implicitly delete untracked Pi packages during sync; only uninstall when explicitly requested in deletedPluginIds.
   for (const current of snapshot.entries) {
     const currentId = current.resource.id.toLowerCase()
     if (desiredIds.has(currentId)) continue
-    if (!current.managed) continue
-    if (selective && !deletedIds.has(currentId)) continue
+    if (!deletedIds.has(currentId)) continue
     uninstall(current)
   }
 

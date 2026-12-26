@@ -263,13 +263,7 @@ export function discoverResources(
                 continue
               if (insideAnyFolder(sourcePath, pluginFolders)) continue
               if (insideAnyFolder(sourcePath, portableDirs)) continue
-              if (
-                [...layer2Dirs].some(
-                  (existing) =>
-                    existing !== sourcePath &&
-                    (existing === '' || sourcePath.startsWith(`${existing}/`)),
-                )
-              ) {
+              if (insideAnyFolder(sourcePath, layer2Dirs)) {
                 continue
               }
               layer2Dirs.add(sourcePath)

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { isAbsolute, join, relative } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { object, validFilePath } from '../files.js'
 
 export const codexBuiltinMarkets = [
@@ -11,6 +11,23 @@ export const isCodexBuiltinMarket = (
   market: string,
 ): market is CodexBuiltinMarket =>
   (codexBuiltinMarkets as readonly string[]).includes(market)
+
+function stripWindowsVerbatimPrefix(filePath: string): string {
+  if (/^\\\\\?\\UNC\\/iu.test(filePath)) {
+    return `\\\\${filePath.slice(8)}`
+  }
+  if (/^\\\\\?\\[A-Za-z]:[\\/]/u.test(filePath)) {
+    return filePath.slice(4)
+  }
+  return filePath
+}
+
+function sameLocalPath(left: string, right: string): boolean {
+  const a = resolve(stripWindowsVerbatimPrefix(left))
+  const b = resolve(stripWindowsVerbatimPrefix(right))
+  if (relative(a, b) === '') return true
+  return process.platform === 'win32' && a.toLowerCase() === b.toLowerCase()
+}
 
 // Codex materializes its bundled/runtime marketplaces under CODEX_HOME or ~/.cache/codex-runtimes.
 // A user marketplace with the same name but a different configured source is a regular marketplace.
@@ -36,9 +53,10 @@ export async function codexBundledPackages(
   if (registration !== undefined) {
     if (!object(registration) || typeof registration.source !== 'string')
       return null
+    const normalizedSource = stripWindowsVerbatimPrefix(registration.source)
     if (
       registration.source_type !== 'local' ||
-      !isAbsolute(registration.source)
+      !isAbsolute(normalizedSource)
     )
       return new Map()
     const trusted = [
@@ -51,8 +69,7 @@ export async function codexBundledPackages(
           trusted.push(join(parent, app, 'Contents/Resources/plugins', market))
       }
     }
-    const source = registration.source
-    const match = trusted.find((path) => relative(source, path) === '')
+    const match = trusted.find((path) => sameLocalPath(normalizedSource, path))
     if (!match) return new Map()
     directory = match
   }

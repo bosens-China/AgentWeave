@@ -137,15 +137,33 @@ export function githubUpdateCandidates(
   }
   const directBindings = new Map<string, string>()
   const legacyMatches = new Map<string, Candidate[]>()
+  const candidateIds = new Set(candidates.map((candidate) => candidate.id))
   const available = candidates.filter((candidate, index) => {
     const legacyId = slots[index]
     if (excluded.has(legacyId)) return false
+    const portableId =
+      candidate.resource.kind === 'plugin' &&
+      candidate.resource.format !== 'portable'
+        ? githubCandidateId(
+            source.id,
+            { ...candidate.resource, format: 'portable' },
+            true,
+          )
+        : undefined
     if (Object.hasOwn(source.bindings, candidate.id)) {
       directBindings.set(candidate.id, source.bindings[candidate.id])
     } else if (Object.hasOwn(source.bindings, legacyId)) {
       const matches = legacyMatches.get(legacyId) ?? []
       matches.push(candidate)
       legacyMatches.set(legacyId, matches)
+    } else if (
+      portableId &&
+      !candidateIds.has(portableId) &&
+      Object.hasOwn(source.bindings, portableId)
+    ) {
+      const matches = legacyMatches.get(portableId) ?? []
+      matches.push(candidate)
+      legacyMatches.set(portableId, matches)
     }
     return true
   })
