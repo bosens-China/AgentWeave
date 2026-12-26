@@ -32,7 +32,7 @@
           "jsonpath": "$.version"
         }
       ],
-      "exclude-paths": ["agentweave", "docs", "examples", "packages/installer"]
+      "exclude-paths": [".agents", "actions", "agentweave", "docs", "examples", "packages/installer"]
     }
   }
 }

@@ -1,0 +1,222 @@
+name: 'AgentWeave Plugin Release'
+description: 'Build, pack, and optionally upload an AgentWeave cross-platform plugin Release archive (agentweave-dist.tar.gz).'
+
+inputs:
+  dir:
+    description: 'Plugin project directory containing agentweave.config.* or agentweave/.'
+    required: false
+    default: '.'
+  core-version:
+    description: '@agentweave/core npm version or dist-tag to execute via npx.'
+    required: false
+    default: 'latest'
+  node-version:
+    description: 'Node.js version to configure for running @agentweave/core.'
+    required: false
+    default: '22'
+  targets:
+    description: 'Optional comma- or whitespace-separated target platform IDs (e.g. "codex,claude,cursor").'
+    required: false
+    default: ''
+  out-dir:
+    description: 'Optional build output directory passed to --out.'
+    required: false
+    default: ''
+  plugin-version:
+    description: 'Optional plugin version override passed to --version (e.g. 1.2.3).'
+    required: false
+    default: ''
+  pack-out:
+    description: 'Optional output path for the Release archive passed to --pack-out.'
+    required: false
+    default: ''
+  update:
+    description: 'Refresh remote imports and update agentweave-lock.json before building ("true" or "false").'
+    required: false
+    default: 'false'
+  upload-release:
+    description: 'Upload the packed archive to a GitHub Release using gh ("true" or "false").'
+    required: false
+    default: 'true'
+  release-tag:
+    description: 'GitHub Release tag to upload to (defaults to the release event tag or pushed tag).'
+    required: false
+    default: ''
+  create-release:
+    description: 'Create the GitHub Release automatically if it does not exist ("true" or "false").'
+    required: false
+    default: 'false'
+  token:
+    description: 'GitHub token used to authenticate gh release commands.'
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  archive-path:
+    description: 'Absolute path to the packed Release archive (agentweave-dist.tar.gz).'
+    value: ${{ steps.build.outputs.archive-path }}
+  out-dir:
+    description: 'Resolved build output directory containing agentweave-build.json.'
+    value: ${{ steps.build.outputs.out-dir }}
+  sha256:
+    description: 'SHA-256 hex digest of the packed Release archive.'
+    value: ${{ steps.build.outputs.sha256 }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+
+    - name: Build and pack AgentWeave plugin
+      id: build
+      shell: bash
+      env:
+        INPUT_DIR: ${{ inputs.dir }}
+        INPUT_CORE_VERSION: ${{ inputs.core-version }}
+        INPUT_TARGETS: ${{ inputs.targets }}
+        INPUT_OUT_DIR: ${{ inputs.out-dir }}
+        INPUT_PLUGIN_VERSION: ${{ inputs.plugin-version }}
+        INPUT_PACK_OUT: ${{ inputs.pack-out }}
+        INPUT_UPDATE: ${{ inputs.update }}
+        INPUT_UPLOAD_RELEASE: ${{ inputs.upload-release }}
+      run: |
+        set -eu
+
+        if [ "$INPUT_UPLOAD_RELEASE" != "true" ] && [ "$INPUT_UPLOAD_RELEASE" != "false" ] && [ -n "$INPUT_UPLOAD_RELEASE" ]; then
+          echo "Error: upload-release must be 'true' or 'false' (got '$INPUT_UPLOAD_RELEASE')." >&2
+          exit 1
+        fi
+        if [ -z "$INPUT_CORE_VERSION" ]; then
+          echo "Error: core-version must not be empty." >&2
+          exit 1
+        fi
+        case "$INPUT_CORE_VERSION" in
+          *[!0-9A-Za-z._^~+-]*)
+            echo "Error: invalid core-version '$INPUT_CORE_VERSION'." >&2
+            exit 1
+            ;;
+        esac
+
+        set -- "--yes" "@agentweave/core@${INPUT_CORE_VERSION}" "build" "$INPUT_DIR" "--pack" "--json"
+
+        if [ -n "$INPUT_OUT_DIR" ]; then
+          set -- "$@" "--out" "$INPUT_OUT_DIR"
+        fi
+        if [ -n "$INPUT_PLUGIN_VERSION" ]; then
+          set -- "$@" "--version" "$INPUT_PLUGIN_VERSION"
+        fi
+        if [ -n "$INPUT_PACK_OUT" ]; then
+          set -- "$@" "--pack-out" "$INPUT_PACK_OUT"
+        fi
+        if [ "$INPUT_UPDATE" = "true" ]; then
+          set -- "$@" "--update"
+        elif [ "$INPUT_UPDATE" != "false" ] && [ -n "$INPUT_UPDATE" ]; then
+          echo "Error: update must be 'true' or 'false' (got '$INPUT_UPDATE')." >&2
+          exit 1
+        fi
+
+        if [ -n "$INPUT_TARGETS" ]; then
+          normalized_targets=$(printf '%s' "$INPUT_TARGETS" | tr ',\t\r\n' '    ')
+          old_ifs=$IFS
+          IFS=' '
+          set -f
+          for target in $normalized_targets; do
+            if [ -n "$target" ]; then
+              set -- "$@" "--target" "$target"
+            fi
+          done
+          set +f
+          IFS=$old_ifs
+        fi
+
+        tmp_json=$(mktemp)
+        trap 'rm -f "$tmp_json"' EXIT
+
+        NPM_CONFIG_UPDATE_NOTIFIER=false NPM_CONFIG_FUND=false NPM_CONFIG_AUDIT=false \
+          npx "$@" > "$tmp_json"
+
+        INPUT_DIR="$INPUT_DIR" node -e '
+          const fs = require("node:fs")
+          const path = require("node:path")
+          const data = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+          if (!data.pack || !data.pack.archivePath) {
+            console.error("Error: build output did not include pack.archivePath.")
+            process.exit(1)
+          }
+          const fromDir = path.resolve(process.cwd(), process.env.INPUT_DIR || ".")
+          const outDir = path.resolve(fromDir, data.outDir || ".")
+          const archivePath = path.resolve(data.pack.archivePath)
+          const sha256 = String(data.pack.sha256 || "")
+          const outFile = process.env.GITHUB_OUTPUT
+          if (outFile) {
+            const writeOutput = (key, val) => {
+              const eof = `AGENTWEAVE_EOF_${process.pid}_${Math.random().toString(16).slice(2)}`
+              fs.appendFileSync(outFile, `${key}<<${eof}\n${val}\n${eof}\n`)
+            }
+            writeOutput("archive-path", archivePath)
+            writeOutput("out-dir", outDir)
+            writeOutput("sha256", sha256)
+          }
+          console.log(`Built plugin ${data.pluginName}${data.pluginVersion ? " v" + data.pluginVersion : ""} -> ${outDir}`)
+          console.log(`Packed archive: ${archivePath} (${data.pack.files} files, ${data.pack.bytes} bytes, sha256:${sha256.slice(0, 12)})`)
+        ' "$tmp_json"
+
+    - name: Upload archive to GitHub Release
+      if: ${{ inputs.upload-release == 'true' }}
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        INPUT_RELEASE_TAG: ${{ inputs.release-tag }}
+        INPUT_CREATE_RELEASE: ${{ inputs.create-release }}
+        EVENT_RELEASE_TAG: ${{ github.event.release.tag_name }}
+        GITHUB_REF_TYPE: ${{ github.ref_type }}
+        GITHUB_REF_NAME: ${{ github.ref_name }}
+        ARCHIVE_PATH: ${{ steps.build.outputs.archive-path }}
+      run: |
+        set -eu
+
+        if [ -z "$GH_TOKEN" ]; then
+          echo "Error: token is required when upload-release is 'true'." >&2
+          exit 1
+        fi
+        if [ -z "$ARCHIVE_PATH" ] || [ ! -f "$ARCHIVE_PATH" ]; then
+          echo "Error: packed archive not found at '$ARCHIVE_PATH'." >&2
+          exit 1
+        fi
+
+        tag="$INPUT_RELEASE_TAG"
+        if [ -z "$tag" ] && [ -n "$EVENT_RELEASE_TAG" ]; then
+          tag="$EVENT_RELEASE_TAG"
+        fi
+        if [ -z "$tag" ] && [ "$GITHUB_REF_TYPE" = "tag" ] && [ -n "$GITHUB_REF_NAME" ]; then
+          tag="$GITHUB_REF_NAME"
+        fi
+        if [ -z "$tag" ]; then
+          echo "Error: unable to determine release tag. Trigger on a release/tag event or pass release-tag." >&2
+          exit 1
+        fi
+        case "$tag" in
+          -*)
+            echo "Error: invalid release-tag '$tag' (must not start with '-')." >&2
+            exit 1
+            ;;
+        esac
+
+        if [ "$INPUT_CREATE_RELEASE" != "true" ] && [ "$INPUT_CREATE_RELEASE" != "false" ] && [ -n "$INPUT_CREATE_RELEASE" ]; then
+          echo "Error: create-release must be 'true' or 'false' (got '$INPUT_CREATE_RELEASE')." >&2
+          exit 1
+        fi
+
+        if ! gh release view --json tagName -- "$tag" >/dev/null 2>&1; then
+          if [ "$INPUT_CREATE_RELEASE" = "true" ]; then
+            gh release create --title "$tag" --generate-notes -- "$tag"
+          else
+            echo "Error: GitHub Release '$tag' does not exist. Create it first or set create-release: 'true'." >&2
+            exit 1
+          fi
+        fi
+
+        gh release upload --clobber -- "$tag" "$ARCHIVE_PATH"

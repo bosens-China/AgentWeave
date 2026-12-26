@@ -158,6 +158,21 @@ jobs:
             fi
             gh release upload "$tag" dist/agentweave-dist.tar.gz --clobber
           done
+      - name: Update floating major tag for GitHub Action
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_PACKAGES: ${{ needs.candidate.outputs.packages }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          majors=$(echo "$RELEASE_PACKAGES" | jq -r '.[].version' | sed -n 's/^\([1-9][0-9]*\)\..*/v\1/p' | sort -u)
+          for major_tag in $majors; do
+            if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${major_tag}" >/dev/null 2>&1; then
+              gh api --method PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${major_tag}" -f "sha=${COMMIT_SHA}" -F force=true >/dev/null
+            else
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" -f "ref=refs/tags/${major_tag}" -f "sha=${COMMIT_SHA}" >/dev/null
+            fi
+            echo "Updated floating action tag ${major_tag} -> ${COMMIT_SHA}"
+          done
       - name: Mark release PR as published
         if: needs.candidate.outputs.pr != ''
         env:
