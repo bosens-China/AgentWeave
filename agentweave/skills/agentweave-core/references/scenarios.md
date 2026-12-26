@@ -296,7 +296,7 @@ export default defineAdapter({
 })
 ```
 
-> 该类平台没有独立插件包概念，通过 `agentweave adapter add ./adapters/opencode.ts` 接入 `@agentweave/cli` 后，即可在 Web 界面或 CLI 中按需分发 Skills、MCP 与全局规则。
+> 该类平台没有独立插件包概念，通过 `agentweave adapter add ./adapters/opencode.ts` 接入 `@agentweave/cli` 后，即可通过 `agentweave sync` 按需分发 Skills、MCP 与全局规则。
 
 ### 4.4 模板 C：自定义编译与声明式安装步骤（`partial`，以 Pi 为例）
 
@@ -396,10 +396,12 @@ export default defineConfig({
     "adapterApi": 1
   },
   "peerDependencies": {
-    "@agentweave/core": "^0.3.0"
+    "@agentweave/core": "^1.0.0"
   }
 }
 ```
+
+> 自 `1.0.0` 起外部标准协议与适配器契约冻结（仅允许向后兼容的增量演进），社区适配器应使用 `"^1.0.0"`（或兼容旧版的 `">=0.7.0 <2.0.0"`），不要继续声明 `"^0.3.0"` 等 `0.x` 范围。
 
 ---
 
@@ -411,9 +413,11 @@ export default defineConfig({
 | **独立分支（如 orphan `dist`）**        | 想保持 `main` 干净且滚动更新最新构建            | `main` 仅存源码；CI 每次强推单提交 `dist` 分支，用户传 `--ref dist`                                          |
 | **GitHub Releases（推荐含二进制仓库）** | 含二进制文件、需要版本回滚、免装 `git` 极速安装 | `main` 零构建产物与零二进制；CI 用 `agentweave-core build --pack` 打出 `agentweave-dist.tar.gz` 上传 Release |
 
-### 5.1 Releases 分发协议与 CI 模板（推荐）
+### 5.1 官方 Composite GitHub Action 发布（推荐）
 
 Release 资产命名约定：默认单包使用 `agentweave-dist.tar.gz`（免 GitHub API 限流直链）；同 Release 含多个插件包时使用 `<name>.agentweave.tar.gz`。
+
+推荐使用官方 Composite GitHub Action（`bosens-China/AgentWeave/actions/release@v1`，定义于 `actions/release/action.yml`），一步完成 Node.js 环境初始化、构建打包与 Release 上传：
 
 ```yaml
 name: Release AgentWeave Bundle
@@ -429,20 +433,35 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: bosens-China/AgentWeave/actions/release@v1
+        id: release
         with:
-          node-version: 24
-      - run: npm ci
-      - run: npx @agentweave/core build . --out dist --pack
+          core-version: '1'
+          create-release: 'true'
       - name: Verify packed archive (dry-run)
-        run: npx @agentweave/install ./agentweave-dist.tar.gz -t cursor,antigravity --dry-run --json
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "${GITHUB_REF_NAME}" ./agentweave-dist.tar.gz \
-            --generate-notes
+        run: npx @agentweave/install "${{ steps.release.outputs.archive-path }}" -t cursor,antigravity --dry-run --json
 ```
+
+**常用输入（`with:`）**：
+
+| 输入 | 默认值 | 说明 |
+| :-- | :-- | :-- |
+| `dir` | `.` | 插件源码项目目录（含 `agentweave.config.*` 或 `agentweave/`） |
+| `core-version` | `latest` | 通过 `npx` 执行的 `@agentweave/core` 版本或 dist-tag（建议锁定 `'1'`） |
+| `node-version` | `22` | `actions/setup-node@v4` 使用的 Node.js 版本 |
+| `targets` | `''` | 可选，逗号或空白分隔的目标平台 ID（自动展开为多个 `--target`） |
+| `out-dir` | `''` | 可选，传给 `--out` 的构建输出目录 |
+| `plugin-version` | `''` | 可选，传给 `--version` 的插件版本覆盖值 |
+| `pack-out` | `''` | 可选，传给 `--pack-out` 的归档输出路径 |
+| `update` | `'false'` | 构建前是否传 `--update` 刷新远程 `imports` |
+| `upload-release` | `'true'` | 是否使用 `gh release upload --clobber` 上传归档 |
+| `release-tag` | `''` | 目标 Release Tag（留空自动回退 `github.event.release.tag_name` 或推送的 Tag） |
+| `create-release` | `'false'` | Release 不存在时是否自动执行 `gh release create --generate-notes` |
+| `token` | `${{ github.token }}` | `gh release` 使用的 `GH_TOKEN` |
+
+**输出（`outputs:`）**：`archive-path`（归档绝对路径）、`out-dir`（构建输出目录）、`sha256`（归档 SHA-256 十六进制摘要）。
+
+如需手动调用 CLI（不复用官方 Action），可直接运行 `npx @agentweave/core build . --out dist --pack` 并通过 `gh release create "${GITHUB_REF_NAME}" ./agentweave-dist.tar.gz --generate-notes` 发布。
 
 ### 5.2 主分支 / 独立分支 CI 校验模板
 
@@ -481,7 +500,7 @@ Windows 更新时若遇到 `EPERM` / `EBUSY`，安装器与管理端会先自动
    - 解决：先执行 `npx @agentweave/core build .`，或安装时传 `--dir <子目录>`。`@agentweave/install` 有意不做源码编译。
 2. **报错「该平台不支持独立插件包安装」/ `method: "unsupported"`**
    - 原因：目标平台 `pluginSupport: 'none'`（无插件包概念）或 `partial` 适配器未提供 `buildInstallPlan`。
-   - 解决：散装平台请用 `@agentweave/cli`（Web/CLI）管理同步；部分插件平台请补齐 `buildInstallPlan` 后重新构建。
+   - 解决：散装平台请用 `@agentweave/cli` 管理同步；部分插件平台请补齐 `buildInstallPlan` 后重新构建。
 3. **报错「构建清单或 installApiVersion 版本高于当前安装器」**
    - 原因：插件由更高版本 `@agentweave/core` 构建，引入了当前安装器尚不支持的步骤或清单版本。
    - 解决：改用最新安装器重试：`npx @agentweave/install@latest ...`。
@@ -569,14 +588,14 @@ export default defineConfig({
 })
 ```
 
-`agentweave/plugin.json`（可选声明协议与构建器版本守门范围）：
+`agentweave/plugin.json`（可选声明协议与构建器版本守门范围；1.0 起外部标准协议仅做向后兼容增量演进，建议使用 `>=1.0.0` 而非 `^0.x`）：
 
 ```json
 {
   "name": "my-unified-kit",
   "version": "2.0.0",
   "protocolVersion": 2,
-  "agentweave": ">=0.4.0",
+  "agentweave": ">=1.0.0",
   "description": "整合多仓库研发规范、Skills 与云服务 MCP 的通用插件"
 }
 ```
