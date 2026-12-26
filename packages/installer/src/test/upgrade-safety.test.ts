@@ -248,6 +248,32 @@ it('handles occupied empty dirs safely, preserves corrupted pending-cleanup.json
   const inspected = await applyPluginCleanup({ home, dryRun: false })
   expect(inspected.warnings?.some((w) => w.includes('损坏'))).toBe(true)
   expect(await readFile(pendingFile, 'utf8')).toBe('{corrupted-json')
+
+  // Future-version pending-cleanup.json must be skipped safely without overwriting
+  const futurePayload = JSON.stringify({
+    version: 2,
+    items: [
+      {
+        targetId: 'cursor',
+        targetName: 'Cursor',
+        pluginName: 'demo',
+        path: join(home, '.cursor/plugins/local/demo-old'),
+        reason: 'pending-record',
+        recordedAt: '2026-01-01T00:00:00.000Z',
+      },
+    ],
+  })
+  await writeFile(pendingFile, futurePayload)
+  const futureInspect = await inspectPluginCleanup({ home })
+  expect(futureInspect.items).toEqual([])
+  expect(
+    futureInspect.warnings?.some(
+      (w) => w.includes('v2') && w.includes('请升级 AgentWeave'),
+    ),
+  ).toBe(true)
+  const futureApplied = await applyPluginCleanup({ home, dryRun: false })
+  expect(futureApplied.cleanedCount).toBe(0)
+  expect(await readFile(pendingFile, 'utf8')).toBe(futurePayload)
 })
 
 it('does not flag active Pi package when Windows path casing differs in settings.json', async () => {

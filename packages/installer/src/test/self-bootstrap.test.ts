@@ -1,5 +1,5 @@
 import { buildPluginProject, packBuildArtifacts } from '@agentweave/core'
-import { cp, mkdir, readFile, stat } from 'node:fs/promises'
+import { cp, readFile, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { runInstallerCli } from '../index.js'
@@ -34,11 +34,6 @@ describe('AgentWeave repo self-bootstrap', () => {
       join(repoCopy, 'agentweave.config.ts'),
     )
     await cp(join(REPO_ROOT, 'LICENSE'), join(repoCopy, 'LICENSE'))
-    await mkdir(join(repoCopy, 'apps/web/public'), { recursive: true })
-    await cp(
-      join(REPO_ROOT, 'apps/web/public/favicon.svg'),
-      join(repoCopy, 'apps/web/public/favicon.svg'),
-    )
 
     const manifest = await buildPluginProject({ from: repoCopy })
     expect(manifest.pluginName).toBe('agentweave')
