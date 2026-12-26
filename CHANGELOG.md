@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.12.1...cli-v1.0.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** 移除 agentweave ui / serve 命令及本地 Web UI，不再保留旧版 sync 冲突拦截与 distribution 账本中的全量 base64 备份机制。
+
+### Features
+
+* **cli:** 移除 Web UI 转为 AI-First CLI，重构 inspect/sync/prune 三原语与轻量账本 ([c362e84](https://github.com/bosens-China/AgentWeave/commit/c362e8442896127be0d99e3065343e0ca06be8c1))
+* **core:** 冻结 1.0 外部标准协议基线并加固打包版本与锁文件前向兼容 ([78d5636](https://github.com/bosens-China/AgentWeave/commit/78d5636fa712524bb6698b18513421313c9ef48b))
+
+
+### Bug Fixes
+
+* **cli:** 修复 Windows 路径规范化、Pi 多清单重复发现与 GitHub 大仓稀疏拉取 ([770c1fa](https://github.com/bosens-China/AgentWeave/commit/770c1fac93304658834d51bc049c24102d040c5e))
+
 ## [0.12.1](https://github.com/bosens-China/AgentWeave/compare/cli-v0.12.0...cli-v0.12.1) (2026-12-25)
 
 
