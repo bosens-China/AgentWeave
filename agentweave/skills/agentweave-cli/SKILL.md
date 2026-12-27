@@ -37,8 +37,8 @@ description: Use the AI-First AgentWeave management CLI (`@agentweave/cli` / `ag
    - 插件：`store/plugins/<id>/`（导入常规内置平台插件时自动无感归一化为标准协议，并将平台专有 MCP 字段保入 `options.<targetId>`；语法合法前提下忽略无意义的 JSON 缩进/键序与换行差异）
    - 差异分发策略：`store/sync-policy.json`（可选，`version: 1`，记录平台黑名单 `targets.<agent>.exclude` 与资源限定平台 `resources.<kind:id>.only`）
    - 外部平台适配器：`adapters/<id>/`（支持纯 TS 与预编译 `.js`/`.mjs` npm 包）
-3. **非交互调用优先 `--json`**：读取、盘点、预览与执行类命令统一加 `--json`，便于准确提取 `items`、`untracked`、`changes`、`skillConflicts`、`issues`、`revision` 等字段。耗时命令在交互终端自动输出实时步骤进度，非 TTY 自动降级为逐行日志，传 `--json` 时全程静默以保证纯 JSON 输出。
-4. **先预览，再写入**：`sync`、`prune`、`rules sync`、`rules clean`、`distribute`、`github sync`、`save --overwrite`、`remove`、`source save` 默认安全预览或要求确认；AI Agent 非交互执行时先预览，确认后再显式传 `--apply --yes` 或 `--yes`。
+3. **非交互调用优先 `--json`**：读取、盘点、预览与执行类命令统一加 `--json`，便于准确提取 `items`、`untracked`、`changes`、`skillConflicts`、`issues`、`revision` 等字段；传入 `--json` 时，所有参数错误、确认拒绝与异常均统一输出结构化 `{ ok: false, error: { code, message, hint? } }` 并返回非零退出码。耗时命令在交互终端自动输出实时步骤进度，非 TTY 自动降级为逐行日志，传 `--json` 时全程静默以保证纯 JSON 输出。
+4. **先预览，再写入**：`sync`、`prune`、`plugin cleanup`、`rules sync`、`rules clean`、`distribute`、`github sync`、`save --overwrite`、`remove`、`source save` 默认安全预览或要求确认；AI Agent 非交互执行时先预览，确认后再显式传 `--apply --yes` 或 `--yes`。
 5. **真实复制与轻量账本**：跨平台分发全程采用真实文件复制（按内容与执行权限跳过未变文件，不使用符号链接）；分发账本（`~/.agentweave/distribution/<target>.json`）仅保留轻量归属元数据，已移除旧版 `backup` 备份恢复机制（历史膨胀账本在读写时自动瘦身）。
 6. **内置保护边界**：`inspect`、`sync`、`prune` 均严格保护平台内置项（`managedBy: 'builtin'`，含 Codex Windows `\\?\` 内置与 `BUILTIN_MCP_RULES`）、Claude 账号同步项（`managedBy: 'account'`）及 `unverified-bundle`。规则检查显示「入口未核验」时，先检查插件链接，禁止作为卸载残留清理。
 7. **平台标识与资源键**：
@@ -54,12 +54,12 @@ description: Use the AI-First AgentWeave management CLI (`@agentweave/cli` / `ag
 ### 1. 只读盘点、状态与元信息（`inspect` / `status` / `targets`）
 
 ```sh
-agentweave inspect [AGENT ...] [--target AGENT ...] [--kind KIND ...] [--all] [--json]
-# 纯只读盘点本机各平台资源、physicalPath 与中央仓库对比状态（status: new | conflict | same）；
-# 默认严格过滤 builtin 与 Claude account 项（filtered 统计被过滤数量）；传 --all 显示全部。
+agentweave inspect [AGENT ...] [--target AGENT ...] [--kind KIND ...] [--all] [--raw] [--json]
+# 纯只读盘点本机各平台资源、physicalPath（含 isSymlink / symlinkTarget / policyExcluded / policyExcludedTargets）与中央仓库对比状态；
+# 默认严格过滤 builtin 与 Claude account 项（filtered 统计被过滤数量），JSON 模式下默认省略 instructions 原文（传 --raw 包含原文）；传 --all 显示全部。
 # JSON 返回：{ workspacePath, targets, items, instructions, issues, warnings, filtered }
 
-agentweave status --json                 # 查看中央仓库、跨平台同步状态与本机变化
+agentweave status [--raw] --json         # 查看中央仓库、跨平台同步状态与本机变化（默认精简资源文件体，传 --raw 包含完整 files）
 agentweave targets --json                # 列出本机已检测到的 Agent 及支持的资源类型
 agentweave targets <AGENT> --json        # 查看指定 Agent 的 MCP 传输方式、共享技能池与全局规则路径
 agentweave capabilities --json           # 查看 CLI 版本、API 版本与能力清单
@@ -107,8 +107,8 @@ agentweave sync --all --target codex --target cursor --apply --yes --json
 #   --clean-duplicates / --clean-duplicates-on <AGENT>  (清理目标私有目录与共享池/插件自带 Skill 同名的重复散装副本)
 
 # 预览或清理已核实的旧插件、临时目录与遗留空目录残留
-agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] --dry-run --json
-agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] --yes --json
+agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] [--dry-run] --json
+agentweave plugin cleanup [--target <AGENT,...>] [--plugin <NAME,...>] --apply --yes --json
 ```
 
 ### 3. 显式冗余清理（`prune`）
@@ -143,7 +143,7 @@ agentweave scan [AGENT ...] [--kind KIND ...] [--all] [--json]
 # 兼容扫描入口：展示 8 位短 ID、冲突原因与异常项；默认隐藏 status=same 与内置项；--all 查看全部
 
 agentweave import <ID...> [--replace <ID> ...] --json
-# ID 支持完整扫描 ID 或唯一 ≥6 位前缀（如 8 位短 ID）；覆盖中央已有冲突项时使用 --replace <ID>
+# ID 支持完整扫描 ID、唯一 ≥6 位前缀（如 8 位短 ID）、KIND:ID 或资源 ID；覆盖中央已有冲突项时使用 --replace <ID>
 ```
 
 查看或就地修复扫描出的本机原文件（如格式损坏的 Skill / MCP 配置）：
@@ -211,8 +211,9 @@ GitHub 来源支持 `owner/repo` 简写、分支/目录 URL 及 GitHub Releases 
 
 ```sh
 agentweave github list --json
-agentweave github preview <URL|owner/repo> [--mode auto|git|release] [--release] [--ref <REF>] [--asset <FILE>] [--sub-path <DIR>] [--all] --json
-agentweave github add <URL|owner/repo> [ID ...] [--mode auto|git|release] [--release] [--ref <REF>] [--asset <FILE>] [--sub-path <DIR>] [--replace <ID> ...] [--revision <REV>] --json
+agentweave github preview <URL|owner/repo> [--mode auto|git|release] [--release] [--ref <REF>] [--asset <FILE>] [--sub-path <DIR>] [--raw] [--all] --json
+agentweave github add <URL|owner/repo> [ID ...] [--mode auto|git|release] [--release] [--ref <REF>] [--asset <FILE>] [--sub-path <DIR>] [--replace <ID> ...] [--revision <REV>] [--yes] --json
+# ID 支持 8 位短前缀、KIND:ID 或资源 ID；无冲突时也可直接传 --yes 全选导入。
 agentweave github check --json
 agentweave github sync <SOURCE_ID> --json
 agentweave github sync <SOURCE_ID> --yes [--replace-shared] --json
@@ -299,9 +300,9 @@ agentweave sync --all plugin --apply --yes --json
 ### 配方 7：预览并清理各平台已核实的旧插件或临时目录残留
 
 ```sh
-agentweave plugin cleanup --dry-run --json
-agentweave plugin cleanup --yes --json
-agentweave plugin cleanup --target antigravity,pi --plugin my-plugin --yes --json
+agentweave plugin cleanup --json
+agentweave plugin cleanup --apply --yes --json
+agentweave plugin cleanup --target antigravity,pi --plugin my-plugin --apply --yes --json
 ```
 
 ### 配方 8：配置差异分发策略（黑名单排除 / 资源限定平台）并清理旧副本
