@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.1.0](https://github.com/bosens-China/AgentWeave/compare/cli-v1.0.0...cli-v1.1.0) (2026-12-27)
+
+
+### Features
+
+* **cli:** 支持基于 sync-policy.json 的差异分发策略与共享技能池自动分流 ([9a3579b](https://github.com/bosens-China/AgentWeave/commit/9a3579b35f8c89f7d179240f8418d85e4f386083))
+
+
+### Bug Fixes
+
+* **cli:** 修复 Codex 空缓存目录清理与同名插件 Release 归档发现 ([27fcc62](https://github.com/bosens-China/AgentWeave/commit/27fcc623fb29d3088c0c8e835d720464fe785835))
+
 ## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/cli-v0.12.1...cli-v1.0.0) (2026-12-26)
 
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.0.0...plugin-v1.1.0) (2026-12-27)
+
+
+### Features
+
+* **plugin:** 同步 agentweave-cli 技能的差异分发策略文档 ([cd050a6](https://github.com/bosens-China/AgentWeave/commit/cd050a63382695c7d34d01b978ee61f1bf11e226))
+
 ## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v0.10.1...plugin-v1.0.0) (2026-12-26)
 
 

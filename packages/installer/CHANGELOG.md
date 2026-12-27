@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.1](https://github.com/bosens-China/AgentWeave/compare/install-v1.0.0...install-v1.0.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **cli:** 修复 Codex 空缓存目录清理与同名插件 Release 归档发现 ([27fcc62](https://github.com/bosens-China/AgentWeave/commit/27fcc623fb29d3088c0c8e835d720464fe785835))
+
 ## [1.0.0](https://github.com/bosens-China/AgentWeave/compare/install-v0.7.1...install-v1.0.0) (2026-12-26)
 
 
