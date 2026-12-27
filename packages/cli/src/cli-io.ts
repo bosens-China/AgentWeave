@@ -68,6 +68,8 @@ export function parseCliArgs(args?: string[]) {
       header: { type: 'string', multiple: true },
       url: { type: 'string' },
       transport: { type: 'string' },
+      remove: { type: 'boolean' },
+      clear: { type: 'boolean' },
     },
   })
 }
@@ -353,8 +355,11 @@ export function createCliContext(
         'not-in-store': '不在中央仓库',
         'plugin-shadowed-skill': '被已安装插件遮蔽',
         'orphaned-rule-block': '孤立插件规则区块',
+        excluded: '受分发策略排除',
       } as const
-      print(`未纳管项（${untracked.length} 项，sync 不隐式删除，可按需导入或执行 agentweave prune）：`)
+      print(
+        `未纳管项（${untracked.length} 项，sync 不隐式删除，可按需导入或执行 agentweave prune）：`,
+      )
       for (const item of untracked) {
         print(
           `  未纳管  ${item.key}  ${reasonLabels[item.reason]}${item.shared ? ' · 共享池' : ''}  ${item.path}`,

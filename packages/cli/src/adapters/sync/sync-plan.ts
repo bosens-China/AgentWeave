@@ -25,7 +25,7 @@ import {
   computeCentralIds,
   filterProtectedResources,
   prepareSelectedResources,
-  selectSyncResources,
+  resolveSyncPolicySelection,
 } from './sync-selection.js'
 import { createSyncReaders } from './sync-readers.js'
 import {
@@ -64,16 +64,45 @@ export async function buildSyncPlan({
   cleanDuplicates = false,
   preferComponents = [],
   builtinMcps,
+  syncPolicy: explicitPolicy,
 }: SyncOptions) {
   home = resolve(home)
   const targets = await resolveTargets({ home, repositoryRoot })
   const target = targetFor(targets, targetId)
   const builtins = builtinMcps ?? (await readCodexBuiltinMcps(home))
   const filtered = filterProtectedResources(resources, builtins, targetId)
-  resources = filtered.resources
+  const allCentralResources = filtered.resources
   const { protectedKeys } = filtered
-  const { selective, selectedKeys, deletedKeys, candidates, requestedPlugins } =
-    selectSyncResources({ target, kinds, resources, mode, keys })
+  const warnings: string[] = []
+  const skipped: Record<string, string> = {}
+  const {
+    excludedPluginIds,
+    excludedMcpIds,
+    excludedSkillIds,
+    splitSkillIds,
+    instructionsAllowed,
+    resources: allowedResources,
+    keys: effectiveKeys,
+    selective,
+    selectedKeys,
+    deletedKeys,
+    candidates,
+    requestedPlugins,
+  } = await resolveSyncPolicySelection({
+    home,
+    repositoryRoot,
+    explicitPolicy,
+    targets,
+    target,
+    allCentralResources,
+    kinds,
+    mode,
+    keys,
+    warnings,
+    skipped,
+  })
+  resources = allowedResources
+  keys = effectiveKeys
   const choices = new Set<string>()
   const preferred = new Set(preferComponents)
   const ledger = await openComponentLedger(home, targetId)
@@ -91,7 +120,6 @@ export async function buildSyncPlan({
   const protectedPlugins = new Set<string>()
   const sharedCleanupPaths: string[] = []
   const changes: SyncChange[] = []
-  const warnings: string[] = []
   const untracked: UntrackedItem[] = []
   const builtinPlugins = new Set<string>()
   const skillConflicts: SkillShadowConflict[] = []
@@ -101,7 +129,6 @@ export async function buildSyncPlan({
   const supportsNativePlugin = Boolean(
     target.plugin || hasRuntimePluginDriver(target.pluginDriver),
   )
-  const skipped: Record<string, string> = {}
   const operations: FileOperation[] = []
   const pluginOperations: PluginOperation[] = []
   const selectedResources = prepareSelectedResources({
@@ -209,6 +236,8 @@ export async function buildSyncPlan({
         sharedCleanupPaths,
         skillConflicts,
         centralSkillIds,
+        excludedSkillIds,
+        splitSkillIds,
         untracked,
       })
     } else if (kind === 'mcp') {
@@ -235,6 +264,7 @@ export async function buildSyncPlan({
             target,
             entries: snapshot.entries.values(),
             centralMcpIds,
+            excludedMcpIds,
             protectedKeys,
             builtins,
             builtinPlugins,
@@ -243,14 +273,30 @@ export async function buildSyncPlan({
         )
       }
     } else if (kind === 'instructions') {
-      section = planInstructions(
-        target,
-        await readInstructions(target),
-        desired,
-        selective,
-        warnings,
-        retiring.size > 0,
-      )
+      const read = await readInstructions(target)
+      if (!instructionsAllowed) {
+        section = { changes: [], operations: [] }
+        for (const entry of read.entries) {
+          if (!entry.managed) continue
+          untracked.push({
+            kind: 'instructions',
+            key: 'instructions:agents',
+            id: 'agents',
+            name: '全局规则 (AGENTS.md)',
+            path: entry.path,
+            reason: 'excluded',
+          })
+        }
+      } else {
+        section = planInstructions(
+          target,
+          read,
+          desired,
+          selective,
+          warnings,
+          retiring.size > 0,
+        )
+      }
     } else {
       const deletedPluginIds = new Set(
         [...retiring].map((key) => key.slice('plugin:'.length).toLowerCase()),
@@ -276,6 +322,7 @@ export async function buildSyncPlan({
         ...collectUntrackedPlugins({
           entries: snapshot.entries,
           centralPluginIds,
+          excludedPluginIds,
           deletedPluginIds,
         }),
       )

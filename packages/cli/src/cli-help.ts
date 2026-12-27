@@ -46,6 +46,11 @@ export const help = `AgentWeave
   agentweave adapter add SOURCE          接入外部平台适配器（npm 包名、本地 TS 文件或目录）
   agentweave adapter remove ID           移除外部平台适配器
   agentweave profile [AGENT [KIND ...]]  查看或设置启动时检查的类型（省略类型则清除）
+  agentweave policy [show] [--json]      查看中央差异分发策略（store/sync-policy.json）
+  agentweave policy exclude AGENT (KIND|KIND:ID ... | --clear) [--remove] [--json]
+                                         配置或移除指定平台的黑名单排除项（支持资源类型或 KIND:ID）
+  agentweave policy only KIND:ID (AGENT ... | --clear) [--json]
+                                         限定某项资源仅分发到指定平台（--clear 恢复全平台默认分发）
   agentweave github list                 列出已添加的 GitHub 来源
   agentweave github preview URL [--mode auto|git|release] [--release] [--ref REF] [--asset FILE] [--sub-path DIR]
                                          预览 GitHub 来源中的可导入资源（支持 owner/repo、分支与 Releases）

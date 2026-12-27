@@ -17,6 +17,7 @@ import type {
   PluginCleanupReason,
   PluginSupport,
   Resource,
+  SyncPolicy,
   SyncRequest,
   SyncNotice,
   SyncChange,
@@ -175,4 +176,5 @@ export type SyncOptions = SyncRequest & {
   baselines?: SyncBaselines
   resources: Resource[]
   builtinMcps?: Resource[]
+  syncPolicy?: SyncPolicy
 }

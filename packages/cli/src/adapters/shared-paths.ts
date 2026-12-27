@@ -4,6 +4,18 @@ import { join, sep } from 'node:path'
 import { actualPath, optional } from './files.js'
 import type { NativeTarget } from './types.js'
 
+export async function isSharedPoolConsumer(
+  target: NativeTarget,
+  sharedRoot: string,
+): Promise<boolean> {
+  if (target.usesSharedSkills) return true
+  if ((await actualPath(target.skills)) === sharedRoot) return true
+  for (const dir of target.sharedSkills) {
+    if ((await actualPath(dir)) === sharedRoot) return true
+  }
+  return false
+}
+
 export function sharedConsumers(targets: NativeTarget[], target: NativeTarget) {
   const paths = new Map<string, Promise<string>>()
   const linkedSkills = new Map<string, Promise<Set<string>>>()

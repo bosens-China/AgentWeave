@@ -1,8 +1,4 @@
-import type {
-  Resource,
-  SyncChange,
-  UntrackedItem,
-} from '@agentweave/protocol'
+import type { Resource, SyncChange, UntrackedItem } from '@agentweave/protocol'
 import { lstat } from 'node:fs/promises'
 import { actualPath, keyOf, optional } from '../files.js'
 import { matchesBuiltinMcp } from '../builtin/codex-builtin-mcp.js'
@@ -28,10 +24,12 @@ async function isSymlinkPath(path: string): Promise<boolean> {
 export function collectUntrackedPlugins({
   entries,
   centralPluginIds,
+  excludedPluginIds = new Set(),
   deletedPluginIds,
 }: {
   entries: Array<Pick<PluginEntry, 'resource' | 'path' | 'managedBy'>>
   centralPluginIds: Set<string>
+  excludedPluginIds?: Set<string>
   deletedPluginIds: Set<string>
 }): UntrackedItem[] {
   const items: UntrackedItem[] = []
@@ -46,7 +44,7 @@ export function collectUntrackedPlugins({
       id,
       name: entry.resource.name,
       path: entry.path,
-      reason: 'not-in-store',
+      reason: excludedPluginIds.has(lower) ? 'excluded' : 'not-in-store',
     })
   }
   return items
@@ -56,6 +54,7 @@ export function collectUntrackedMcps({
   target,
   entries,
   centralMcpIds,
+  excludedMcpIds = new Set(),
   protectedKeys,
   builtins,
   builtinPlugins,
@@ -64,6 +63,7 @@ export function collectUntrackedMcps({
   target: NativeTarget
   entries: Iterable<Pick<ResourceEntry, 'path' | 'resource'>>
   centralMcpIds: Set<string>
+  excludedMcpIds?: Set<string>
   protectedKeys: Set<string>
   builtins: Resource[]
   builtinPlugins: Set<string>
@@ -90,7 +90,7 @@ export function collectUntrackedMcps({
       id,
       name: entry.resource.name,
       path: entry.path,
-      reason: 'not-in-store',
+      reason: excludedMcpIds.has(id) ? 'excluded' : 'not-in-store',
     })
   }
   return items
@@ -100,6 +100,8 @@ export async function collectUntrackedSkills({
   target,
   snapshotEntries,
   centralSkillIds,
+  excludedSkillIds = new Set(),
+  splitSkillIds = new Set(),
   pluginSkills,
   affected,
   plannedDeletePaths,
@@ -107,6 +109,8 @@ export async function collectUntrackedSkills({
   target: NativeTarget
   snapshotEntries: SkillEntry[]
   centralSkillIds: Set<string>
+  excludedSkillIds?: Set<string>
+  splitSkillIds?: Set<string>
   pluginSkills: SkillProvider[]
   affected: Map<string, string[]>
   plannedDeletePaths: Set<string>
@@ -123,11 +127,19 @@ export async function collectUntrackedSkills({
     const resolved = await actualPath(entry.path)
     if (seenPaths.has(resolved)) return
     const idLower = entry.resource.id.toLowerCase()
-    if (!isPrivateShadowDir && centralSkillIds.has(idLower)) return
+    const isSplit = splitSkillIds.has(idLower)
+    if (isPrivateShadowDir) {
+      if (isSplit && centralSkillIds.has(idLower)) return
+    } else if (shared) {
+      if (centralSkillIds.has(idLower) && !isSplit) return
+    } else if (centralSkillIds.has(idLower)) {
+      return
+    }
     seenPaths.add(resolved)
     const shadowed = pluginSkills.find((p) =>
       matchesSkill(entry.resource, p.resource),
     )
+    const isExcluded = excludedSkillIds.has(idLower) || (shared && isSplit)
     const symlinked = await isSymlinkPath(entry.path)
     items.push({
       kind: 'skill',
@@ -135,10 +147,14 @@ export async function collectUntrackedSkills({
       id: entry.resource.id,
       name: entry.resource.name,
       path: entry.path,
-      reason: shadowed ? 'plugin-shadowed-skill' : 'not-in-store',
+      reason: isExcluded
+        ? 'excluded'
+        : shadowed
+          ? 'plugin-shadowed-skill'
+          : 'not-in-store',
       shared,
       ...(symlinked && { isSymlink: true }),
-      ...(shadowed && { shadowedByPlugin: shadowed.plugin }),
+      ...(shadowed && !isExcluded && { shadowedByPlugin: shadowed.plugin }),
     })
   }
 

@@ -1,9 +1,8 @@
-import {
-  removeManagedBlock,
-  type PruneItem,
-  type PruneSkippedItem,
-  type Resource,
-  type ResourceKind,
+import type {
+  PruneItem,
+  PruneSkippedItem,
+  Resource,
+  ResourceKind,
 } from '@agentweave/protocol'
 import { parseCodexAgentOwner } from '@agentweave/protocol/node'
 import { readPluginSource } from '@agentweave/core'
@@ -12,8 +11,6 @@ import { matchBuiltinMcpRule } from '../builtin/builtin-rules.js'
 import { matchesBuiltinMcp } from '../builtin/codex-builtin-mcp.js'
 import { hasRuntimePluginDriver } from '../external/external.js'
 import { fingerprint, keyOf, pathState, readTree } from '../files.js'
-import { inspectTargetInstructions } from '../instructions/inspect.js'
-import { isInstructionFileEmpty } from '../instructions/instructions.js'
 import { planMcp, readMcp } from '../mcp/mcp.js'
 import { readCodexAgentsDir } from '../plugin/codex-agents.js'
 import { packagePayload } from '../plugin/plugin-convert.js'
@@ -22,6 +19,7 @@ import { readPlugins } from '../plugin/plugins.js'
 import type { NativeTarget } from '../types.js'
 import type { SurvivingPluginSkill } from './prune-skills.js'
 import type { PruneAction } from './prune-types.js'
+export { planPruneTargetInstructions } from './prune-instructions.js'
 
 export type FilterMatcher = (
   kind: ResourceKind,
@@ -33,6 +31,7 @@ export async function planPruneTargetPlugins({
   home,
   target,
   centralPluginIds,
+  excludedPluginIds = new Set(),
   matchesFilter,
   items,
   skipped,
@@ -43,6 +42,7 @@ export async function planPruneTargetPlugins({
   home: string
   target: NativeTarget
   centralPluginIds: Set<string>
+  excludedPluginIds?: Set<string>
   matchesFilter: FilterMatcher
   items: PruneItem[]
   skipped: PruneSkippedItem[]
@@ -142,7 +142,7 @@ export async function planPruneTargetPlugins({
       id,
       name: entry.resource.name,
       path: entry.path,
-      reason: 'not-in-store',
+      reason: excludedPluginIds.has(idLower) ? 'excluded' : 'not-in-store',
     }
     items.push(item)
 
@@ -199,6 +199,7 @@ export async function planPruneTargetPlugins({
 export async function planPruneTargetMcps({
   target,
   centralMcps,
+  excludedMcpIds = new Set(),
   centralPlugins,
   builtins,
   builtinPlugins,
@@ -210,6 +211,7 @@ export async function planPruneTargetMcps({
 }: {
   target: NativeTarget
   centralMcps: Set<string>
+  excludedMcpIds?: Set<string>
   centralPlugins: Resource[]
   builtins: Resource[]
   builtinPlugins: Set<string>
@@ -279,7 +281,7 @@ export async function planPruneTargetMcps({
       id,
       name: entry.resource.name,
       path: entry.path,
-      reason: 'not-in-store',
+      reason: excludedMcpIds.has(id) ? 'excluded' : 'not-in-store',
     }
     items.push(item)
     mcpItems.push(item)
@@ -297,82 +299,6 @@ export async function planPruneTargetMcps({
       items: mcpItems,
       target,
       operations: section.operations,
-    })
-  }
-}
-
-export async function planPruneTargetInstructions({
-  home,
-  repositoryRoot,
-  target,
-  prunedPluginIds,
-  matchesFilter,
-  items,
-  actions,
-}: {
-  home: string
-  repositoryRoot?: string
-  target: NativeTarget
-  prunedPluginIds: Set<string>
-  matchesFilter: FilterMatcher
-  items: PruneItem[]
-  actions: PruneAction[]
-}) {
-  if (!target.instructionsPaths?.length) return
-  const { files } = await inspectTargetInstructions({
-    home,
-    repositoryRoot,
-    targetIds: [target.id],
-  })
-  for (const file of files) {
-    const orphanBlocks = file.pluginBlocks.filter(
-      (b) =>
-        b.status === 'orphaned' ||
-        prunedPluginIds.has(b.pluginName.toLowerCase()),
-    )
-    const matchedBlocks = orphanBlocks.filter((b) =>
-      matchesFilter(
-        'instructions',
-        `instructions:${b.blockId}`,
-        `instructions:plugin:${b.pluginName}`,
-      ),
-    )
-    if (!matchedBlocks.length) continue
-    let simulated = file.rawContent
-    for (const b of matchedBlocks) {
-      const res = removeManagedBlock(simulated, b.blockId)
-      if (res.found) simulated = res.text
-    }
-    const willDeleteFile = isInstructionFileEmpty(file.path, simulated)
-    const entries = matchedBlocks.map((b) => {
-      const item: PruneItem = {
-        targetId: target.id,
-        targetName: target.name,
-        kind: 'instructions',
-        key: `instructions:${b.blockId}`,
-        id: b.blockId,
-        name: `${b.pluginName} 规则区块`,
-        path: file.path,
-        reason: 'orphaned-rule-block',
-        blockId: b.blockId,
-        willDeleteFile,
-      }
-      return {
-        item,
-        blockId: b.blockId,
-        ...(b.status !== 'orphaned' && {
-          requiredPluginId: b.pluginName.toLowerCase(),
-        }),
-      }
-    })
-    const fileItems = entries.map((e) => e.item)
-    items.push(...fileItems)
-    actions.push({
-      kind: 'instruction-blocks',
-      items: fileItems,
-      target,
-      path: file.path,
-      entries,
     })
   }
 }

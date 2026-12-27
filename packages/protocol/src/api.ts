@@ -4,6 +4,8 @@ import type {
   PrunePlan,
   PruneRequest,
   PruneResult,
+  SyncPolicy,
+  SyncPolicyUpdateRequest,
 } from './inspect-prune.js'
 import type {
   BundlePlan,
@@ -191,6 +193,14 @@ export interface Api {
   'apply-plugin-cleanup': {
     request: { targetIds?: string[]; plugins?: string[]; dryRun?: boolean }
     response: PluginCleanupResult
+  }
+  'get-sync-policy': {
+    request: object
+    response: SyncPolicy
+  }
+  'update-sync-policy': {
+    request: SyncPolicyUpdateRequest
+    response: SyncPolicy
   }
 }
 

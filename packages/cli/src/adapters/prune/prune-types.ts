@@ -1,4 +1,9 @@
-import type { PruneItem, PrunePlan, PruneRequest } from '@agentweave/protocol'
+import type {
+  PruneItem,
+  PrunePlan,
+  PruneRequest,
+  SyncPolicy,
+} from '@agentweave/protocol'
 import type { FileOperation, NativeTarget, PluginOperation } from '../types.js'
 
 export type PruneAction =
@@ -55,4 +60,5 @@ export type PruneOptions = PruneRequest & {
   home?: string
   repositoryRoot?: string
   resources: import('@agentweave/protocol').Resource[]
+  syncPolicy?: SyncPolicy
 }

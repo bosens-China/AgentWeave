@@ -1,4 +1,8 @@
-import type { Api, ApiAction } from '@agentweave/protocol'
+import type {
+  Api,
+  ApiAction,
+  SyncPolicyUpdateRequest,
+} from '@agentweave/protocol'
 import {
   applyPluginCleanup,
   inspectPluginCleanup,
@@ -6,6 +10,11 @@ import {
 import { errorMessage } from '../errors.js'
 import { applySync, previewSync } from '../adapters/index.js'
 import type { createRepository } from '../central/index.js'
+import {
+  applySyncPolicyUpdate,
+  readSyncPolicy,
+  writeSyncPolicy,
+} from '../central/sync-policy.js'
 import { buildBundlePlan, parseSyncArgs, updateSyncBindings } from './bundle.js'
 import {
   recordBaselines,
@@ -27,6 +36,8 @@ type SyncActionName =
   | 'apply-bundle'
   | 'inspect-plugin-cleanup'
   | 'apply-plugin-cleanup'
+  | 'get-sync-policy'
+  | 'update-sync-policy'
 
 export function createSyncActions({
   home,
@@ -198,6 +209,16 @@ export function createSyncActions({
       })
       return result
     },
+    'get-sync-policy': () => readSyncPolicy(repositoryRoot),
+    'update-sync-policy': (body) =>
+      mutate(async () => {
+        const current = await readSyncPolicy(repositoryRoot)
+        const next = applySyncPolicyUpdate(
+          current,
+          body as unknown as SyncPolicyUpdateRequest,
+        )
+        return writeSyncPolicy(repositoryRoot, next)
+      }),
   } satisfies {
     [A in Extract<ApiAction, SyncActionName>]: (
       body: Record<string, unknown>,

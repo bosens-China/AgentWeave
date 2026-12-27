@@ -5,7 +5,7 @@ import type {
 } from '@agentweave/protocol'
 import { keyOf } from '../../files.js'
 import type { sharedConsumers } from '../../shared-paths.js'
-import { planSkills, sharedSkillWarnings } from '../../skills.js'
+import { planSkills, readSkills, sharedSkillWarnings } from '../../skills.js'
 import type { NativeTarget, SectionPlan } from '../../types.js'
 import type { Entry, openComponentLedger } from '../ledger/component-ledger.js'
 import type { SharedSkillsLedger } from '../ledger/shared-skills-ledger.js'
@@ -50,6 +50,8 @@ export async function planSkillSection({
   sharedCleanupPaths,
   skillConflicts,
   centralSkillIds,
+  excludedSkillIds = new Set(),
+  splitSkillIds = new Set(),
   untracked,
 }: {
   target: NativeTarget
@@ -81,6 +83,8 @@ export async function planSkillSection({
   sharedCleanupPaths: string[]
   skillConflicts: SkillShadowConflict[]
   centralSkillIds: Set<string>
+  excludedSkillIds?: Set<string>
+  splitSkillIds?: Set<string>
   untracked: UntrackedItem[]
 }): Promise<SectionPlan> {
   const snapshot = await skillRead()
@@ -94,8 +98,23 @@ export async function planSkillSection({
     ),
   )
   const allow = components(snapshot.entries, shared)
+  const sharedDesired = new Map<string, Resource>()
+  const privateDesired = new Map<string, Resource>()
+  for (const [id, resource] of desired) {
+    if (target.usesSharedSkills && splitSkillIds.has(id.toLowerCase())) {
+      if (target.privateSkills) {
+        privateDesired.set(id, resource)
+      } else {
+        const reason = `${target.name} 未声明私有技能目录，无法将受策略分流的 Skill「${resource.name}」移出共享池，已跳过`
+        warnings.push(reason)
+        skipped[keyOf(resource)] = reason
+      }
+    } else {
+      sharedDesired.set(id, resource)
+    }
+  }
   await prepareSharedSkills({
-    desired,
+    desired: sharedDesired,
     entries: snapshot.entries,
     shared,
     ledger,
@@ -107,7 +126,7 @@ export async function planSkillSection({
     warnings,
   })
   if (target.usesSharedSkills) {
-    for (const [id, resource] of desired) {
+    for (const [id, resource] of sharedDesired) {
       sharedLedger.markUsed(id, targetId, owners.get(keyOf(resource)))
     }
   }
@@ -123,7 +142,7 @@ export async function planSkillSection({
   const section = await planSkills(
     target,
     snapshot,
-    desired,
+    sharedDesired,
     createSkillDeletePolicy({
       target,
       targets,
@@ -137,11 +156,42 @@ export async function planSkillSection({
     }),
     warnings,
   )
+  if (privateDesired.size && target.privateSkills) {
+    const privateTarget: NativeTarget = {
+      ...target,
+      skills: target.privateSkills,
+      usesSharedSkills: false,
+    }
+    const privateSnapshot = await readSkills(
+      target.privateSkills,
+      privateTarget,
+    )
+    warnings.push(...privateSnapshot.warnings)
+    const privateSection = await planSkills(
+      privateTarget,
+      privateSnapshot,
+      privateDesired,
+      () => false,
+      warnings,
+    )
+    section.changes.push(...privateSection.changes)
+    section.operations.push(...privateSection.operations)
+    if (privateSection.aligned?.length) {
+      section.aligned = [...(section.aligned ?? []), ...privateSection.aligned]
+    }
+    if (privateSection.skipped) {
+      section.skipped = {
+        ...(section.skipped ?? {}),
+        ...privateSection.skipped,
+      }
+    }
+  }
   await planPrivateSkillDuplicates({
     target,
     snapshot,
     shared,
-    desired,
+    desired: sharedDesired,
+    splitSkillIds,
     pluginSkills,
     affected,
     selective,
@@ -151,7 +201,12 @@ export async function planSkillSection({
     skillConflicts,
   })
   advisoryWarnings.push(
-    ...(await sharedSkillWarnings(target, targets, snapshot.entries, desired)),
+    ...(await sharedSkillWarnings(
+      target,
+      targets,
+      snapshot.entries,
+      sharedDesired,
+    )),
   )
   if (!extraKinds.has('skill')) {
     const plannedDeletes = new Set(
@@ -162,6 +217,8 @@ export async function planSkillSection({
         target,
         snapshotEntries: snapshot.entries,
         centralSkillIds,
+        excludedSkillIds,
+        splitSkillIds,
         pluginSkills,
         affected,
         plannedDeletePaths: plannedDeletes,

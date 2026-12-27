@@ -118,6 +118,7 @@ export async function planPrivateSkillDuplicates({
   snapshot,
   shared = [],
   desired,
+  splitSkillIds = new Set(),
   pluginSkills,
   affected = new Map(),
   selective,
@@ -130,6 +131,7 @@ export async function planPrivateSkillDuplicates({
   snapshot: Awaited<ReturnType<typeof readSkills>>
   shared?: SkillEntry[]
   desired: Map<string, Resource>
+  splitSkillIds?: ReadonlySet<string>
   pluginSkills: SkillProvider[]
   affected?: Map<string, string[]>
   selective: boolean
@@ -200,12 +202,17 @@ export async function planPrivateSkillDuplicates({
         sharedLocations.add(await actualPath(entry.path))
     }
     for (const dup of privateSnapshot.entries) {
+      const dupLower = dup.resource.id.toLowerCase()
       const sharedPath = join(target.skills, dup.resource.id)
       const privatePath = await actualPath(dup.path)
       const sameAsShared =
         sharedLocations.has(privatePath) ||
         privatePath === (await actualPath(sharedPath))
-      if (sharedSkillIds.has(dup.resource.id.toLowerCase()) && !sameAsShared) {
+      if (
+        !splitSkillIds.has(dupLower) &&
+        sharedSkillIds.has(dupLower) &&
+        !sameAsShared
+      ) {
         if (cleanDuplicates) {
           scheduleSkillDelete(dup, section, scheduledDeletePaths)
         } else {
@@ -215,7 +222,7 @@ export async function planPrivateSkillDuplicates({
         }
       }
       if (!sameAsShared) {
-        await recordPluginConflicts(dup, true)
+        await recordPluginConflicts(dup, !splitSkillIds.has(dupLower))
       }
     }
   }

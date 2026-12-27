@@ -27,6 +27,8 @@ export async function planPruneTargetSkills({
   sharedRoot,
   expectedSkills,
   centralSkills,
+  excludedSkillIds = new Set(),
+  splitSkillIds = new Set(),
   survivingPluginSkills,
   matchesFilter,
   items,
@@ -37,6 +39,8 @@ export async function planPruneTargetSkills({
   sharedRoot: string
   expectedSkills: Set<string>
   centralSkills: Set<string>
+  excludedSkillIds?: Set<string>
+  splitSkillIds?: Set<string>
   survivingPluginSkills: SurvivingPluginSkill[]
   matchesFilter: (kind: 'skill', key: string) => boolean
   items: PruneItem[]
@@ -75,10 +79,17 @@ export async function planPruneTargetSkills({
     )
     const isExpected = expectedSkills.has(idLower)
     const isCentral = centralSkills.has(idLower)
+    const isExcluded = excludedSkillIds.has(idLower)
+    const isSplit = splitSkillIds.has(idLower)
 
-    let reason: PruneItem['reason'] | null = null
+    let reason: PruneItem['reason'] | null
     if (target.usesSharedSkills) {
-      if (shadowed && !isCentral) {
+      if (isExcluded) {
+        reason = 'excluded'
+      } else if (isSplit && isCentral) {
+        // Split skill intentionally lives in this allowed target's private dir.
+        reason = null
+      } else if (shadowed && !isCentral) {
         reason = 'plugin-shadowed-skill'
       } else if (!isCentral || sharedIds.has(idLower)) {
         reason = shadowed ? 'plugin-shadowed-skill' : 'not-in-store'
@@ -90,7 +101,11 @@ export async function planPruneTargetSkills({
     } else {
       if (shadowed && !isCentral) {
         reason = 'plugin-shadowed-skill'
-      } else if (!isExpected) {
+      } else if (isExpected) {
+        reason = null
+      } else if (isExcluded) {
+        reason = 'excluded'
+      } else {
         reason = 'not-in-store'
       }
     }
@@ -119,6 +134,7 @@ export async function planPruneSharedSkills({
   selectedSharedConsumers,
   allowSharedPoolPrune,
   centralSkills,
+  excludedSharedSkillIds = new Set(),
   allSurvivingPluginSkills,
   matchesFilter,
   items,
@@ -130,6 +146,7 @@ export async function planPruneSharedSkills({
   selectedSharedConsumers: NativeTarget[]
   allowSharedPoolPrune: boolean
   centralSkills: Set<string>
+  excludedSharedSkillIds?: Set<string>
   allSurvivingPluginSkills: SurvivingPluginSkill[]
   matchesFilter: (kind: 'skill', key: string) => boolean
   items: PruneItem[]
@@ -166,6 +183,7 @@ export async function planPruneSharedSkills({
       })
       continue
     }
+    const isExcluded = excludedSharedSkillIds.has(idLower)
     const isSymlink = await isSymlinkPath(entry.path)
     const item: PruneItem = {
       targetId: singleTarget?.id ?? 'shared',
@@ -175,7 +193,11 @@ export async function planPruneSharedSkills({
       id: entry.resource.id,
       name: entry.resource.name,
       path: entry.path,
-      reason: shadowed ? 'plugin-shadowed-skill' : 'not-in-store',
+      reason: isExcluded
+        ? 'excluded'
+        : shadowed
+          ? 'plugin-shadowed-skill'
+          : 'not-in-store',
       shared: true,
       ...(isSymlink && { isSymlink: true }),
     }

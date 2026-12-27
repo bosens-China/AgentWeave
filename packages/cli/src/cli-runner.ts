@@ -1,10 +1,5 @@
 import { createService } from './service/index.js'
-import {
-  createCliContext,
-  help,
-  parseCliArgs,
-  type CliRun,
-} from './cli-io.js'
+import { createCliContext, help, parseCliArgs, type CliRun } from './cli-io.js'
 import { createCliProgressRenderer } from './cli-progress.js'
 import { handleAdapterCommand } from './commands/adapters.js'
 import {
@@ -14,6 +9,7 @@ import {
 } from './commands/build.js'
 import { handlePluginCommand } from './commands/cleanup.js'
 import { handleInspectCommand } from './commands/inspect.js'
+import { handlePolicyCommand } from './commands/policy.js'
 import { handlePruneCommand } from './commands/prune.js'
 import { handleRulesCommand } from './commands/rules.js'
 import { handleOverviewCommand } from './commands/status.js'
@@ -98,6 +94,7 @@ export async function runCli(options: RunCliOptions = {}) {
   if (command === 'plugin') return handlePluginCommand(args, ctx)
   if (command === 'adapter') return handleAdapterCommand(args, ctx)
   if (command === 'profile') return handleProfileCommand(args, ctx)
+  if (command === 'policy') return handlePolicyCommand(args, ctx)
   if (command === 'inspect') return handleInspectCommand(args, ctx)
   if (command === 'prune') return handlePruneCommand(args, ctx)
   if (command === 'sync') return handleSyncCommand(args, ctx)

@@ -15,7 +15,11 @@ export type UntrackedItem = {
   id: string
   name: string
   path: string
-  reason: 'not-in-store' | 'plugin-shadowed-skill' | 'orphaned-rule-block'
+  reason:
+    | 'not-in-store'
+    | 'plugin-shadowed-skill'
+    | 'orphaned-rule-block'
+    | 'excluded'
   shared?: boolean
   isSymlink?: boolean
   shadowedByPlugin?: string
@@ -74,7 +78,11 @@ export type PruneItem = {
   id: string
   name: string
   path: string
-  reason: 'not-in-store' | 'plugin-shadowed-skill' | 'orphaned-rule-block'
+  reason:
+    | 'not-in-store'
+    | 'plugin-shadowed-skill'
+    | 'orphaned-rule-block'
+    | 'excluded'
   shared?: boolean
   isSymlink?: boolean
   willDeleteFile?: boolean
@@ -115,3 +123,37 @@ export type PruneResult = {
   skipped: PruneSkippedItem[]
   warnings: string[]
 }
+
+export type SyncPolicyTargetRule = {
+  exclude?: string[]
+}
+
+export type SyncPolicyResourceRule = {
+  only?: string[]
+}
+
+export type SyncPolicy = {
+  version: 1
+  targets: Record<string, SyncPolicyTargetRule>
+  resources: Record<string, SyncPolicyResourceRule>
+}
+
+export type SyncPolicyUpdateRequest =
+  | {
+      action: 'exclude-add' | 'exclude-remove'
+      targetId: string
+      entries: string[]
+    }
+  | {
+      action: 'exclude-clear'
+      targetId: string
+    }
+  | {
+      action: 'only-set'
+      resourceKey: string
+      targets: string[]
+    }
+  | {
+      action: 'only-clear'
+      resourceKey: string
+    }

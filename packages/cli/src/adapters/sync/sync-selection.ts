@@ -1,6 +1,20 @@
-import type { Resource, ResourceKind, SyncMode } from '@agentweave/protocol'
-import { keyOf, object, validResourceId } from '../files.js'
+import type {
+  Resource,
+  ResourceKind,
+  SyncMode,
+  SyncPolicy,
+} from '@agentweave/protocol'
+import {
+  EMPTY_SYNC_POLICY,
+  evaluateTargetPolicy,
+  isResourceAllowedForTarget,
+  readSyncPolicy,
+} from '../../central/sync-policy.js'
+import { join } from 'node:path'
+import { actualPath, keyOf, object, validResourceId } from '../files.js'
 import { matchesBuiltinMcp } from '../builtin/codex-builtin-mcp.js'
+import { isSharedPoolConsumer } from '../shared-paths.js'
+import { UNIVERSAL_SKILLS_REL } from '../targets.js'
 import type { NativeTarget } from '../types.js'
 
 const VALID_RESOURCE_KINDS = new Set<ResourceKind>([
@@ -19,6 +33,123 @@ function parseTopLevelResourceKey(
   const kind = key.slice(0, idx) as ResourceKind
   if (!VALID_RESOURCE_KINDS.has(kind)) return null
   return { kind, id: key.slice(idx + 1) }
+}
+
+export async function resolveSyncPolicySelection({
+  home,
+  repositoryRoot,
+  explicitPolicy,
+  targets,
+  target,
+  allCentralResources,
+  kinds,
+  mode,
+  keys,
+  warnings,
+  skipped,
+}: {
+  home: string
+  repositoryRoot?: string
+  explicitPolicy?: SyncPolicy
+  targets: NativeTarget[]
+  target: NativeTarget
+  allCentralResources: Resource[]
+  kinds: ResourceKind[]
+  mode: SyncMode
+  keys?: string[]
+  warnings: string[]
+  skipped: Record<string, string>
+}) {
+  const syncPolicy =
+    explicitPolicy ??
+    (repositoryRoot ? await readSyncPolicy(repositoryRoot) : EMPTY_SYNC_POLICY)
+  const sharedRoot = await actualPath(join(home, UNIVERSAL_SKILLS_REL))
+  const sharedConsumerIds: string[] = []
+  for (const t of targets) {
+    if (t.detected && (await isSharedPoolConsumer(t, sharedRoot))) {
+      sharedConsumerIds.push(t.id)
+    }
+  }
+  const evaluated = evaluateTargetPolicy({
+    policy: syncPolicy,
+    targetId: target.id,
+    resources: allCentralResources,
+    sharedConsumerIds,
+    unpackPluginMcps: !target.plugin,
+  })
+  const selected = applySyncPolicyToSelection({
+    allCentralResources,
+    syncPolicy,
+    target,
+    kinds,
+    mode,
+    keys,
+    warnings,
+    skipped,
+  })
+  return { ...evaluated, ...selected }
+}
+
+export function applySyncPolicyToSelection({
+  allCentralResources,
+  syncPolicy,
+  target,
+  kinds,
+  mode,
+  keys,
+  warnings,
+  skipped,
+}: {
+  allCentralResources: Resource[]
+  syncPolicy: SyncPolicy
+  target: NativeTarget
+  kinds: ResourceKind[]
+  mode: SyncMode
+  keys?: string[]
+  warnings: string[]
+  skipped: Record<string, string>
+}) {
+  const resources = allCentralResources.filter((r) =>
+    isResourceAllowedForTarget(syncPolicy, target.id, r),
+  )
+  let effectiveKeys = keys
+  if (mode === 'selected' && keys?.length) {
+    const excludedSet = new Set(
+      allCentralResources
+        .filter((r) => !isResourceAllowedForTarget(syncPolicy, target.id, r))
+        .map((r) => keyOf(r)),
+    )
+    effectiveKeys = keys.filter((key) => {
+      const parentKey = key.includes('/') ? key.slice(0, key.indexOf('/')) : ''
+      if (
+        !excludedSet.has(key) &&
+        (!parentKey || !excludedSet.has(parentKey))
+      ) {
+        return true
+      }
+      const reason = `${key} 受分发策略限制，跳过分发到 ${target.name}`
+      warnings.push(reason)
+      skipped[key] = reason
+      return false
+    })
+  }
+  const selection =
+    mode === 'selected' && (!effectiveKeys || !effectiveKeys.length)
+      ? {
+          selective: true,
+          selectedKeys: new Set<string>(),
+          deletedKeys: new Set<string>(),
+          candidates: new Map<string, Resource>(),
+          requestedPlugins: [] as Resource[],
+        }
+      : selectSyncResources({
+          target,
+          kinds,
+          resources,
+          mode,
+          keys: effectiveKeys,
+        })
+  return { resources, keys: effectiveKeys, ...selection }
 }
 
 export function selectSyncResources({
@@ -179,9 +310,7 @@ export function computeCentralIds(
 ) {
   const centralPluginIds = new Set(plugins.map((p) => p.id.toLowerCase()))
   const centralSkillIds = new Set(
-    resources
-      .filter((r) => r.kind === 'skill')
-      .map((r) => r.id.toLowerCase()),
+    resources.filter((r) => r.kind === 'skill').map((r) => r.id.toLowerCase()),
   )
   const centralMcpIds = new Set(
     resources.filter((r) => r.kind === 'mcp').map((r) => r.id),

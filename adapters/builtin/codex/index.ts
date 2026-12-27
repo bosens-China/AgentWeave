@@ -37,6 +37,7 @@ export const codexAdapter = definePlatformAdapter({
     root: '~/.codex',
     skills: '~/.agents/skills',
     usesSharedSkills: true,
+    privateSkills: '~/.codex/skills',
     instructions: ['~/.codex/AGENTS.override.md', '~/.codex/AGENTS.md'],
     mcp: {
       path: '~/.codex/config.toml',
@@ -53,6 +54,7 @@ export const codexAdapter = definePlatformAdapter({
       root,
       skills: join(resolvedHome, '.agents/skills'),
       usesSharedSkills: true,
+      privateSkills: join(root, 'skills'),
       instructions: [join(root, 'AGENTS.override.md'), join(root, 'AGENTS.md')],
       mcp: {
         path: join(root, 'config.toml'),

@@ -12,6 +12,7 @@ const REASON_LABELS: Record<PruneItem['reason'], string> = {
   'not-in-store': '不在中央仓库',
   'plugin-shadowed-skill': '被已安装插件遮蔽',
   'orphaned-rule-block': '孤立插件规则区块',
+  excluded: '受分发策略排除',
 }
 
 function parseKinds(raw?: string[]): ResourceKind[] | undefined {
@@ -47,11 +48,10 @@ function formatPruneItem(item: PruneItem): string {
 export async function handlePruneCommand(args: string[], ctx: CliContext) {
   const { values, run, print, confirm } = ctx
   const kinds = parseKinds(values.kind)
-  const keys = values.resource?.length ? [...new Set(values.resource)] : undefined
-  const rawTargets = [
-    ...(values.target ?? []),
-    ...args,
-  ].filter(Boolean)
+  const keys = values.resource?.length
+    ? [...new Set(values.resource)]
+    : undefined
+  const rawTargets = [...(values.target ?? []), ...args].filter(Boolean)
   const targetIds = rawTargets.length ? [...new Set(rawTargets)] : undefined
   const allTargets = !targetIds?.length
 

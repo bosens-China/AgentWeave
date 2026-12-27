@@ -6,8 +6,16 @@ import type {
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { readCodexBuiltinMcps } from '../builtin/codex-builtin-mcp.js'
+import {
+  EMPTY_SYNC_POLICY,
+  evaluateTargetPolicy,
+  isResourceAllowedForTarget,
+  isSharedSkillSplit,
+  readSyncPolicy,
+} from '../../central/sync-policy.js'
 import { hasRuntimePluginDriver } from '../external/external.js'
 import { actualPath, fingerprint } from '../files.js'
+import { isSharedPoolConsumer } from '../shared-paths.js'
 import { resolveTargets, targetFor, UNIVERSAL_SKILLS_REL } from '../targets.js'
 import type { NativeTarget } from '../types.js'
 import {
@@ -20,21 +28,13 @@ import {
   planPruneTargetMcps,
   planPruneTargetPlugins,
 } from './prune-target.js'
-import type { BuiltPrunePlan, PruneAction, PruneOptions } from './prune-types.js'
+import type {
+  BuiltPrunePlan,
+  PruneAction,
+  PruneOptions,
+} from './prune-types.js'
 
 const ALL_KINDS: ResourceKind[] = ['plugin', 'mcp', 'skill', 'instructions']
-
-async function isSharedPoolConsumer(
-  target: NativeTarget,
-  sharedRoot: string,
-): Promise<boolean> {
-  if (target.usesSharedSkills) return true
-  if ((await actualPath(target.skills)) === sharedRoot) return true
-  for (const dir of target.sharedSkills) {
-    if ((await actualPath(dir)) === sharedRoot) return true
-  }
-  return false
-}
 
 export async function buildPrunePlan(
   options: PruneOptions,
@@ -59,11 +59,7 @@ export async function buildPrunePlan(
   const keySet = options.keys?.length
     ? new Set(options.keys.map((k) => k.toLowerCase()))
     : null
-  const matchesFilter = (
-    kind: ResourceKind,
-    key: string,
-    altKey?: string,
-  ) => {
+  const matchesFilter = (kind: ResourceKind, key: string, altKey?: string) => {
     if (!kindSet.has(kind)) return false
     if (!keySet) return true
     return (
@@ -87,18 +83,15 @@ export async function buildPrunePlan(
   const allowSharedPoolPrune = Boolean(options.cleanShared || unifiedSharedPool)
 
   const builtins = await readCodexBuiltinMcps(home)
-  const centralPlugins = options.resources.filter((r) => r.kind === 'plugin')
-  const centralPluginIds = new Set(
-    centralPlugins.map((r) => r.id.toLowerCase()),
-  )
-  const centralSkills = new Set(
-    options.resources
-      .filter((r) => r.kind === 'skill')
-      .map((r) => r.id.toLowerCase()),
-  )
-  const centralMcps = new Set(
-    options.resources.filter((r) => r.kind === 'mcp').map((r) => r.id),
-  )
+  const syncPolicy =
+    options.syncPolicy ??
+    (options.repositoryRoot
+      ? await readSyncPolicy(options.repositoryRoot)
+      : EMPTY_SYNC_POLICY)
+  const sharedConsumerIds = allSharedConsumers.map((t) => t.id)
+  const allCentralPlugins = options.resources.filter((r) => r.kind === 'plugin')
+  const allCentralSkills = options.resources.filter((r) => r.kind === 'skill')
+  const allCentralMcps = options.resources.filter((r) => r.kind === 'mcp')
 
   const items: PruneItem[] = []
   const skipped: PruneSkippedItem[] = []
@@ -110,11 +103,41 @@ export async function buildPrunePlan(
     const supportsNativePlugin = Boolean(
       target.plugin || hasRuntimePluginDriver(target.pluginDriver),
     )
+    const {
+      excludedPluginIds,
+      excludedMcpIds,
+      excludedSkillIds,
+      splitSkillIds,
+      instructionsAllowed,
+    } = evaluateTargetPolicy({
+      policy: syncPolicy,
+      targetId: target.id,
+      resources: options.resources,
+      sharedConsumerIds,
+      unpackPluginMcps: !target.plugin,
+    })
+    const allowedPlugins = allCentralPlugins.filter((r) =>
+      isResourceAllowedForTarget(syncPolicy, target.id, r),
+    )
+    const allowedPluginIds = new Set(
+      allowedPlugins.map((r) => r.id.toLowerCase()),
+    )
+    const allowedMcps = new Set(
+      allCentralMcps
+        .filter((r) => isResourceAllowedForTarget(syncPolicy, target.id, r))
+        .map((r) => r.id),
+    )
+    const allowedSkills = new Set(
+      allCentralSkills
+        .filter((r) => isResourceAllowedForTarget(syncPolicy, target.id, r))
+        .map((r) => r.id.toLowerCase()),
+    )
     const { builtinPlugins, prunedPluginIds, survivingPluginSkills } =
       await planPruneTargetPlugins({
         home,
         target,
-        centralPluginIds,
+        centralPluginIds: allowedPluginIds,
+        excludedPluginIds,
         matchesFilter,
         items,
         skipped,
@@ -126,8 +149,9 @@ export async function buildPrunePlan(
     if (kindSet.has('mcp')) {
       await planPruneTargetMcps({
         target,
-        centralMcps,
-        centralPlugins,
+        centralMcps: allowedMcps,
+        excludedMcpIds,
+        centralPlugins: allowedPlugins,
         builtins,
         builtinPlugins,
         matchesFilter,
@@ -139,9 +163,9 @@ export async function buildPrunePlan(
     }
 
     if (kindSet.has('skill')) {
-      const expectedSkills = new Set(centralSkills)
+      const expectedSkills = new Set(allowedSkills)
       if (!supportsNativePlugin) {
-        for (const p of centralPlugins) {
+        for (const p of allowedPlugins) {
           for (const c of p.components ?? []) {
             if (c.kind === 'skill') expectedSkills.add(c.id.toLowerCase())
           }
@@ -151,7 +175,9 @@ export async function buildPrunePlan(
         target,
         sharedRoot,
         expectedSkills,
-        centralSkills,
+        centralSkills: allowedSkills,
+        excludedSkillIds,
+        splitSkillIds,
         survivingPluginSkills,
         matchesFilter,
         items,
@@ -166,6 +192,7 @@ export async function buildPrunePlan(
         repositoryRoot: options.repositoryRoot,
         target,
         prunedPluginIds,
+        instructionsAllowed,
         matchesFilter,
         items,
         actions,
@@ -177,13 +204,22 @@ export async function buildPrunePlan(
     const selectedSharedConsumers = allSharedConsumers.filter((t) =>
       selectedIds.has(t.id),
     )
-    const expectedSharedSkills = new Set(centralSkills)
-    if (
-      allSharedConsumers.some(
-        (t) => !(t.plugin || hasRuntimePluginDriver(t.pluginDriver)),
-      )
-    ) {
-      for (const p of centralPlugins) {
+    const expectedSharedSkills = new Set<string>()
+    const excludedSharedSkillIds = new Set<string>()
+    for (const s of allCentralSkills) {
+      const lower = s.id.toLowerCase()
+      if (isSharedSkillSplit(syncPolicy, sharedConsumerIds, s.id)) {
+        excludedSharedSkillIds.add(lower)
+      } else {
+        expectedSharedSkills.add(lower)
+      }
+    }
+    for (const consumer of allSharedConsumers) {
+      if (consumer.plugin || hasRuntimePluginDriver(consumer.pluginDriver)) {
+        continue
+      }
+      for (const p of allCentralPlugins) {
+        if (!isResourceAllowedForTarget(syncPolicy, consumer.id, p)) continue
         for (const c of p.components ?? []) {
           if (c.kind === 'skill') expectedSharedSkills.add(c.id.toLowerCase())
         }
@@ -194,6 +230,7 @@ export async function buildPrunePlan(
       selectedSharedConsumers,
       allowSharedPoolPrune,
       centralSkills: expectedSharedSkills,
+      excludedSharedSkillIds,
       allSurvivingPluginSkills,
       matchesFilter,
       items,
