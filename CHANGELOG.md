@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.0](https://github.com/bosens-China/AgentWeave/compare/cli-v1.1.0...cli-v1.2.0) (2026-12-27)
+
+
+### Features
+
+* **cli:** 优化 AI-First 体验、结构化 JSON 错误、默认精简输出与策略状态感知 ([49c8bfd](https://github.com/bosens-China/AgentWeave/commit/49c8bfd39f0c5963bd1ea39298ec32cf1b19ffc4))
+* **protocol:** 补充策略排除状态与盘点软链接及排除目标元数据字段 ([f80c6f7](https://github.com/bosens-China/AgentWeave/commit/f80c6f7a63f47e07722ce910943936bac3ee1064))
+
 ## [1.1.0](https://github.com/bosens-China/AgentWeave/compare/cli-v1.0.0...cli-v1.1.0) (2026-12-27)
 
 
