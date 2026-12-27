@@ -14,11 +14,11 @@ description: >-
 
 ## 1. 沙盒环境与目标隔离
 
-- 新建独立临时目录 `$SANDBOX`，同时覆盖环境变量：`HOME=$SANDBOX/home`、`USERPROFILE=$SANDBOX/home`、`AGENTWEAVE_HOME=$SANDBOX/agentweave`、`CODEX_HOME=$SANDBOX/home/.codex`。
-- 在 `$SANDBOX/bin` 下放置最小模拟可执行文件（Windows 用 `.cmd`，POSIX 用 `chmod +x` 占位脚本）覆盖 `cursor`、`antigravity`、`pi`（测试真机 Codex 时保留真实 `codex` 在 `PATH` 中，其余场景按需垫片），把 `$SANDBOX/bin` 前置到 `PATH`。
+- 新建独立临时目录 `$SANDBOX`，同时覆盖全部平台隔离环境变量：`HOME=$SANDBOX/home`、`USERPROFILE=$SANDBOX/home`、`AGENTWEAVE_HOME=$SANDBOX/agentweave`、`CODEX_HOME=$SANDBOX/home/.codex`、`PI_CODING_AGENT_DIR=$SANDBOX/home/.pi/agent`（漏配 `PI_CODING_AGENT_DIR` 可能导致 Pi 读写泄漏）。
+- 在 `$SANDBOX/bin` 下放置最小模拟可执行文件（Windows 用 `.cmd`，POSIX 用 `chmod +x` 占位脚本）覆盖 `cursor`、`agy`（Antigravity 检测名是 `agy`，不是 `antigravity`）、`pi`（测试真机 Codex 时保留真实 `codex` 在 `PATH` 中，其余场景按需垫片），把 `$SANDBOX/bin` 前置到 `PATH`。
 - 所有断言前先跑 `node packages/cli/dist/cli.mjs targets --json`，确认只命中沙盒内的预期目标。
 
-## 2. 三组核心验证套件
+## 2. 四组核心验证套件
 
 1. **CLI 生命周期与账本瘦身**：
    - 预置旧版含 `backup`/`nativeMcp` 膨胀账本、未托管且正文等价的 `AGENTS.md`、以及 Codex `\\?\` 路径内置项。
@@ -33,6 +33,11 @@ description: >-
 3. **真实 GitHub 仓库分发冒烟（按需联网）**：
    - 选 1 个大体积含插件仓库（如 `DeusData/codebase-memory-mcp`）验证稀疏部分克隆不超时、各端产物完整且二次 `sync` 为 0 变更。
    - 选 1 个多平台插件仓库（如 `dietrichgebert/ponytail`）验证无伪 `portable` 重复候选、Pi 保留扩展且无测试目录冗余，以及 `remove` + `prune --all --apply --yes` 彻底清净。
+4. **差异分发策略与 AI-First DX 契约冒烟**：
+   - 验证 `--json` 出错路径（非法参数、缺 `--yes`、重名冲突、资源不存在）均返回退出码 `1` 与纯 JSON `{ ok: false, error: { code, message, hint? } }`，且 `stderr` 无杂讯。
+   - 验证 `create mcp ... --arg -y` 短横线参数、`plugin cleanup --json` 非交互默认 `dryRun: true`（不挂起），以及 `status` / `inspect` / `rules inspect` / `github preview` 默认精简输出与 `--raw` 还原。
+   - 配置 `policy exclude` 与 `policy only`（含共享池 Skill 分流与未知平台警告），验证 `sync --all --apply --yes` 将允许平台分流至私有目录、`prune --all --apply --yes` 清理旧共享副本，且 `status --json` / `scan --json` / `inspect --json` 准确标记 `excluded` / `policyExcludedTargets`、`local.missing` 为空。
+   - 验证 `github preview` + `github add <owner/repo> --yes --json`（Release 默认归档名与可读 ID `KIND:ID` 均稳定可用）。
 
 ## 3. 必做清理校验
 

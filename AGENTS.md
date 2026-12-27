@@ -10,6 +10,11 @@
   - `sync` 为中央仓库到目标平台的确定性单向新增与覆盖（不再因外部修改或独立安装器写入而阻断覆盖）；绝不隐式删除未纳管本地项，统一通过 `untracked` 列表汇报。
   - `prune` 默认只读预览（`dryRun: true`），仅在 `--apply` 且通过确认或 `--yes` 后于 `underSyncLock` 下执行删除，严格保护 `builtin`、`account`、`unverified-bundle`、`BUILTIN_MCP_RULES` 与外部软链接目标。
   - 所有管理型 CLI 命令均须支持 `--json`（静默纯 JSON 输出）、多目标参数、预览模式以及修改前的 `ctx.confirm` / `--yes` 确认。
+- **AI-First `--json` 错误契约、默认精简输出与安全预览**：
+  - `--json` 模式下任何报错（仅在 `--` 选项终结符之前判定 `--json`）必须向 `stdout` 输出结构化 `{ ok: false, error: { code, message, hint? } }` 并以退出码 `1` 退出，严禁混入非 JSON 文本或静默返回退出码 `0`。
+  - 查询/预览类命令（`status`、`inspect`、`rules inspect`、`github preview`）在 `--json` 下默认省略大段原文与 base64 `files`（保留上游已算好的准确 `fileCount` / `filePaths` / `lineCount`，不以裁剪后子集覆写），统一通过 `--raw` 按需返回完整内容。
+  - 所有清理/写操作（`prune`、`rules clean`、`plugin cleanup`）默认进入只读预览（`dryRun: true`），非交互终端绝不挂起。
+- **差异分发策略（`store/sync-policy.json`）全链路一致**：`exclude` 优先级高于 `only`；任一共享池平台排除独立 Skill 时自动退出 `~/.agents/skills/` 并分流写入其余允许平台的私有技能目录（含 `~/.codex/skills`、`~/.cursor/skills`、`~/.pi/agent/skills`），旧共享副本标为 `excluded` 交由 `prune` 清理。所有读链路（`status`、`scan`、`inspect`、`sync`、`prune`）均须同步感知策略（包括 `plugin:<id>/...` 拆包组件的历史 binding 须同时校验所属插件是否被排除）；`inspect` 探测软链接必须容错 `ELOOP` / `EACCES`，绝不因损坏软链接崩溃。
 - **真实目录复制与轻量账本**：跨平台分发全程采用真实文件复制（按内容与权限哈希跳过未变文件、Windows 占用自动回退为可回滚的原地增量同步、禁止符号链接分发）。分发账本（`~/.agentweave/distribution/<target>.json`）仅保留轻量元数据，禁止重新引入 `backup` / `nativeMcp` 备份膨胀机制，读写时自动剥离历史遗留备份字段。
 - **规则区块标识安全与原地包裹**：`upsert-instruction-block` 必须校验 `step.blockId === pluginInstructionBlockId(pluginName)`，禁止清单篡改个人规则块或其他插件块；本机未托管文件导入/扫描时必须先剥离插件规则块（`stripPluginManagedBlocks`）；首次同步目标文件未含受管块但剥离插件块与 `.mdc` 头后的正文与中央 `store/AGENTS.md` 等价时，原地包裹既有正文，绝不追加重复副本。
 
@@ -19,6 +24,7 @@
 - **`@agentweave/protocol` 零 `node:*` 根导出**：所有依赖 `node:*` 的工具函数必须放在 `@agentweave/protocol/node`（`packages/protocol/src/node-*.ts`），不得从 `packages/protocol/src/index.ts` 导出，保持协议根导出运行时无关与浏览器安全。
 - **官方适配器统一收口于 `adapters/`**：5 个官方平台（`codex`、`claude`、`cursor`、`antigravity`、`pi`）统一在根级私有包 `adapters/` 注册并由三端 `tsdown` 内联打包，不拆独立 npm 包；内置平台检测仅凭可执行文件或桌面应用，不凭残留配置目录判定已安装。
 - **被内联打包库的运行时版本号必须静态内联**：`@agentweave/core` 等会被 `packages/cli` 打包进单文件 `dist/cli.mjs` 的包，运行时读取自身版本号必须通过构建期静态常量（如 `CORE_PACKAGE_VERSION`），禁止通过 `import.meta.url` 查找相对 `package.json`（否则打包后静默退化为 `0.0.0` 并破坏 `requiresCore` 校验）。
+- **CLI 集成测试禁止硬编码 `dist/` 构建产物**：CI（`.github/workflows/release.yml`）在 `pnpm build` 之前执行 `pnpm test`，调用 CLI 子进程的单元测试必须通过 `node_modules/.bin/tsx` 直接执行 `packages/cli/src/cli.ts`（并同时设置 `HOME` 与 `USERPROFILE`、Windows 目录 `symlink` 传 `'junction'`），禁止直接执行 `packages/cli/dist/cli.mjs` 导致干净环境 `ENOENT`。
 
 ## 3. 外部标准协议冻结（Additive-Only）
 
