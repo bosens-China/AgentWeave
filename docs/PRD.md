@@ -29,6 +29,7 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 - **Skills**：`store/skills/<id>/SKILL.md` 及附属文件与可执行权限。
 - **MCP**：`store/mcp.json`（基于 MCP `2026-07-28` 的 `stdio` 与 `streamable-http` 并兼容旧版 `sse`，统一 `${VAR}` / `${PLUGIN_ROOT}` / `${PLUGIN_DATA}` / `enabled` / `options.<targetId>`；Codex 风格可选放行白名单 `envVars` 仅写入 Codex `env_vars`，其余 stdio 目标默认继承父进程环境变量，不将 `envVars` 展开为字面模板）。
 - **插件**：`store/plugins/<id>/`（导入常规内置平台插件时自动无感归一化为标准协议，并将平台专有 MCP 字段保入 `options.<targetId>`；语法合法前提下忽略无意义的 JSON 缩进/键序与换行差异，损坏的 JSON 绝不忽略）。
+- **差异分发策略**：`store/sync-policy.json`（可选，`version: 1`；声明平台级黑名单 `targets.<agent>.exclude` 与资源级白名单 `resources.<kind:id>.only`，遇未知高版本安全拒绝覆写并提示升级）。
 - **外部平台适配器**：`adapters/<id>/`（纯 TypeScript 模块或预编译 `.js`/`.mjs` npm 包）。
 
 ## 官方内置平台与外部适配器
@@ -54,7 +55,8 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 
 - 命令：`agentweave sync <AGENT> [KIND ...] [--resource KIND:ID ...] [--apply] [--yes] [--json]` 与 `agentweave sync --all [--target AGENT ...] [KIND ...] [--resource KIND:ID ...] [--apply] [--yes] [--json]`
 - **单向权威覆写**：对中央仓库中存在的 `plugin` / `skill` / `mcp` / `instructions`，目标缺失则 `add`，内容或版本不同则直接 `overwrite`（不再阻断外部修改或独立安装器写入的插件）。仅保护 `builtin`、`account`、`unverified-bundle`、已停用插件及 `BUILTIN_MCP_RULES` / 无法解析的原生 MCP。
-- **禁止隐式删除，汇总 `untracked`**：`sync` 绝不隐式删除不存在于中央仓库的本地插件、MCP 或散装 Skill；所有不在中央仓库中的非内置、非账号项统一返回至 `SyncPlan.untracked`（标明 `not-in-store`、`plugin-shadowed-skill` 或 `orphaned-rule-block`），由 AI 汇报给用户决定导入或清理。
+- **禁止隐式删除，汇总 `untracked`**：`sync` 绝不隐式删除不存在于中央仓库或被策略排除的本地插件、MCP、全局规则或散装 Skill；所有不在中央仓库中或受策略排除的非内置、非账号项统一返回至 `SyncPlan.untracked`（标明 `not-in-store`、`excluded`、`plugin-shadowed-skill` 或 `orphaned-rule-block`），由 AI 汇报给用户决定导入或清理。
+- **差异分发策略与共享池自动分流（`agentweave policy`）**：默认中央仓库全部资源同步至全部平台；可通过 `agentweave policy exclude <AGENT> <KIND|KIND:ID ...>` 配置平台黑名单，或 `agentweave policy only <KIND:ID> <AGENT ...>` 限定资源仅发往指定平台（`exclude` 优先级高于 `only`）。若某独立 Skill 被任意共享池消费平台（Codex / Cursor / Pi）排除，`sync` 自动将其退出 `~/.agents/skills/` 共享池并分别写入其余允许平台的私有技能目录（如 `~/.codex/skills/`、`~/.cursor/skills/`、`~/.pi/agent/skills/`），共享池旧副本标为 `excluded` 交由 `prune` 清理。
 - **轻量分发账本（移除 `backup` 恢复）**：`~/.agentweave/distribution/<target>.json` 移除 `backup`、`nativeMcp` 与 `origin: 'replaced'`，仅保留 `{ owners, path, hash, origin: 'created' | 'reused', detached? }` 轻量元数据；读写时自动剥离历史膨胀备份字段，使旧版 15 MB+ 账本自动瘦身至 1 KB 以内。
 - **全局规则区块与首次原地包裹**：继续通过 `<!-- agentweave:start --> ... <!-- agentweave:end -->` 托管个人规则，不破坏区块外第三方内容或 `<!-- agentweave:<plugin>:start/end -->` 插件规则块；当目标文件尚无受管块、且剥离插件块与 `.mdc` 头后的正文与中央 `store/AGENTS.md` 等价时，原地包裹既有正文，绝不追加重复副本。配套 `agentweave rules show|set|import|sync|inspect|clean`。
 - **真实复制与安全并发**：写入与卸载共用用户级锁 `underSyncLock`；内容与执行权限一致时跳过目录替换；Windows 遇子目录句柄占用（`EPERM` / `EBUSY`）自动回退为可回滚的原地增量文件同步；耗时命令在 TTY 输出原生步骤进度，非 TTY 逐行输出，`--json` 模式全程静默。
@@ -64,12 +66,12 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 - 命令：`agentweave prune [AGENT ...] [--all] [--target AGENT ...] [--kind KIND ...] [--resource KIND:ID ...] [--clean-shared] [--dry-run] [--apply] [--yes] [--json]`
 - 默认只读预览（`PrunePlan`，`dryRun: true`）；仅在显式传入 `--apply` 且经确认或 `--yes` 后于 `underSyncLock` 与 `revision` 校验下执行删除（`PruneResult`）。
 - **清理范围**（严格排除 `builtin`、`account`、`unverified-bundle`、`BUILTIN_MCP_RULES` 与不可解析配置）：
-  1. 不存在于 `store/plugins/` 的多余插件（含原生 CLI 卸载及 Codex 受管子智能体、目录插件、Pi 本地包）；
-  2. 不存在于 `store/mcp.json` 且非插件拆包持有的多余 MCP；
-  3. 不存在于 `store/skills/` 的平台私有散装 Skill 与被已安装插件同名遮蔽的重复散装副本（遇软链接/目录联接仅 `unlink`，绝不删除指向目标）；
-  4. **共享技能池（`~/.agents/skills/`）**：单目标默认保守跳过（记入 `skipped`，`reason: 'shared-in-use'`），显式传 `--clean-shared` 才清理；传 `--all` 或选定目标覆盖全部已检测共享池消费平台时，自动进入统一共享池清理模式（`unifiedSharedPool: true`）；
-  5. 全局规则文件中 `status === 'orphaned'` 的残留 `<!-- agentweave:<plugin>:start/end -->` 区块（不碰个人块与第三方块，文件清空时删除空文件）。
-- 其余管理命令（`status`、`init`、`scan`、`source`、`import`、`list`、`show`、`create`、`save`、`remove`、`distribute`、`rules`、`plugin cleanup`、`targets`、`adapter`、`profile`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用。
+  1. 不存在于 `store/plugins/` 或被 `sync-policy.json` 排除的多余插件（含原生 CLI 卸载及 Codex 受管子智能体、目录插件、Pi 本地包）；
+  2. 不存在于 `store/mcp.json`（且非插件拆包持有）或被策略排除的多余 MCP；
+  3. 不存在于 `store/skills/` 或被策略排除的平台私有散装 Skill，以及被已安装插件同名遮蔽的重复散装副本（遇软链接/目录联接仅 `unlink`，绝不删除指向目标；按策略分流至私有目录的受允许 Skill 受保护不误删）；
+  4. **共享技能池（`~/.agents/skills/`）**：单目标默认保守跳过（记入 `skipped`，`reason: 'shared-in-use'`），显式传 `--clean-shared` 才清理；传 `--all` 或选定目标覆盖全部已检测共享池消费平台时，自动进入统一共享池清理模式（`unifiedSharedPool: true`），一并清理不在中央仓库或已按策略退出共享池（`reason: 'excluded'`）的共享 Skill；
+  5. 全局规则文件中 `status === 'orphaned'` 的残留 `<!-- agentweave:<plugin>:start/end -->` 区块，以及被策略排除时的个人受管规则块 `<!-- agentweave:start/end -->`（不碰第三方块，文件清空时删除空文件）。
+- 其余管理命令（`status`、`init`、`scan`、`source`、`import`、`list`、`show`、`create`、`save`、`remove`、`distribute`、`rules`、`plugin cleanup`、`targets`、`adapter`、`profile`、`policy`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用。
 
 ## Core 构建、独立安装器与官方 GitHub Action
 
