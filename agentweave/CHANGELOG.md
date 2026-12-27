@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.1.0...plugin-v1.2.0) (2026-12-27)
+
+
+### Features
+
+* **plugin:** 同步官方 agentweave-cli Skill 的错误契约、精简 JSON 与安全预览说明 ([b23a9a4](https://github.com/bosens-China/AgentWeave/commit/b23a9a4cec8b3915ba505603a153733b4816b9f2))
+
 ## [1.1.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.0.0...plugin-v1.1.0) (2026-12-27)
 
 
