@@ -271,6 +271,7 @@ export type ResourceTargetStatus =
   | 'partial'
   | 'outdated'
   | 'missing'
+  | 'excluded'
   | 'error'
 export function isPendingStatus(status: ResourceTargetStatus | undefined) {
   return status === 'missing' || status === 'outdated'

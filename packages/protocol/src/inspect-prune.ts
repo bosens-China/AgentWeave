@@ -33,7 +33,11 @@ export type InspectItem = {
   targetId: string
   readers: string[]
   physicalPath: string
+  isSymlink?: boolean
+  symlinkTarget?: string
   status: 'new' | 'conflict' | 'same'
+  policyExcluded?: boolean
+  policyExcludedTargets?: string[]
   managedBy?: ManagedOrigin
   builtin?: boolean
   version?: string
