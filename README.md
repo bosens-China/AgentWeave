@@ -41,6 +41,12 @@ flowchart LR
 npx @agentweave/install bosens-China/AgentWeave --all
 ```
 
+如仅需安装两个官方 Skill（`agentweave-cli`、`agentweave-core`），也可直接使用：
+
+```sh
+npx skills add bosens-China/AgentWeave
+```
+
 指定单个或多个目标平台、预览安装路径或卸载清理：
 
 ```sh

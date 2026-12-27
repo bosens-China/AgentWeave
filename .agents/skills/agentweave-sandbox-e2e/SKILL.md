@@ -6,6 +6,8 @@ description: >-
   distribution without touching the developer's real home directory. Use before
   major releases or after changing sync/prune/inspect, protocol contracts,
   GitHub discovery, or platform adapters.
+metadata:
+  internal: true
 ---
 
 # AgentWeave Isolated Sandbox E2E Playbook
