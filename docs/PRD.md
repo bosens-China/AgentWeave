@@ -71,7 +71,7 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
   3. 不存在于 `store/skills/` 或被策略排除的平台私有散装 Skill，以及被已安装插件同名遮蔽的重复散装副本（遇软链接/目录联接仅 `unlink`，绝不删除指向目标；按策略分流至私有目录的受允许 Skill 受保护不误删）；
   4. **共享技能池（`~/.agents/skills/`）**：单目标默认保守跳过（记入 `skipped`，`reason: 'shared-in-use'`），显式传 `--clean-shared` 才清理；传 `--all` 或选定目标覆盖全部已检测共享池消费平台时，自动进入统一共享池清理模式（`unifiedSharedPool: true`），一并清理不在中央仓库或已按策略退出共享池（`reason: 'excluded'`）的共享 Skill；
   5. 全局规则文件中 `status === 'orphaned'` 的残留 `<!-- agentweave:<plugin>:start/end -->` 区块，以及被策略排除时的个人受管规则块 `<!-- agentweave:start/end -->`（不碰第三方块，文件清空时删除空文件）。
-- 其余管理命令（`status`、`init`、`scan`、`source`、`import`、`list`、`show`、`create`、`save`、`remove`、`distribute`、`rules`、`plugin cleanup`、`targets`、`adapter`、`profile`、`policy`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用。
+- 其余管理命令（`status`、`init`、`scan`、`source`、`import`、`list`、`show`、`create`、`save`、`remove`、`distribute`、`rules`、`plugin cleanup`、`targets`、`adapter`、`profile`、`policy`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用。所有命令支持 `--json`（出错时输出 `{ ok: false, error: { code, message, hint? } }` 并以非零退出码退出）；`status`、`inspect`、`rules inspect` 与 `github preview` 默认输出精简 JSON（传 `--raw` 获取完整正文/文件）；`plugin cleanup` 默认只读预览（传 `--apply --yes` 执行清理）。
 
 ## Core 构建、独立安装器与官方 GitHub Action
 
