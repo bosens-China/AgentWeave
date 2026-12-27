@@ -47,7 +47,21 @@ export async function handleInspectCommand(args: string[], ctx: CliContext) {
     ...(kinds?.length && { kinds }),
     ...(values.all && { all: true }),
   })
-  if (values.json) return print(result)
+  if (values.json) {
+    if (values.raw) return print(result)
+    return print({
+      ...result,
+      instructions: result.instructions.map(
+        ({ rawContent, personalContent: _p, pluginBlocks, ...rest }) => ({
+          ...rest,
+          lineCount: rest.exists ? rawContent.split(/\r?\n/u).length : 0,
+          pluginBlocks: pluginBlocks.map(
+            ({ content: _c, ...blockRest }) => blockRest,
+          ),
+        }),
+      ),
+    })
+  }
 
   const lines: string[] = []
   lines.push(

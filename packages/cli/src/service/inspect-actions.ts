@@ -5,8 +5,9 @@ import type {
   Resource,
   ResourceKind,
 } from '@agentweave/protocol'
+import { lstat, readlink, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
-import { keyOf } from '../adapters/files.js'
+import { actualPath, keyOf } from '../adapters/files.js'
 import { scanTargets } from '../adapters/index.js'
 import { inspectTargetInstructions } from '../adapters/instructions/inspect.js'
 import { matchesProjectedMcp } from '../adapters/mcp/mcp-project.js'
@@ -16,6 +17,11 @@ import {
   sameContent,
 } from '../central/resource.js'
 import { resourceMetadata } from '../central/resource-description.js'
+import {
+  EMPTY_SYNC_POLICY,
+  isResourceAllowedForTarget,
+  readSyncPolicy,
+} from '../central/sync-policy.js'
 import {
   inboundCandidates,
   RequestError,
@@ -61,12 +67,27 @@ export function createInspectActions({
       const includeAll = body.all === true
       const kindSet = kinds?.length ? new Set(kinds) : null
 
-      const [scanned, resources, settings] = await Promise.all([
+      const [scanned, resources, settings, syncPolicy] = await Promise.all([
         scanTargets({ home, repositoryRoot, targetIds }),
         listResources(),
         readSettings(),
+        repositoryRoot
+          ? readSyncPolicy(repositoryRoot)
+          : Promise.resolve(EMPTY_SYNC_POLICY),
       ])
-      const { candidates, warnings, issues, targets } = scanned
+      const { candidates, warnings, issues, sources, targets } = scanned
+      const sourcePathByTarget = new Map<string, string>()
+      const sourcePathById = new Map<string, string>()
+      for (const s of sources) {
+        if (!s.resourcePath) continue
+        const targetKey = `${s.id}\0${s.targetId}`
+        if (!sourcePathByTarget.has(targetKey)) {
+          sourcePathByTarget.set(targetKey, s.resourcePath)
+        }
+        if (!sourcePathById.has(s.id)) {
+          sourcePathById.set(s.id, s.resourcePath)
+        }
+      }
       const bindings = settings.bindings ?? []
       const compared = compareResources(
         inboundCandidates(candidates, resources, bindings, targets),
@@ -81,7 +102,8 @@ export function createInspectActions({
       let filteredAccount = 0
       const items: InspectItem[] = []
 
-      compared.candidates.forEach((candidate, index) => {
+      for (let index = 0; index < compared.candidates.length; index += 1) {
+        const candidate = compared.candidates[index]
         const raw = candidates[index].resource
         const readerIds = candidate.readers?.length
           ? candidate.readers
@@ -114,7 +136,7 @@ export function createInspectActions({
           candidate.status = 'conflict'
         }
 
-        if (kindSet && !kindSet.has(raw.kind)) return
+        if (kindSet && !kindSet.has(raw.kind)) continue
 
         const isBuiltin =
           candidate.builtin === true || candidate.managedBy === 'builtin'
@@ -122,11 +144,11 @@ export function createInspectActions({
         if (!includeAll) {
           if (isBuiltin) {
             filteredBuiltin += 1
-            return
+            continue
           }
           if (isAccount) {
             filteredAccount += 1
-            return
+            continue
           }
         }
 
@@ -135,6 +157,22 @@ export function createInspectActions({
         const version = candidate.version ?? meta.version
         const description = candidate.description ?? meta.description
         const author = candidate.author ?? meta.author
+        const logicalPath =
+          sourcePathByTarget.get(`${candidate.id}\0${candidate.targetId}`) ??
+          sourcePathById.get(candidate.id)
+        const linkInfo = logicalPath
+          ? await lstat(logicalPath).catch(() => null)
+          : null
+        const isSymlink = Boolean(linkInfo?.isSymbolicLink())
+        const symlinkTarget = isSymlink
+          ? ((await realpath(logicalPath!).catch(() => null)) ??
+            (await readlink(logicalPath!, 'utf8').catch(() => null)) ??
+            undefined)
+          : undefined
+        const excludedReaders = readerIds.filter(
+          (tid) => !isResourceAllowedForTarget(syncPolicy, tid, raw),
+        )
+        const policyExcluded = excludedReaders.length === readerIds.length
 
         items.push({
           id: candidate.id,
@@ -143,8 +181,15 @@ export function createInspectActions({
           name: raw.name,
           targetId: candidate.targetId,
           readers: readerIds,
-          physicalPath: candidate.physicalPath ?? '',
+          physicalPath:
+            (isSymlink && logicalPath) || candidate.physicalPath || '',
+          ...(isSymlink && { isSymlink: true }),
+          ...(symlinkTarget && { symlinkTarget }),
           status: candidate.status,
+          ...(policyExcluded && { policyExcluded: true }),
+          ...(excludedReaders.length > 0 && {
+            policyExcludedTargets: excludedReaders,
+          }),
           ...(candidate.managedBy && { managedBy: candidate.managedBy }),
           ...(isBuiltin && { builtin: true }),
           ...(version && { version }),
@@ -172,7 +217,7 @@ export function createInspectActions({
           ...(candidate.updatedAt && { updatedAt: candidate.updatedAt }),
           contentHash: candidate.contentHash,
         })
-      })
+      }
 
       const suppressedWarnings = new Set<string>()
       const visibleIssues = issues.filter((issue) => {
@@ -199,13 +244,19 @@ export function createInspectActions({
       )
 
       const shouldReadInstructions = !kindSet || kindSet.has('instructions')
-      const { files: instructions } = shouldReadInstructions
+      const { files: rawInstructions } = shouldReadInstructions
         ? await inspectTargetInstructions({
             home,
             repositoryRoot,
             targetIds: targets.map((t) => t.id),
           })
         : { files: [] }
+      const instructions = await Promise.all(
+        rawInstructions.map(async (file) => ({
+          ...file,
+          path: await actualPath(file.path),
+        })),
+      )
 
       return {
         workspacePath: join(repositoryRoot, 'store'),
@@ -225,6 +276,8 @@ export function createInspectActions({
       }
     },
   } satisfies {
-    inspect: (body: Record<string, unknown>) => Promise<Api['inspect']['response']>
+    inspect: (
+      body: Record<string, unknown>,
+    ) => Promise<Api['inspect']['response']>
   }
 }

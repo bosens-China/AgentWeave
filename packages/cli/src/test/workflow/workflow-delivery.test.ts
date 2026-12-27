@@ -170,7 +170,7 @@ test('按打开时的资源版本保存，拒绝过期草稿并保留仓库内�
     replace: true,
     revision,
   }
-  const conflict = '资源已被其他操作更新，请重新打开后再保存'
+  const conflict = '资源已被其他操作更新，请重新运行 agentweave show'
   await expect(service.run('save-resource', stale)).rejects.toThrow(conflict)
   const after = await service.run('overview')
   expect(after.resources).toEqual([latest])

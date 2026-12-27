@@ -81,6 +81,7 @@ describe('differential distribution policy (exclude / only / shared-skill split)
       version: 1,
       targets: { cursor: { exclude: ['mcp:beta', 'plugin:kit'] } },
       resources: { 'skill:secret': { only: ['antigravity', 'codex'] } },
+      warnings: ['中央仓库当前不存在「skill:secret」，已预先写入限定规则'],
     })
 
     // Remove one exclude entry

@@ -253,7 +253,6 @@ function unsupportedComponents(
     'hooks',
     'apps',
     'agents',
-    'rules',
     'commands',
     'lspServers',
     'outputStyles',

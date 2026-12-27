@@ -150,9 +150,36 @@ export async function handleOverviewCommand(
       .filter((c) => c.status === 'conflict' || c.componentConflict?.length)
       .map((c) => c.resource.kind + ':' + c.resource.id),
   ).size
-  if (values.json)
+  if (values.json) {
+    const resources = values.raw
+      ? overview.resources
+      : overview.resources.map(({ files, components, ...rest }) => {
+          const filePaths =
+            rest.filePaths ?? (files ? Object.keys(files).sort() : undefined)
+          const fileCount = rest.fileCount ?? filePaths?.length
+          return {
+            ...rest,
+            ...(filePaths && { fileCount, filePaths }),
+            ...(components && {
+              components: components.map(({ files: cFiles, ...cRest }) => {
+                const cPaths =
+                  cRest.filePaths ??
+                  (cFiles ? Object.keys(cFiles).sort() : undefined)
+                const cCount = cRest.fileCount ?? cPaths?.length
+                return {
+                  ...cRest,
+                  ...(cPaths && {
+                    fileCount: cCount,
+                    filePaths: cPaths,
+                  }),
+                }
+              }),
+            }),
+          }
+        })
     return print({
       ...overview,
+      resources,
       local: {
         added,
         conflicts,
@@ -162,6 +189,7 @@ export async function handleOverviewCommand(
       github,
       syncStatus,
     })
+  }
   print(
     `本机新增 ${added} 项，冲突 ${conflicts} 项，需处理 ${visibleLocalIssues.length} 项，已移除 ${local.missing?.length ?? 0} 项。`,
   )
@@ -190,6 +218,7 @@ export async function handleOverviewCommand(
       const partial: string[] = []
       const outdated: string[] = []
       const missing: string[] = []
+      const excludedTargets: string[] = []
       const protectedTargets: string[] = []
       const errors: string[] = []
       for (const target of detected) {
@@ -201,6 +230,7 @@ export async function handleOverviewCommand(
         else if (state === 'partial') partial.push(target.id)
         else if (state === 'outdated') outdated.push(target.id)
         else if (state === 'missing') missing.push(target.id)
+        else if (state === 'excluded') excludedTargets.push(target.id)
         else if (state === 'error') {
           const isProtected = entry?.protected?.some(
             (notice) => notice.key === key,
@@ -217,9 +247,8 @@ export async function handleOverviewCommand(
         partial.length ? `部分交付:${partial.join(',')}` : '',
         outdated.length ? `有差异:${outdated.join(',')}` : '',
         missing.length ? `未安装:${missing.join(',')}` : '',
-        protectedTargets.length
-          ? `平台保护:${protectedTargets.join(',')}`
-          : '',
+        excludedTargets.length ? `策略排除:${excludedTargets.join(',')}` : '',
+        protectedTargets.length ? `平台保护:${protectedTargets.join(',')}` : '',
         errors.length ? `无法分发:${errors.join(',')}` : '',
       ].filter(Boolean)
       if (parts.length) print(`  ${key}  ${parts.join('  ')}`)

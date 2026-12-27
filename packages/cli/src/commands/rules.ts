@@ -3,7 +3,11 @@ import { utf8Text } from '../central/validation.js'
 import type { CliContext } from '../cli-io.js'
 import { handleSyncCommand } from './sync.js'
 
-async function upsertCentralRules(ctx: CliContext, text: string) {
+async function upsertCentralRules(
+  ctx: CliContext,
+  text: string,
+  sourceTag?: string,
+) {
   const { run } = ctx
   const overview = await run('overview', { checkDrift: false })
   const existing =
@@ -13,17 +17,25 @@ async function upsertCentralRules(ctx: CliContext, text: string) {
 
   if (existing) {
     const key = `${existing.kind}:${existing.id}`
-    return run('save-resource', {
-      resource: { ...existing, text },
+    const nextTags = sourceTag ? [sourceTag] : existing.tags
+    const saved = await run('save-resource', {
+      resource: {
+        ...existing,
+        text,
+        ...(nextTags?.length ? { tags: nextTags } : {}),
+      },
       replace: true,
       revision: overview.resourceRevisions[key],
     })
+    return { resource: saved, overwritten: true }
   }
-  return run('create-resource', {
+  const created = await run('create-resource', {
     kind: 'instructions',
     id: 'agents',
     text,
+    ...(sourceTag ? { tags: [sourceTag] } : {}),
   })
+  return { resource: created, overwritten: false }
 }
 
 function collectTargetIds(positionalArgs: string[], flagTargets?: string[]) {
@@ -79,7 +91,7 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
         '请提供规则内容：agentweave rules set --file FILE 或 --text TEXT',
       )
     }
-    const saved = await upsertCentralRules(ctx, text)
+    const { resource: saved } = await upsertCentralRules(ctx, text)
     return print(values.json ? saved : '已保存全局规则到中央仓库。')
   }
 
@@ -95,11 +107,15 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
       return print(`${target} 当前没有全局规则内容。`)
     }
     if (values.save) {
-      const saved = await upsertCentralRules(ctx, result.content)
+      const { resource: saved, overwritten } = await upsertCentralRules(
+        ctx,
+        result.content,
+        target,
+      )
       return print(
         values.json
-          ? { ...result, saved: true, resource: saved }
-          : `已从 ${target} 导入全局规则并保存到中央仓库。`,
+          ? { ...result, saved: true, overwritten, resource: saved }
+          : `已从 ${target} 导入全局规则并保存到中央仓库${overwritten ? '（已更新既有规则）' : ''}。`,
       )
     }
     return print(values.json ? { ...result, saved: false } : result.content)
@@ -121,7 +137,20 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
     const result = await run('inspect-target-instructions', {
       ...(targetIds.length && { targetIds }),
     })
-    if (values.json) return print(result)
+    if (values.json) {
+      if (values.raw) return print(result)
+      return print({
+        files: result.files.map(
+          ({ rawContent, personalContent: _p, pluginBlocks, ...rest }) => ({
+            ...rest,
+            lineCount: rest.exists ? rawContent.split(/\r?\n/u).length : 0,
+            pluginBlocks: pluginBlocks.map(
+              ({ content: _c, ...blockRest }) => blockRest,
+            ),
+          }),
+        ),
+      })
+    }
     if (!result.files.length) {
       return print('未检测到支持全局规则的平台。')
     }
@@ -227,8 +256,8 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
       if (values.json) return print({ items, ...preview })
       const lines = [
         pluginFilters.size > 0
-          ? `发现 ${items.length} 处匹配的插件规则区块（预览模式，传入 --apply 执行清理）：`
-          : `发现 ${items.length} 处已卸载插件残留规则区块（预览模式，传入 --apply 执行清理）：`,
+          ? `发现 ${items.length} 处匹配的插件规则区块（预览模式，传入 --apply --yes 执行清理）：`
+          : `发现 ${items.length} 处已卸载插件残留规则区块（预览模式，传入 --apply --yes 执行清理）：`,
         ...preview.previews.map(formatPreviewLine),
       ]
       return print(lines.join('\n'))

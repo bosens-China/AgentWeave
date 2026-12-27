@@ -8,73 +8,11 @@ import type {
 } from '@agentweave/protocol'
 import { stdin, stdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
-import { parseArgs, stripVTControlCharacters } from 'node:util'
+import { stripVTControlCharacters } from 'node:util'
+import type { CliValues } from './cli-args.js'
 
 export { help } from './cli-help.js'
-
-export function parseCliArgs(args?: string[]) {
-  return parseArgs({
-    args,
-    allowPositionals: true,
-    options: {
-      help: { type: 'boolean', short: 'h' },
-      version: { type: 'boolean', short: 'v' },
-      root: { type: 'string' },
-      json: { type: 'boolean' },
-      yes: { type: 'boolean', short: 'y' },
-      apply: { type: 'boolean' },
-      'dry-run': { type: 'boolean' },
-      all: { type: 'boolean' },
-      skip: { type: 'boolean' },
-      resource: { type: 'string', multiple: true },
-      replace: { type: 'string', multiple: true },
-      'clean-shared-on': { type: 'string', multiple: true },
-      'clean-duplicates-on': { type: 'string', multiple: true },
-      'prefer-component-on': { type: 'string', multiple: true },
-      'clean-shared': { type: 'boolean' },
-      'clean-duplicates': { type: 'boolean' },
-      'prefer-component': { type: 'string', multiple: true },
-      'replace-shared': { type: 'boolean' },
-      from: { type: 'string' },
-      out: { type: 'string' },
-      'plugin-version': { type: 'string' },
-      marketplace: { type: 'boolean' },
-      'no-marketplace': { type: 'boolean' },
-      pack: { type: 'boolean' },
-      'pack-out': { type: 'string' },
-      update: { type: 'boolean' },
-      override: { type: 'string', multiple: true },
-      source: { type: 'string', short: 's', multiple: true },
-      mode: { type: 'string' },
-      release: { type: 'boolean' },
-      ref: { type: 'string' },
-      asset: { type: 'string' },
-      'sub-path': { type: 'string' },
-      target: { type: 'string', multiple: true },
-      plugin: { type: 'string', multiple: true },
-      raw: { type: 'boolean' },
-      kind: { type: 'string', multiple: true },
-      revision: { type: 'string' },
-      overwrite: { type: 'boolean' },
-      description: { type: 'string' },
-      file: { type: 'string' },
-      text: { type: 'string' },
-      save: { type: 'boolean' },
-      path: { type: 'string' },
-      command: { type: 'string' },
-      arg: { type: 'string', multiple: true },
-      tag: { type: 'string', multiple: true },
-      env: { type: 'string', multiple: true },
-      header: { type: 'string', multiple: true },
-      url: { type: 'string' },
-      transport: { type: 'string' },
-      remove: { type: 'boolean' },
-      clear: { type: 'boolean' },
-    },
-  })
-}
-
-export type CliValues = ReturnType<typeof parseCliArgs>['values']
+export { parseCliArgs, type CliValues } from './cli-args.js'
 export type CliRun = <A extends ApiAction>(
   action: A,
   body?: Api[A]['request'] | Record<string, unknown>,
@@ -175,7 +113,9 @@ export function createCliContext(
       if (
         bulk.some((c) => c.status === 'conflict' || c.componentConflict?.length)
       ) {
-        throw new Error('发现重名冲突，请交互选择要保留的版本。')
+        throw new Error(
+          '发现重名冲突，请在交互终端选择要保留的版本，或显式传入 --replace <KIND:ID> 覆盖重名项。',
+        )
       }
       return recommended()
     }
@@ -361,9 +301,11 @@ export function createCliContext(
         `未纳管项（${untracked.length} 项，sync 不隐式删除，可按需导入或执行 agentweave prune）：`,
       )
       for (const item of untracked) {
-        print(
-          `  未纳管  ${item.key}  ${reasonLabels[item.reason]}${item.shared ? ' · 共享池' : ''}  ${item.path}`,
-        )
+        const label =
+          item.reason === 'excluded' && item.shared
+            ? '已按策略退出共享池 · 待清理旧共享副本'
+            : `${reasonLabels[item.reason]}${item.shared ? ' · 共享池' : ''}`
+        print(`  未纳管  ${item.key}  ${label}  ${item.path}`)
       }
     }
   }

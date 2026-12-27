@@ -73,7 +73,27 @@ export async function handleGithubCommands(
     const opts = githubSourceOptions(values)
     const preview = await run('preview-github', { url: args[1], ...opts })
     if (values.json) {
-      print(preview)
+      if (values.raw) {
+        print(preview)
+        return true
+      }
+      print({
+        ...preview,
+        candidates: preview.candidates.map((candidate) => {
+          const { files: _files, ...restResource } = candidate.resource
+          return {
+            ...candidate,
+            resource: {
+              ...restResource,
+              ...(restResource.components && {
+                components: restResource.components.map(
+                  ({ files: _cFiles, ...restComp }) => restComp,
+                ),
+              }),
+            },
+          }
+        }),
+      })
       return true
     }
     const visibleGithubCandidates = values.all
@@ -119,8 +139,10 @@ export async function handleGithubCommands(
       candidates,
       warnings,
     } = await run('preview-github', { url: args[1], ...opts })
-    for (const warning of warnings)
-      console.error(stripVTControlCharacters(`提示  ${warning}`))
+    if (!values.json) {
+      for (const warning of warnings)
+        console.error(stripVTControlCharacters(`提示  ${warning}`))
+    }
     const selections = await chooseCandidates(candidates, 'github')
     if (!selections.length) {
       print(values.json ? { added: false, warnings } : '未添加资源。')

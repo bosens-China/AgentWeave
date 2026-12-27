@@ -314,7 +314,7 @@ export function upsert(
   const same = sameContent(existing, candidate)
   if (!same && !replace)
     throw new Error(
-      `「${candidate.name}」与中央仓库资源重名，请选择要保留的版本`,
+      `「${candidate.kind}:${candidate.id}」与中央仓库资源重名，覆盖请传入 --replace <ID>`,
     )
   let tags = candidate.tags
   if (same)
@@ -325,24 +325,8 @@ export function upsert(
   return stored
 }
 
-export function resolveCandidateById<T extends { id: string }>(
-  items: Iterable<T>,
-  rawId: unknown,
-): T {
-  const id = typeof rawId === 'string' ? rawId.trim() : ''
-  if (!id) throw new Error('所选资源已失效，请重新扫描')
-  const list = [...items]
-  const exact = list.find((item) => item.id === id)
-  if (exact) return exact
-  if (id.length >= 6) {
-    const matches = list.filter((item) => item.id.startsWith(id))
-    if (matches.length === 1) return matches[0]
-    if (matches.length > 1) {
-      throw new Error(`标识前缀「${id}」匹配到多个资源，请提供更长前缀`)
-    }
-  }
-  throw new Error('所选资源已失效，请重新扫描')
-}
+import { resolveCandidateById } from './candidate-resolve.js'
+export { resolveCandidateById } from './candidate-resolve.js'
 
 export function importSelected(
   resources: Resource[],
@@ -350,16 +334,24 @@ export function importSelected(
   selections: Selection[],
 ) {
   if (!Array.isArray(selections)) throw new Error('请选择要导入的资源')
-  const selected: { id: string; resource: Resource; replace: boolean }[] = []
+  const selectedById = new Map<
+    string,
+    { id: string; resource: Resource; replace: boolean }
+  >()
   for (const choice of selections) {
     const item = resolveCandidateById(candidates, choice?.id)
+    const existing = selectedById.get(item.id)
+    if (existing) {
+      if (choice.replace === true) existing.replace = true
+      continue
+    }
     const resource = canonicalizeImportedPlugin({ ...item.resource })
     if (item.targetId)
       resource.tags = [
         ...new Set([...(resource.tags ?? []), item.targetId]),
       ].sort()
     if (
-      selected.some(
+      [...selectedById.values()].some(
         (entry) =>
           matching([entry.resource], resource) &&
           !sameContent(entry.resource, resource),
@@ -367,9 +359,13 @@ export function importSelected(
     ) {
       throw new Error(`「${resource.name}」有多个版本，请保留其中一个`)
     }
-    selected.push({ id: item.id, resource, replace: choice.replace === true })
+    selectedById.set(item.id, {
+      id: item.id,
+      resource,
+      replace: choice.replace === true,
+    })
   }
-  return selected.map((item) => ({
+  return [...selectedById.values()].map((item) => ({
     id: item.id,
     resource: upsert(resources, item.resource, item.replace),
   }))

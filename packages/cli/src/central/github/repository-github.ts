@@ -11,6 +11,7 @@ import {
   importSelected,
   matching,
   normalizeCandidates,
+  resolveCandidateById,
   resourceKey,
   sameContent,
 } from '../resource.js'
@@ -193,7 +194,9 @@ export function importGithubResources(
   const tracked = new Set(
     sources.flatMap((source) => Object.values(source.bindings)),
   )
-  const selected = new Set(choices.map((choice) => choice.id))
+  const selected = new Set(
+    choices.map((choice) => resolveCandidateById(candidates, choice?.id).id),
+  )
   for (const candidate of candidates) {
     if (!selected.has(candidate.id)) continue
     const existing = matching(resources, candidate.resource)

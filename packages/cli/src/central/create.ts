@@ -1,4 +1,16 @@
+import { isMap, parseDocument } from 'yaml'
 import { isSkillName, skillNameProblem } from './validation.js'
+
+function stripValidFrontmatter(raw: string): string {
+  const withoutBom = raw.replace(/^\uFEFF/u, '')
+  const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)(?:\r?\n)*/u.exec(
+    withoutBom,
+  )
+  if (!match) return withoutBom
+  const doc = parseDocument(match[1], { prettyErrors: false })
+  if (doc.errors.length || !isMap(doc.contents)) return withoutBom
+  return withoutBom.slice(match[0].length)
+}
 
 function requiredText(value: unknown, label: string) {
   if (typeof value !== 'string' || !value.trim())
@@ -21,7 +33,9 @@ export function newResource(input: Record<string, unknown>) {
     const body = input.text
     if (typeof body !== 'string' || !body.trim())
       throw new Error('请填写 Skill 正文。')
-    const text = `---\nname: ${JSON.stringify(id)}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}${body.endsWith('\n') ? '' : '\n'}`
+    const strippedBody = stripValidFrontmatter(body)
+    if (!strippedBody.trim()) throw new Error('请填写 Skill 正文。')
+    const text = `---\nname: ${JSON.stringify(id)}\ndescription: ${JSON.stringify(description)}\n---\n\n${strippedBody}${strippedBody.endsWith('\n') ? '' : '\n'}`
     return {
       ...base,
       files: { 'SKILL.md': Buffer.from(text).toString('base64') },

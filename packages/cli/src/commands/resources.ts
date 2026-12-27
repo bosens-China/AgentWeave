@@ -348,7 +348,11 @@ export async function handleResourceCommands(
     if (!args[0]) throw new Error('请提供资源标识。')
     if (!(await confirm('从中央仓库删除该资源？'))) return true
     await run('delete-resource', { key: args[0] })
-    print(values.json ? { removed: true } : '已从中央仓库删除。')
+    print(
+      values.json
+        ? { removed: true, key: args[0] }
+        : `已从中央仓库删除 ${args[0]}（如需同时从各平台清理旧副本，请执行 agentweave prune --all --resource ${args[0]}）。`,
+    )
     return true
   }
   if (command === 'github') {

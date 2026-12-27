@@ -172,7 +172,11 @@ export function describeDelivery(
     return false
   })()
   const rulesFallbackPath = rulesFallbackPaths?.get(plugin.id)
-  for (const kind of plugin.unsupported ?? []) {
+  const auxiliaryKinds = new Set(plugin.unsupported ?? [])
+  if (Object.keys(plugin.files ?? {}).some((p) => p.startsWith('rules/'))) {
+    auxiliaryKinds.add('rules')
+  }
+  for (const kind of auxiliaryKinds) {
     if (kind === 'rules' && !targetSupportsRules && rulesFallbackPath) {
       items.push({
         key: kind,

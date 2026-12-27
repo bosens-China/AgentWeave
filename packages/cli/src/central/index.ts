@@ -283,7 +283,9 @@ export function createRepository(
             (item) => resourceKey(item) === resourceKey(clean),
           )
           if (!current || fingerprint(current) !== revision)
-            throw new Error('资源已被其他操作更新，请重新打开后再保存。')
+            throw new Error(
+              `资源已被其他操作更新，请重新运行 agentweave show ${resourceKey(clean)} --json 获取最新 revision 后再保存。`,
+            )
         }
         return upsert(resources, clean, replace === true)
       }, true)

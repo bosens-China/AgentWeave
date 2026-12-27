@@ -1,6 +1,7 @@
-import type {
-  GithubSourceMode,
-  GithubSourceOptions,
+import {
+  RELEASE_BUNDLE_FILE,
+  type GithubSourceMode,
+  type GithubSourceOptions,
 } from '@agentweave/protocol'
 import { createHash } from 'node:crypto'
 import { validFilePath, validSegment } from '../../adapters/files.js'
@@ -51,8 +52,10 @@ export function buildGithubSourceId(
   },
 ): string {
   const hasRelease = meta.sourceMode === 'release' || Boolean(meta.asset)
+  const normalizedAsset =
+    meta.asset && meta.asset !== RELEASE_BUNDLE_FILE ? meta.asset : ''
   const parts = hasRelease
-    ? [canonical, 'release', meta.ref ?? '', meta.asset ?? '']
+    ? [canonical, 'release', meta.ref ?? '', normalizedAsset]
     : meta.ref || meta.subPath
       ? [canonical, 'git', meta.ref ?? '', meta.subPath ?? '']
       : [canonical]

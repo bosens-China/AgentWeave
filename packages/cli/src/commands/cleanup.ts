@@ -29,7 +29,9 @@ export async function handlePluginCommand(args: string[], ctx: CliContext) {
     ctx.values.target?.length ? ctx.values.target : rest,
   )
   const plugins = splitListArgs(ctx.values.plugin)
-  const dryRun = ctx.values['dry-run'] === true
+  const dryRun =
+    ctx.values['dry-run'] === true ||
+    (ctx.values.apply !== true && ctx.values.yes !== true)
 
   const preview = await ctx.run('inspect-plugin-cleanup', {
     ...(targetIds ? { targetIds } : {}),
@@ -37,7 +39,7 @@ export async function handlePluginCommand(args: string[], ctx: CliContext) {
   })
 
   if (dryRun || !preview.items.length) {
-    if (ctx.values.json) return ctx.print(preview)
+    if (ctx.values.json) return ctx.print({ ...preview, dryRun })
     const lines: string[] = []
     for (const w of preview.warnings ?? []) lines.push(`提示  ${w}`)
     if (!preview.items.length) {
@@ -50,6 +52,7 @@ export async function handlePluginCommand(args: string[], ctx: CliContext) {
         `  - ${item.targetName} (${item.targetId}) · ${item.pluginName} · ${REASON_LABEL[item.reason] ?? item.reason} → ${item.path}`,
       )
     }
+    lines.push('提示  追加 --apply --yes 执行以上清理。')
     return ctx.print(lines.join('\n'))
   }
 

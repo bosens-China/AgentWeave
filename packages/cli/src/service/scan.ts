@@ -15,6 +15,11 @@ import { readMcp } from '../adapters/mcp/mcp.js'
 import { matchesProjectedMcp } from '../adapters/mcp/mcp-project.js'
 import { resolveTargets, targetFor } from '../adapters/targets.js'
 import {
+  EMPTY_SYNC_POLICY,
+  isResourceAllowedForTarget,
+  readSyncPolicy,
+} from '../central/sync-policy.js'
+import {
   compared as compareResources,
   matching,
   sameContent,
@@ -47,8 +52,13 @@ export function createScanHelpers({
     const targetIds = stringList(body.targetIds, 'Agent', true)
     const result = await scanTargets({ home, repositoryRoot, targetIds })
     const { candidates, warnings, issues, sources, targets } = result
-    const resources = await listResources()
-    const settings = await readSettings()
+    const [resources, settings, syncPolicy] = await Promise.all([
+      listResources(),
+      readSettings(),
+      repositoryRoot
+        ? readSyncPolicy(repositoryRoot)
+        : Promise.resolve(EMPTY_SYNC_POLICY),
+    ])
     const { bindings = [], localSnapshot } = settings
     const { snapshot, changes, removed } = compareLocalSnapshot(
       localSnapshot,
@@ -103,9 +113,27 @@ export function createScanHelpers({
         ({ plugin, resource }) => keyOf(plugin) + '/' + keyOf(resource),
       ),
     ])
-    const missingBindings = bindings.filter(
-      (b) =>
-        availableKeys.has(b.key) &&
+    const missingBindings = bindings.filter((b) => {
+      if (!availableKeys.has(b.key)) return false
+      if (
+        !isResourceAllowedForTarget(syncPolicy, b.targetId, {
+          kind: b.kind,
+          id: b.id,
+        })
+      ) {
+        return false
+      }
+      const pluginMatch = /^plugin:([^/]+)\//u.exec(b.key)
+      if (
+        pluginMatch &&
+        !isResourceAllowedForTarget(syncPolicy, b.targetId, {
+          kind: 'plugin',
+          id: pluginMatch[1],
+        })
+      ) {
+        return false
+      }
+      return (
         targets.some((t) => t.id === b.targetId) &&
         !issues.some((i) => i.targetId === b.targetId && i.kind === b.kind) &&
         !candidates.some(
@@ -113,8 +141,9 @@ export function createScanHelpers({
             (c.readers?.includes(b.targetId) || c.targetId === b.targetId) &&
             c.resource.kind === b.kind &&
             c.resource.id === b.id,
-        ),
-    )
+        )
+      )
+    })
     const missing = missingBindings.map(({ key, targetId, kind, name }) => ({
       key,
       targetId,
