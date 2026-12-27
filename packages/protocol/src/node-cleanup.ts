@@ -173,6 +173,40 @@ export async function inspectPluginCleanup(options: {
     }
   }
 
+  // 5. 扫描 Codex / Claude Code 插件缓存中卸载/升级后遗留的 AgentWeave 空目录
+  const nativeCacheTargets = [
+    { targetId: 'codex', targetName: 'Codex', relDir: '.codex/plugins/cache' },
+    {
+      targetId: 'claude',
+      targetName: 'Claude Code',
+      relDir: '.claude/plugins/cache',
+    },
+  ] as const
+  const agentWeaveMarketRe = /^agentweave-([a-z0-9._-]+)-([a-f0-9]{16,24})$/u
+  for (const cacheTarget of nativeCacheTargets) {
+    if (targetFilter && !targetFilter.has(cacheTarget.targetId)) continue
+    const cacheDir = join(home, cacheTarget.relDir)
+    if (!(await isRealDirectory(cacheDir))) continue
+    for (const entry of await readdir(cacheDir, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+      const match = agentWeaveMarketRe.exec(entry.name)
+      if (!match) continue
+      const pluginName = match[1]
+      if (pluginFilter && !pluginFilter.has(pluginName)) continue
+      const fullPath = resolve(join(cacheDir, entry.name))
+      if (found.has(pathKey(fullPath))) continue
+      if (!(await isEmptyRealDirectory(fullPath))) continue
+      found.set(pathKey(fullPath), {
+        id: candidateId(cacheTarget.targetId, fullPath),
+        targetId: cacheTarget.targetId,
+        targetName: cacheTarget.targetName,
+        pluginName,
+        path: fullPath,
+        reason: 'occupied-empty-dir',
+      })
+    }
+  }
+
   const items: PluginCleanupOutcomeItem[] = [...found.values()].map((item) => ({
     ...item,
     status: 'pending',

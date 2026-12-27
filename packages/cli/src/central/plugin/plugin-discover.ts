@@ -23,6 +23,7 @@ import {
   claimedByExternalSpec,
   collectExternalPrivateDirs,
   collectNativePluginOutputDirs,
+  declaredBuildTargetDirs,
   discoverStandaloneMcpResources,
   ignoredBuildDirectories,
   insideAnyFolder,
@@ -47,6 +48,7 @@ export function discoverResources(
   const effectiveAdapters = mergeDiscoverAdapters(externalAdapters)
   const resources: Resource[] = []
   const pluginFolders = new Set<string>()
+  const buildTargetDirs = declaredBuildTargetDirs(files)
   const skippedBuildDirs = ignoredBuildDirectories(files)
   const extraPrivateDirs = collectExternalPrivateDirs(effectiveAdapters)
   function inspect<T>(path: string, parse: () => T): T | undefined {
@@ -75,6 +77,7 @@ export function discoverResources(
       const directory = posix.dirname(path)
       if (directory === '.' || !isAgentWeaveSourceDir(directory)) continue
       if (only && directory) continue
+      if (insideAnyFolder(directory, buildTargetDirs)) continue
       if (insideAnyFolder(directory, skippedBuildDirs)) continue
       if (insideAnyFolder(directory, pluginFolders)) continue
       const plugin = inspect(path, () =>

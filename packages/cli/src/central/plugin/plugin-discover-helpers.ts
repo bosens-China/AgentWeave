@@ -1,20 +1,20 @@
 import { PLATFORM_ADAPTERS } from '@agentweave/adapters'
-import {
-  AGENTWEAVE_CONFIG_FILES,
-  AGENTWEAVE_SOURCE_DIR,
-  BUILD_MANIFEST_FILE,
-} from '@agentweave/core'
-import {
-  SOURCE_SNAPSHOT_DIR,
-  type BuildManifest,
-  type ExternalAdapterConfig,
-  type PluginFormat,
-  type Resource,
+import { AGENTWEAVE_CONFIG_FILES } from '@agentweave/core'
+import type {
+  ExternalAdapterConfig,
+  PluginFormat,
+  Resource,
 } from '@agentweave/protocol'
 import { posix } from 'node:path'
 import { parse as parseToml } from 'smol-toml'
 import type { ExternalPluginDriver, Tree } from '../../adapters/types.js'
 import { jsonAt, mcpResources, toText } from './plugin.js'
+export {
+  declaredBuildTargetDirs,
+  ignoredBuildDirectories,
+  insideAnyFolder,
+  isAgentWeaveSourceDir,
+} from './plugin-build-dirs.js'
 
 export type ExternalDiscoverAdapter = {
   config: ExternalAdapterConfig
@@ -52,118 +52,6 @@ export function mergeDiscoverAdapters(
     })
   }
   return [...official, ...externalAdapters]
-}
-
-const CANONICAL_BUILD_ORDER = ['cursor', 'antigravity', 'claude', 'codex']
-
-export function isAgentWeaveSourceDir(directory: string): boolean {
-  if (directory === AGENTWEAVE_SOURCE_DIR) return true
-  if (directory.startsWith(`${AGENTWEAVE_SOURCE_DIR}/`)) {
-    // agentweave/<pluginName>
-    return directory.split('/').length === 2
-  }
-  // <pkg>/agentweave
-  return directory.endsWith(`/${AGENTWEAVE_SOURCE_DIR}`)
-}
-
-function hasAgentWeaveSource(files: Tree['files']): boolean {
-  return Object.keys(files).some((path) => {
-    if (posix.basename(path) !== 'plugin.json') return false
-    const dir = posix.dirname(path)
-    return dir !== '.' && isAgentWeaveSourceDir(dir)
-  })
-}
-
-export function ignoredBuildDirectories(files: Tree['files']): Set<string> {
-  const ignored = new Set<string>()
-  const buildManifestPaths = Object.keys(files).filter(
-    (path) =>
-      path === BUILD_MANIFEST_FILE || path.endsWith(`/${BUILD_MANIFEST_FILE}`),
-  )
-  if (
-    Object.keys(files).some((path) =>
-      path.startsWith(`${SOURCE_SNAPSHOT_DIR}/`),
-    )
-  ) {
-    ignored.add(SOURCE_SNAPSHOT_DIR)
-  }
-  if (!buildManifestPaths.length) return ignored
-
-  const hasCanonicalSource =
-    hasAgentWeaveSource(files) ||
-    Object.hasOwn(files, 'plugin.json') ||
-    AGENTWEAVE_CONFIG_FILES.some((file) => Object.hasOwn(files, file))
-
-  for (const manifestPath of buildManifestPaths) {
-    const buildDir =
-      manifestPath === BUILD_MANIFEST_FILE ? '' : posix.dirname(manifestPath)
-    const parsed = jsonAt(files, manifestPath) as Partial<BuildManifest> | null
-    if (!parsed || !Array.isArray(parsed.targets) || !parsed.targets.length)
-      continue
-    const targetDirs = parsed.targets
-      .filter(
-        (
-          item,
-        ): item is {
-          targetId: string
-          pluginName?: string
-          dir: string
-          files: number
-          warnings: string[]
-        } =>
-          Boolean(
-            item &&
-            typeof item.dir === 'string' &&
-            typeof item.targetId === 'string',
-          ),
-      )
-      .map((item) => ({
-        targetId: item.targetId,
-        pluginName: item.pluginName ?? parsed.pluginName ?? '',
-        dir: buildDir ? posix.join(buildDir, item.dir) : item.dir,
-        files: item.files,
-      }))
-    if (!targetDirs.length) continue
-    if (hasCanonicalSource) {
-      if (buildDir) {
-        // Source repo already contains canonical source; skip the entire CI output dir.
-        ignored.add(buildDir)
-      } else {
-        // Root build output alongside canonical agentweave/ source: ignore every built target dir.
-        for (const entry of targetDirs) ignored.add(entry.dir)
-      }
-    } else {
-      // Output-only repo: per plugin, keep a single non-empty canonical target and ignore other compiled copies.
-      const byPlugin = new Map<string, typeof targetDirs>()
-      for (const entry of targetDirs) {
-        const list = byPlugin.get(entry.pluginName) ?? []
-        list.push(entry)
-        byPlugin.set(entry.pluginName, list)
-      }
-      for (const entries of byPlugin.values()) {
-        const nonEmpty = entries.filter((entry) => entry.files > 0)
-        const candidates = nonEmpty.length ? nonEmpty : entries
-        const preferred =
-          CANONICAL_BUILD_ORDER.map((id) =>
-            candidates.find((entry) => entry.targetId === id),
-          ).find(Boolean) ?? candidates[0]
-        for (const entry of entries) {
-          if (entry.dir !== preferred.dir) ignored.add(entry.dir)
-        }
-      }
-    }
-  }
-  return ignored
-}
-
-export function insideAnyFolder(
-  path: string,
-  folders: Iterable<string>,
-): boolean {
-  for (const folder of folders) {
-    if (!folder || folder === path || path.startsWith(`${folder}/`)) return true
-  }
-  return false
 }
 
 export function collectExternalPrivateDirs(

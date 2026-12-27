@@ -1,6 +1,6 @@
 import { PLATFORM_ADAPTERS } from '@agentweave/adapters'
 import { AGENTWEAVE_CONFIG_FILES, BUILD_MANIFEST_FILE } from '@agentweave/core'
-import type { ResourceKind } from '@agentweave/protocol'
+import { SOURCE_SNAPSHOT_DIR, type ResourceKind } from '@agentweave/protocol'
 import { posix } from 'node:path'
 import type { LoadedExternalAdapter } from '../../adapters/external/external.js'
 import type { GithubSnapshot } from './github.js'
@@ -27,7 +27,9 @@ function hasAgentWeaveSourceManifest(paths: readonly string[]): boolean {
   return paths.some((path) => {
     if (posix.basename(path) !== 'plugin.json') return false
     const dir = posix.dirname(path)
-    if (dir === '.') return false
+    if (dir === '.' || dir.split('/').includes(SOURCE_SNAPSHOT_DIR)) {
+      return false
+    }
     return (
       dir === 'agentweave' ||
       (dir.startsWith('agentweave/') && dir.split('/').length === 2) ||

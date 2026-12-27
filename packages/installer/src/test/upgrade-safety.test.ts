@@ -314,3 +314,49 @@ it('cleans stale temp dirs under ~/.agentweave/tmp while protecting preserved ro
     await readFile(join(preservedBackupStage, 'backup/old.txt'), 'utf8'),
   ).toBe('keep')
 })
+
+it('cleans empty AgentWeave marketplace cache dirs under Codex without touching active or foreign dirs', async () => {
+  const home = await makeTempDir()
+  const codexCache = join(home, '.codex/plugins/cache')
+  const emptyOldInstallerDir = join(
+    codexCache,
+    'agentweave-loci-75ff3790d770f656',
+  )
+  const emptyOldCliDir = join(
+    codexCache,
+    'agentweave-loci-178d36bd82f5dcbfebd6b9bb',
+  )
+  const activeNonEmptyDir = join(
+    codexCache,
+    'agentweave-agentweave-d8466b79610b7048',
+  )
+  const foreignEmptyDir = join(codexCache, 'openai-bundled')
+
+  await mkdir(emptyOldInstallerDir, { recursive: true })
+  await mkdir(emptyOldCliDir, { recursive: true })
+  await mkdir(join(activeNonEmptyDir, 'agentweave/1.0.0'), { recursive: true })
+  await mkdir(foreignEmptyDir, { recursive: true })
+
+  const preview = await inspectPluginCleanup({
+    home,
+    targetIds: ['codex'],
+    plugins: ['loci'],
+  })
+  expect(preview.items.map((item) => item.path).sort()).toEqual(
+    [emptyOldCliDir, emptyOldInstallerDir].sort(),
+  )
+  expect(preview.items.every((i) => i.reason === 'occupied-empty-dir')).toBe(
+    true,
+  )
+
+  const applied = await applyPluginCleanup({
+    home,
+    targetIds: ['codex'],
+    dryRun: false,
+  })
+  expect(applied.cleanedCount).toBe(2)
+  await expect(lstat(emptyOldInstallerDir)).rejects.toThrow()
+  await expect(lstat(emptyOldCliDir)).rejects.toThrow()
+  expect((await lstat(activeNonEmptyDir)).isDirectory()).toBe(true)
+  expect((await lstat(foreignEmptyDir)).isDirectory()).toBe(true)
+})

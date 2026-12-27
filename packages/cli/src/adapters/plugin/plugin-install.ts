@@ -1,10 +1,14 @@
-import { execFileCrossPlatform } from '@agentweave/protocol/node'
+import {
+  execFileCrossPlatform,
+  isBusyFsError,
+  recordPendingCleanup,
+} from '@agentweave/protocol/node'
 import type { OperationProgressReporter } from '@agentweave/protocol'
 import { agentExecutable } from '../installed.js'
 import { errorMessage } from '../../errors.js'
 import { stripCodexAgentPaths } from './codex-agents.js'
 import type { NativeTarget, PluginOperation, Tree } from '../types.js'
-import { lstat, mkdir, rm } from 'node:fs/promises'
+import { lstat, mkdir, readdir, rm, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   applyFileOperations,
@@ -292,12 +296,42 @@ export async function applyPluginOperations(
   }
   async function cleanMarketplace(nativeId: string) {
     if (!nativeId.includes('@')) return
-    const [, market] = safeNativeId(nativeId)
-    if (!/^agentweave-[a-z0-9._-]+-[a-f0-9]{24}$/.test(market)) return
+    const [pluginId, market] = safeNativeId(nativeId)
+    if (!/^agentweave-[a-z0-9._-]+-[a-f0-9]{16,24}$/.test(market)) return
     const directory = join(root, market)
-    if (!(await pathState(directory))) return
-    await assertParents(target.home, directory)
-    await run(['marketplace', 'remove', market, ...(codex ? ['--json'] : [])])
-    await rm(directory, { recursive: true, force: true })
+    if (await pathState(directory)) {
+      await assertParents(target.home, directory)
+      await run([
+        'marketplace',
+        'remove',
+        market,
+        ...(codex ? ['--json'] : []),
+      ]).catch(() => {})
+      await rm(directory, { recursive: true, force: true })
+    }
+    if (codex && plugin) {
+      const cacheDir = join(plugin.root, 'plugins/cache', market)
+      const info = await optional(lstat, cacheDir)
+      if (info?.isDirectory() && !info.isSymbolicLink()) {
+        const entries = await optional((dir) => readdir(dir), cacheDir)
+        if (entries && entries.length === 0) {
+          try {
+            await rmdir(cacheDir)
+          } catch (error) {
+            if (isBusyFsError(error)) {
+              await recordPendingCleanup(target.home, [
+                {
+                  targetId: target.id,
+                  targetName: target.name,
+                  pluginName: pluginId,
+                  path: cacheDir,
+                  reason: 'occupied-empty-dir',
+                },
+              ]).catch(() => {})
+            }
+          }
+        }
+      }
+    }
   }
 }

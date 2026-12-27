@@ -323,11 +323,10 @@ it('narrows full-repo GitHub entries to plugin and skill subtrees on large code 
     { path: 'packages/pi-ext/package.json', mode: '100644', oid: 'f' },
     { path: 'packages/pi-ext/extensions/index.js', mode: '100644', oid: 'g' },
   ]
-  const narrowed = narrowGithubEntries(
-    entries,
-    ['internal/cbm/symlink-file'],
-    { directory: '', name: 'codebase-memory-mcp' },
-  )
+  const narrowed = narrowGithubEntries(entries, ['internal/cbm/symlink-file'], {
+    directory: '',
+    name: 'codebase-memory-mcp',
+  })
   expect(narrowed.entries.map((item) => item.path)).toEqual([
     'plugin/.claude-plugin/plugin.json',
     'plugin/.mcp.json',
@@ -394,4 +393,71 @@ it('migrates legacy portable GitHub bindings to native format candidates when wa
   expect(eligible).toHaveLength(1)
   expect(eligible[0].resource.format).toBe('codex')
   expect(bindings.get(eligible[0].id)).toBe('plugin:ponytail')
+})
+
+it('discovers compiled plugin named agentweave from Release archive containing .agentweave-source/agentweave', () => {
+  const skill = Buffer.from(
+    '---\nname: agentweave-cli\ndescription: CLI skill\n---\nBody',
+  ).toString('base64')
+  const files = {
+    'agentweave-build.json': encode({
+      version: 3,
+      installApiVersion: 1,
+      pluginName: 'agentweave',
+      pluginVersion: '1.0.0',
+      targets: [
+        {
+          targetId: 'cursor',
+          pluginName: 'agentweave',
+          dir: 'cursor/agentweave',
+          files: 2,
+          warnings: [],
+        },
+        {
+          targetId: 'antigravity',
+          pluginName: 'agentweave',
+          dir: 'antigravity/agentweave',
+          files: 2,
+          warnings: [],
+        },
+        {
+          targetId: 'codex',
+          pluginName: 'agentweave',
+          dir: 'codex/agentweave',
+          files: 2,
+          warnings: [],
+        },
+      ],
+    }),
+    '.agentweave-source/agentweave/plugin.json': encode({
+      name: 'agentweave',
+      version: '1.0.0',
+    }),
+    'cursor/agentweave/.cursor-plugin/plugin.json': encode({
+      name: 'agentweave',
+      version: '1.0.0',
+      description: 'Official AgentWeave plugin',
+      skills: './skills/',
+    }),
+    'cursor/agentweave/skills/agentweave-cli/SKILL.md': skill,
+    'antigravity/agentweave/plugin.json': encode({
+      name: 'agentweave',
+      version: '1.0.0',
+      description: 'Official AgentWeave plugin',
+    }),
+    'antigravity/agentweave/skills/agentweave-cli/SKILL.md': skill,
+    'codex/agentweave/plugin.json': encode({
+      name: 'agentweave',
+      version: '1.0.0',
+      description: 'Official AgentWeave plugin',
+    }),
+    'codex/agentweave/skills/agentweave-cli/SKILL.md': skill,
+  }
+  const found = discoverResources(files, {}, 'AgentWeave')
+  expect(found).toHaveLength(1)
+  expect(found[0]).toMatchObject({
+    kind: 'plugin',
+    id: 'agentweave',
+    sourcePath: 'cursor/agentweave',
+  })
 })
