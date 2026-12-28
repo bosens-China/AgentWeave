@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.1](https://github.com/bosens-China/AgentWeave/compare/cli-v1.2.0...cli-v1.2.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **core:** 构建期校验 SKILL.md 的 YAML 元数据与 description 1024 字符上限 ([1456d3c](https://github.com/bosens-China/AgentWeave/commit/1456d3cd57348fd67727ee4c0c6cf2ec4601ac51))
+
 ## [1.2.0](https://github.com/bosens-China/AgentWeave/compare/cli-v1.1.0...cli-v1.2.0) (2026-12-27)
 
 
