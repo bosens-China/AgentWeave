@@ -278,4 +278,32 @@ export default {
       runCoreCli(['build', dir, '--out', '..'], { log: () => {} }),
     ).rejects.toThrow('outDir 不能包含 ..')
   })
+
+  it('rejects SKILL.md frontmatter description longer than 1024 characters during build', async () => {
+    const dir = await makeTempDir('aw-skill-desc-limit-')
+    await mkdir(join(dir, 'agentweave/skills/verbose'), { recursive: true })
+    await writeFile(
+      join(dir, 'agentweave/plugin.json'),
+      JSON.stringify({ name: 'desc-kit', version: '1.0.0' }),
+    )
+    const tooLong = 'a'.repeat(1025)
+    await writeFile(
+      join(dir, 'agentweave/skills/verbose/SKILL.md'),
+      `---\nname: verbose\ndescription: ${tooLong}\n---\n\nBody\n`,
+    )
+    await expect(
+      buildPluginProject({ from: dir, targets: ['cursor'] }),
+    ).rejects.toThrow('description 最多 1024 个字符；当前 1025 个字符')
+
+    const exactLimit = 'a'.repeat(1024)
+    await writeFile(
+      join(dir, 'agentweave/skills/verbose/SKILL.md'),
+      `---\nname: verbose\ndescription: ${exactLimit}\n---\n\nBody\n`,
+    )
+    const manifest = await buildPluginProject({
+      from: dir,
+      targets: ['cursor'],
+    })
+    expect(manifest.targets).toHaveLength(1)
+  })
 })

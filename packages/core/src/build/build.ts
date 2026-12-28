@@ -5,6 +5,7 @@ import {
   type BuildTargetSummary,
 } from '@agentweave/protocol'
 import { relative, resolve, sep } from 'node:path'
+import { isMap, parseDocument } from 'yaml'
 import { assertAdapterApiVersion, type UnifiedAdapter } from '../adapter.js'
 import { OFFICIAL_ADAPTERS } from '../adapters/registry.js'
 import { EmptyTargetPluginError } from '../compile/compile.js'
@@ -51,6 +52,35 @@ function skippedInstallMeta(
     supported: false,
     unsupportedReason: reason,
     steps: [],
+  }
+}
+
+const MAX_SKILL_DESCRIPTION_LENGTH = 1024
+
+function validatePluginSkillFrontmatter(source: PluginSource) {
+  for (const skill of source.skills) {
+    const encoded = skill.files['SKILL.md']
+    if (!encoded) continue
+    const text = Buffer.from(encoded, 'base64').toString('utf8')
+    const header =
+      /^(?:\uFEFF)?---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(text)?.[1]
+    if (header === undefined) continue
+    const doc = parseDocument(header, { prettyErrors: false })
+    if (doc.errors.length) {
+      throw new Error(
+        `插件「${source.meta.name}」的 skills/${skill.id}/SKILL.md：YAML 元数据格式无效：${doc.errors[0].message}`,
+      )
+    }
+    if (!isMap(doc.contents)) continue
+    const description = doc.get('description')
+    if (typeof description === 'string') {
+      const length = [...description].length
+      if (length > MAX_SKILL_DESCRIPTION_LENGTH) {
+        throw new Error(
+          `插件「${source.meta.name}」的 skills/${skill.id}/SKILL.md：description 最多 ${MAX_SKILL_DESCRIPTION_LENGTH} 个字符；当前 ${length} 个字符`,
+        )
+      }
+    }
   }
 }
 
@@ -111,6 +141,7 @@ export async function buildPluginProject(
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(source.meta.name)) {
       throw new Error(`插件名称包含非法路径字符：${source.meta.name}`)
     }
+    validatePluginSkillFrontmatter(source)
     for (const targetId of targetIds) {
       const relTargetDir = `${targetId}/${source.meta.name}`
       const plugin = adapters.get(targetId)
