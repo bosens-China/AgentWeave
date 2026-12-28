@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.3.0...plugin-v1.3.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **plugin:** 精简 agentweave-cli Skill 的 description 至 1024 字符上限以内 ([e1c2ec5](https://github.com/bosens-China/AgentWeave/commit/e1c2ec5b818a263fccbc8aa3dc90f3468516108e))
+
 ## [1.3.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.2.0...plugin-v1.3.0) (2026-12-28)
 
 
