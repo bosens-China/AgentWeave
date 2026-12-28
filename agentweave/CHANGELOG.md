@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.2.0...plugin-v1.3.0) (2026-12-28)
+
+
+### Features
+
+* **plugin:** 补充官方 Skill 远程仓库一键安装路由与双入口边界规范 ([34959f4](https://github.com/bosens-China/AgentWeave/commit/34959f4374d56d6b49b5ddb973c65afae35b4aec))
+
 ## [1.2.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.1.0...plugin-v1.2.0) (2026-12-27)
 
 
