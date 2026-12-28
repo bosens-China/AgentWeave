@@ -1,6 +1,6 @@
 ---
 name: agentweave-cli
-description: Use the AI-First AgentWeave management CLI (`@agentweave/cli` / `agentweave`) to inspect local agent configurations (`inspect`), organize and maintain the central standard-protocol store (`~/AgentWeave/store/`), deterministically sync Skills, MCP servers, global rules (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / Cursor `.mdc`), and plugins across local AI coding agents (Codex, Claude Code, Cursor, Antigravity, Pi, and external adapters) (`sync`), and explicitly prune untracked redundancies (`prune`). Trigger when auditing local agent configs, importing or normalizing resources into `~/AgentWeave/store/`, syncing global rules or cross-platform resources, inspecting or cleaning orphaned plugin rule blocks (`rules inspect` / `rules clean`), or cleaning verified old plugin or temp directory residuals (`plugin cleanup`).
+description: Use the AI-First AgentWeave management CLI (`@agentweave/cli` / `agentweave`) to inspect local agent configurations (`inspect`), organize and maintain the central standard-protocol store (`~/AgentWeave/store/`), install remote GitHub Skills/MCP/plugins into the central store (`github preview` / `github add`), deterministically sync Skills, MCP servers, global rules (`AGENTS.md` / `CLAUDE.md` / `GEMINI.md` / Cursor `.mdc`), and plugins across local AI coding agents (Codex, Claude Code, Cursor, Antigravity, Pi, and external adapters) (`sync` + `policy`), and explicitly prune untracked redundancies (`prune`). Trigger whenever auditing local agent configs, importing or normalizing resources into `~/AgentWeave/store/`, handling user requests to install global Skills/MCP/plugins from a GitHub repo or URL on a machine with a central store, syncing global rules or cross-platform resources, configuring differential distribution policies, inspecting or cleaning orphaned plugin rule blocks (`rules inspect` / `rules clean`), or cleaning verified old plugin or temp directory residuals (`plugin cleanup`).
 ---
 
 # AgentWeave 管理端 CLI（AI-First）
@@ -24,6 +24,24 @@ description: Use the AI-First AgentWeave management CLI (`@agentweave/cli` / `ag
    - 非标准第三方插件目录、需要裁剪合并的配置或损坏文件：由 AI 直接读取 `inspect` 返回的 `physicalPath`，按标准协议格式（`store/AGENTS.md`、`store/skills/`、`store/mcp.json`、`store/plugins/`）整理并写入中央仓库。
 3. **确定性单向同步（`sync`）**：先运行 `agentweave sync --all --json` 预览，确认后执行 `agentweave sync --all --apply --yes --json`。`sync` 对中央仓库中存在的资源一律执行确定性新增与覆盖，绝不隐式删除未纳管本地项，并将所有不在中央仓库中的非内置项汇总至 `untracked[]`。
 4. **人类审批后显式清理（`prune`）**：将 `sync` 返回的 `untracked[]` 或 `agentweave prune --all --json` 预览清单清晰汇报给用户（说明将删除的目标、原因与路径），待用户明确批准后再执行 `agentweave prune --all --apply --yes --json`（或按 `--target` / `--kind` / `--resource` 精确清理）。
+
+### 从远程仓库安装（一句话需求默认路由）
+
+当用户直接发来一个 GitHub 仓库或链接并要求「安装里面的 Skill / MCP / 插件」时，按以下决策链处理：
+
+1. **自动探测本机模式**：检查本机是否已安装 `agentweave` CLI 且中央仓库（`~/AgentWeave/store/` 或 `$AGENTWEAVE_HOME/store/`）已存在。
+   - **已启用中央仓库**：默认一律**先入中央仓库，再 `sync` 分发**，避免游离在 `store/` 外导致后续被 `prune` 标为 `untracked`。
+   - **未启用中央仓库**：走无状态直装（标准构建包走 `npx @agentweave/install`，纯 Skill 仓可用 `npx skills` 或按需询问是否初始化中央仓库）。
+2. **作用范围与平台限定持久化**：
+   - 未声明范围时默认安装为**本机全局配置**；仅当用户明确要求“只装当前项目”时才写入业务仓库的项目目录。
+   - 用户限定目标平台（如“只给 Codex 装”或“不要装到 Pi”）时，默认先入库，再用 `agentweave policy only` / `policy exclude` **持久化写入 `store/sync-policy.json`** 后执行 `sync --all`，并在结果中告知已记入策略（后续想全平台同步可清空策略）；仅当用户明确要求“仅这次试装、不改长期策略”时才只执行单次 `sync <AGENT> --resource ...`。
+3. **两段式仓库发现（CLI 标准检测 + Agent 非标准兜底）**：
+   - **第一段（确定性优先）**：一律先跑 `agentweave github preview <URL|owner/repo> --json`（稀疏部分克隆、分层探测 Release / 标准插件 / `SKILL.md` / 根级 MCP 与规则）。单插件或用户已点名具体项直接进入 `github add`；仓库含多个未点名项时先列清单请用户挑选。
+   - **第二段（非标准仓兜底）**：若 `github preview` 扫出 0 项或漏掉用户点名的非标准内容（如 README 里的 MCP 片段、散落提示词目录），由 AI 浅克隆（`git clone --depth 1`）至临时目录检索并按标准协议整理写入 `~/AgentWeave/store/`，完成后清理临时目录并执行 `sync`（同时告知用户该项未绑定 `github sync` 自动升级）。
+4. **风险分级审批**：
+   - **低风险闭环**：纯静态 Skill 且无同名冲突时，用户已明确授权安装，直接入库并 `sync` 后一次性汇报目标平台与路径。
+   - **必须暂停确认**：遇到 ① 中央仓库同名冲突（需 `--replace` 覆盖）、② 含可执行 MCP 命令/远程 URL、`hooks.json` 或需填写密钥环境变量（严禁编造凭据）、③ 同步后涉及 `prune` 删除原有本地文件或共享副本时，必须先暂停展示明细，获用户确认后再执行。
+5. **与独立安装器混用防打架**：在已启用中央仓库的机器上，若用户明确点名使用 `npx @agentweave/install` 或 `npx skills`，先简要提醒直装会游离在 `store/` 外、后续 `prune` 会标为未纳管，建议改走 `agentweave github add` + `sync`（或直装后顺手 `inspect` → `import` 收编入库）；若用户坚持直装则尊重指令直接执行。
 
 ---
 
@@ -289,12 +307,20 @@ agentweave sync opencode --json
 agentweave sync opencode --apply --yes --json
 ```
 
-### 配方 6：从 GitHub（自动 / 指定分支 / Releases）导入插件并分发
+### 配方 6：从 GitHub（自动 / 指定分支 / Releases）导入并分发（含按需平台限定）
 
 ```sh
+# 1. 先预览仓库可识别的插件、Skill 或 MCP（支持 owner/repo、分支目录 URL、Release）
 agentweave github preview owner/my-skills --json
-agentweave github add owner/my-skills <CANDIDATE_ID> --revision <REV> --json
-agentweave sync --all plugin --apply --yes --json
+
+# 2. 按可读 ID（KIND:ID / 8 位前缀）或无冲突 --yes 导入中央仓库
+agentweave github add owner/my-skills skill:demo --revision <REV> --json
+
+# 3. 若用户限定了目标平台，持久化写入分发策略（不限定则跳过此步）
+agentweave policy only skill:demo codex --json
+
+# 4. 确定性同步到各允许平台
+agentweave sync --all --apply --yes --json
 ```
 
 ### 配方 7：预览并清理各平台已核实的旧插件或临时目录残留

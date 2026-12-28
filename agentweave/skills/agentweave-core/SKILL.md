@@ -19,7 +19,7 @@ description: Author, configure, compose, build, extend, and globally install cro
 
 > **技能边界与核心契约（动手前必读）**：
 >
-> 1. **职责划分与双入口边界**：本 Skill（`agentweave-core`）负责**插件源码编写、适配器开发、Core 构建、官方 GitHub Action 发布与单插件零门槛直装（`@agentweave/install`）**——适合插件作者写进 README 给不建中央仓库的终端用户一键安装/卸载；日常管理本机中央仓库、`inspect` 盘点、确定性 `sync` 同步与 `prune` 清理请使用 `agentweave-cli` Skill。
+> 1. **职责划分与双入口边界**：本 Skill（`agentweave-core`）负责**插件源码编写、适配器开发、Core 构建、官方 GitHub Action 发布与单插件零门槛直装（`@agentweave/install`）**——适合插件作者写进 README 给不建中央仓库的终端用户一键安装/卸载；日常管理本机中央仓库、`inspect` 盘点、确定性 `sync` 同步与 `prune` 清理请使用 `agentweave-cli` Skill。若收到「帮我装这个仓库」请求且探测到本机已启用 `~/AgentWeave/store/` 中央仓库（同时用户未坚持无状态直装），优先切换 `agentweave-cli` 走 `github add` + `sync` 入库分发；若用户明确点名 `npx @agentweave/install` 则提醒其会游离在 `store/` 外（可装后 `import` 收编），用户坚持时照常执行。
 > 2. **`@agentweave/install` 的明确边界**：仅安装具备独立/部分插件包机制的平台（`pluginSupport: 'full' | 'partial'`，如 Codex / Claude Code / Cursor / Antigravity / Pi），确保覆盖升级零残留。不支持独立插件包的平台（`pluginSupport: 'none'`，如 OpenCode）构建清单会显式标记 `method: "unsupported"` / `supported: false`，统一交由 `@agentweave/cli` 按需拆包分发。
 > 3. **外部标准协议冻结（1.0 Additive-Only）与校验**：外部标准协议（`plugin.json`、`mcp.json`、`hooks.json`、`rules/`、`agents/`、`agentweave-build.json` 与 Release 归档）自 `1.0.0` 起冻结并仅允许向后兼容的增量演进，同时保持对既有 `0.7.x` 下游仓库的兼容。`@agentweave/install` 零运行时依赖，**只认 `agentweave-build.json`**，执行前严格校验 `version`、`installApiVersion` 与步骤类型；遇到更高未知版本时直接报错并提示升级 `npx @agentweave/install@latest`。
 > 4. **社区适配器版本契约 & TS/JS 双支持**：社区适配器可通过纯 TS（`jiti` 加载）或预编译 `.js`/`.mjs` npm 包分发，推荐在 `defineAdapter({ apiVersion: ADAPTER_API_VERSION, ... })` 及 `package.json`（`peerDependencies["@agentweave/core"]` + `agentweave.adapterApi`）声明兼容版本。
@@ -348,6 +348,6 @@ npx @agentweave/install cleanup --all -y --json
 | 场景 2：Monorepo 多插件目录组织、构建与 `-p` 按需安装                                     | `场景 2`                              |
 | 场景 3：远程 Git 仓库分发与 AI Agent 非交互 `--dry-run --json` 流程                       | `场景 3`                              |
 | 场景 4：编写社区平台适配器（`full` / `partial` / `none` + 版本契约 + TS/JS npm 发布规范） | `场景 4`                              |
-| 场景 5：官方 Composite GitHub Action 与 CI 自动构建校验                                  | `场景 5`                              |
+| 场景 5：官方 Composite GitHub Action 与 CI 自动构建校验                                   | `场景 5`                              |
 | 场景 6：常见报错与边界排查                                                                | `场景 6`                              |
 | 场景 7：多仓库标准插件构建期聚合、组件裁剪与本地跨仓联调                                  | `场景 7`                              |
