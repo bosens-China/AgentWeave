@@ -10,6 +10,7 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 ### 双入口定位与边界
 
 - **按场景分轨**：只需一键安装单个跨平台插件而不建中央仓库的用户使用 `npx @agentweave/install`；需要长期维护本机多 Agent 全局规则、Skills、MCP、插件版本一致性及无插件包平台拆包分发的用户使用 `@agentweave/cli` + 官方 Skill。
+- **一句话装远程仓库的自动路由**：当 AI 收到「从 GitHub 仓库安装全局 Skill/MCP/插件」请求时，若检测到本机已安装 `agentweave` CLI 且启用中央仓库 `~/AgentWeave/store/`，默认先经 `github preview` / `github add`（非标准仓由 AI 浅克隆检索并归一化写入 `store/`）入库，再按需通过 `policy only/exclude` 持久化平台限定并执行 `sync` 分发；遇到重名冲突、可执行 MCP/Hooks/密钥变量或 `prune` 删除时暂停确认；仅在未启用中央仓库或用户坚持无状态直装时走 `@agentweave/install`（已启用中央仓库时提示可装后 `import` 收编）。
 - **确定性同步与显式清理**：中央仓库 `~/AgentWeave/store/` 是管理端唯一权威源（SSOT）。`sync` 对中央仓库内存在的资源执行确定性单向新增与覆盖（即使目标曾被外部修改或由 `@agentweave/install` 安装），不再阻断覆盖，也绝不隐式删除未纳管本地项；不在中央仓库中的非内置冗余项统一在 `untracked` 中汇报，交由人类审阅后选择导入或通过 `prune` 显式清理。
 
 ## 使用范围与非目标
