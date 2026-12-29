@@ -372,8 +372,10 @@ export type {
   PluginCleanupReason,
   PluginCleanupResult,
   PluginInstructionBlockStatus,
+  TargetExtraRuleFileSnapshot,
   TargetInstructionFileSnapshot,
   TargetInstructionPluginBlock,
+  TargetPluginRuleFileSnapshot,
 } from './api.js'
 
 export * from './operations.js'

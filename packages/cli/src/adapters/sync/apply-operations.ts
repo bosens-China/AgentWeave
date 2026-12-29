@@ -2,8 +2,13 @@ import {
   copyFile,
   lstat,
   mkdir,
+  readlink,
   realpath,
   rm,
+  rmdir,
+  stat,
+  symlink,
+  unlink,
   writeFile,
 } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -17,7 +22,7 @@ import {
   renameWithBusyRetry,
   syncDirectoryInPlace,
 } from '@agentweave/protocol/node'
-import { errorMessage } from '../../errors.js'
+import { errorCode, errorMessage } from '../../errors.js'
 import {
   assertParents,
   fingerprint,
@@ -27,6 +32,23 @@ import {
   writeTree,
 } from '../files.js'
 import type { FileOperation } from '../types.js'
+
+async function removeSymlinkOrJunction(path: string): Promise<void> {
+  try {
+    await unlink(path)
+  } catch (error) {
+    const code = errorCode(error)
+    if (code === 'ENOENT') return
+    if (
+      process.platform === 'win32' &&
+      (code === 'EPERM' || code === 'EISDIR')
+    ) {
+      await rmdir(path)
+      return
+    }
+    throw error
+  }
+}
 
 export async function applyFileOperations(
   home: string,
@@ -45,6 +67,7 @@ export async function applyFileOperations(
     after: string
     saved?: boolean
     savedCopy?: boolean
+    unlinkedSymlink?: { target: string; isDir: boolean }
     moved?: boolean
     rollbackInPlace?: () => Promise<void>
     cleanupInPlace?: () => Promise<void>
@@ -120,43 +143,54 @@ export async function applyFileOperations(
       }
       let inPlaceDone = false
       if (stage.expected) {
-        try {
-          await renameWithBusyRetry(stage.path, stage.before)
-          stage.saved = true
-        } catch (error) {
-          const isDir =
-            (await optional(lstat, stage.path))?.isDirectory() === true
-          if (
-            stage.files &&
-            isDir &&
-            (isBusyFsError(error) || isCrossDeviceError(error))
-          ) {
-            await runInPlaceFallback(stage)
-            inPlaceDone = true
-          } else if (
-            typeof stage.text === 'string' &&
-            !isDir &&
-            isCrossDeviceError(error)
-          ) {
-            await copyFile(stage.path, stage.before)
-            stage.savedCopy = true
-          } else if (
-            !stage.files &&
-            stage.text === undefined &&
-            stage.deferBusyDelete &&
-            isBusyFsError(error)
-          ) {
-            await recordPendingCleanup(home, [
-              { ...stage.deferBusyDelete, path: stage.path },
-            ])
-            options?.warnings?.push(
-              `旧版本目录暂被占用，新版本已生效；稍后可运行 agentweave plugin cleanup 清理：${stage.path}`,
-            )
-            inPlaceDone = true
-          } else if (isBusyFsError(error)) {
-            throw describeBusyFsError('替换同步目标', stage.path, error)
-          } else {
-            throw error
+        const existingInfo = await optional(lstat, stage.path)
+        if (existingInfo?.isSymbolicLink()) {
+          // Only unlink the symlink entry itself; never touch or delete its external target.
+          const linkTarget = await readlink(stage.path)
+          const targetInfo = await optional(stat, stage.path)
+          await removeSymlinkOrJunction(stage.path)
+          stage.unlinkedSymlink = {
+            target: linkTarget,
+            isDir: Boolean(targetInfo?.isDirectory()),
+          }
+        } else {
+          try {
+            await renameWithBusyRetry(stage.path, stage.before)
+            stage.saved = true
+          } catch (error) {
+            const isDir = existingInfo?.isDirectory() === true
+            if (
+              stage.files &&
+              isDir &&
+              (isBusyFsError(error) || isCrossDeviceError(error))
+            ) {
+              await runInPlaceFallback(stage)
+              inPlaceDone = true
+            } else if (
+              typeof stage.text === 'string' &&
+              !isDir &&
+              isCrossDeviceError(error)
+            ) {
+              await copyFile(stage.path, stage.before)
+              stage.savedCopy = true
+            } else if (
+              !stage.files &&
+              stage.text === undefined &&
+              stage.deferBusyDelete &&
+              isBusyFsError(error)
+            ) {
+              await recordPendingCleanup(home, [
+                { ...stage.deferBusyDelete, path: stage.path },
+              ])
+              options?.warnings?.push(
+                `旧版本目录暂被占用，新版本已生效；稍后可运行 agentweave plugin cleanup 清理：${stage.path}`,
+              )
+              inPlaceDone = true
+            } else if (isBusyFsError(error)) {
+              throw describeBusyFsError('替换同步目标', stage.path, error)
+            } else {
+              throw error
+            }
           }
         }
       }
@@ -200,6 +234,17 @@ export async function applyFileOperations(
           await rm(stage.path, { recursive: Boolean(stage.files), force: true })
         if (stage.savedCopy) await copyFile(stage.before, stage.path)
         if (stage.saved) await renameWithBusyRetry(stage.before, stage.path)
+        if (stage.unlinkedSymlink) {
+          await symlink(
+            stage.unlinkedSymlink.target,
+            stage.path,
+            process.platform === 'win32'
+              ? stage.unlinkedSymlink.isDir
+                ? 'junction'
+                : 'file'
+              : undefined,
+          )
+        }
       } catch {
         errors.push(stage.directory)
       }

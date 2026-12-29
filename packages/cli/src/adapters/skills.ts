@@ -16,7 +16,7 @@ import {
   readTree,
 } from './files.js'
 
-type SkillEntry = ResourceEntry & { flat?: boolean }
+type SkillEntry = ResourceEntry & { flat?: boolean; isSymlink?: boolean }
 
 function flatPayload(raw: Buffer, id: string) {
   const text = utf8Text(raw)
@@ -69,11 +69,12 @@ export async function readSkills(
       const logical = full
       try {
         // A top-level symlink is common with skills managers. Read its copy, never write through it.
-        if (child.isSymbolicLink()) {
+        const isSymlink = child.isSymbolicLink()
+        if (isSymlink) {
           if (depth !== 0) continue
           full = await realpath(full)
         }
-        const kind = child.isSymbolicLink() ? await stat(full) : child
+        const kind = isSymlink ? await stat(full) : child
         if (
           kind.isFile() &&
           includeFlat &&
@@ -102,6 +103,7 @@ export async function readSkills(
               modes: modes ?? {},
             }),
             flat: true,
+            ...(isSymlink && { isSymlink: true }),
             resource,
           })
         } else if (kind.isDirectory()) {
@@ -118,16 +120,15 @@ export async function readSkills(
               logicalId,
             )
             const id =
-              child.isSymbolicLink() && name === basename(full)
-                ? checkName(name)
-                : logicalId
+              isSymlink && name === basename(full) ? checkName(name) : logicalId
             entries.push({
               path: logical,
               expected: await pathState(logical),
               updatedAt: marker.mtime.toISOString(),
+              ...(isSymlink && { isSymlink: true }),
               resource: { kind: 'skill', id, name, ...contents },
             })
-          } else if (depth < 5 && !child.isSymbolicLink()) {
+          } else if (depth < 5 && !isSymlink) {
             await walk(full, depth + 1)
           }
         }
@@ -232,7 +233,16 @@ export async function planSkills(
     const beforeFingerprint = fingerprint(
       current ? payload(current.resource) : null,
     )
-    if (current && beforeFingerprint === fingerprint(payload(resource))) {
+    const isSymlink =
+      Boolean(current?.isSymlink) ||
+      Boolean(
+        current && (await optional(lstat, current.path))?.isSymbolicLink(),
+      )
+    if (
+      current &&
+      !isSymlink &&
+      beforeFingerprint === fingerprint(payload(resource))
+    ) {
       aligned.push({
         id: resource.id,
         path: current.path,

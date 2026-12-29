@@ -172,6 +172,8 @@ export interface Api {
     request: { targetIds?: string[] }
     response: {
       files: TargetInstructionFileSnapshot[]
+      extraRuleFiles: TargetExtraRuleFileSnapshot[]
+      pluginRuleFiles: TargetPluginRuleFileSnapshot[]
     }
   }
   'preview-clean-instruction-blocks': {
@@ -228,7 +230,40 @@ export type TargetInstructionFileSnapshot = {
   managed: boolean
   rawContent: string
   personalContent?: string
+  lineCount?: number
+  byteLength?: number
   pluginBlocks: TargetInstructionPluginBlock[]
+  error?: string
+}
+
+export type TargetExtraRuleFileSnapshot = {
+  targetId: string
+  targetName: string
+  path: string
+  kind: 'cursor-rule' | 'override'
+  alwaysApply: true
+  description?: string
+  globs?: string
+  lineCount: number
+  byteLength: number
+  rawContent: string
+  error?: string
+}
+
+export type TargetPluginRuleFileSnapshot = {
+  targetId: string
+  targetName: string
+  pluginName: string
+  status: Exclude<PluginInstructionBlockStatus, 'orphaned'>
+  path: string
+  relativePath: string
+  alwaysApply: boolean
+  trigger?: string
+  description?: string
+  globs?: string
+  lineCount: number
+  byteLength: number
+  rawContent: string
   error?: string
 }
 

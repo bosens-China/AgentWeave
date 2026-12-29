@@ -1,6 +1,5 @@
 import type { Resource } from '@agentweave/protocol'
-import { basename, dirname, join } from 'node:path'
-import { actualPath, keyOf } from '../../files.js'
+import { keyOf } from '../../files.js'
 import type { NativeTarget } from '../../types.js'
 import { matchesSkill } from './sync-private-skills.js'
 import { syncHash } from '../ledger/sync-baseline.js'
@@ -166,13 +165,9 @@ export async function prepareSharedSkills({
       syncHash(item) === syncHash(entry.resource)
     )
       continue
-    if (
-      (entry.flat && Object.keys(item.files ?? {}).length > 1) ||
-      (await actualPath(entry.path)) !==
-        join(await actualPath(dirname(entry.path)), basename(entry.path))
-    ) {
+    if (entry.flat && Object.keys(item.files ?? {}).length > 1) {
       desired.delete(entry.resource.id)
-      skipped[key] = '须保留现有文件布局或符号链接，跳过覆盖 ' + entry.path
+      skipped[key] = '须保留现有文件布局，跳过覆盖 ' + entry.path
       warnings.push(skipped[key])
     }
   }

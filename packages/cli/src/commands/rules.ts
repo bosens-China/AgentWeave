@@ -137,21 +137,40 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
     const result = await run('inspect-target-instructions', {
       ...(targetIds.length && { targetIds }),
     })
+    const extraRuleFiles = result.extraRuleFiles ?? []
+    const pluginRuleFiles = result.pluginRuleFiles ?? []
     if (values.json) {
       if (values.raw) return print(result)
       return print({
         files: result.files.map(
           ({ rawContent, personalContent: _p, pluginBlocks, ...rest }) => ({
             ...rest,
-            lineCount: rest.exists ? rawContent.split(/\r?\n/u).length : 0,
+            lineCount:
+              rest.lineCount ??
+              (rest.exists && rawContent
+                ? rawContent.split(/\r?\n/u).length
+                : 0),
+            byteLength:
+              rest.byteLength ??
+              (rest.exists ? Buffer.byteLength(rawContent, 'utf8') : 0),
             pluginBlocks: pluginBlocks.map(
               ({ content: _c, ...blockRest }) => blockRest,
             ),
           }),
         ),
+        extraRuleFiles: extraRuleFiles.map(({ rawContent: _r, ...item }) => ({
+          ...item,
+        })),
+        pluginRuleFiles: pluginRuleFiles.map(({ rawContent: _r, ...item }) => ({
+          ...item,
+        })),
       })
     }
-    if (!result.files.length) {
+    if (
+      !result.files.length &&
+      !extraRuleFiles.length &&
+      !pluginRuleFiles.length
+    ) {
       return print('未检测到支持全局规则的平台。')
     }
     const statusLabel = {
@@ -162,8 +181,16 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
     } as const
     const lines: string[] = []
     for (const file of result.files) {
+      const lineCount =
+        file.lineCount ??
+        (file.exists && file.rawContent
+          ? file.rawContent.split(/\r?\n/u).length
+          : 0)
+      const byteLength =
+        file.byteLength ??
+        (file.exists ? Buffer.byteLength(file.rawContent, 'utf8') : 0)
       const state = file.exists
-        ? `${file.rawContent.split(/\r?\n/u).length} 行`
+        ? `${lineCount} 行 · ${byteLength} B${file.isOverride ? ' · override' : ''}`
         : '尚未创建'
       lines.push(
         `${file.targetName} (${file.targetId})  ${file.path}  [${state}]`,
@@ -183,6 +210,47 @@ export async function handleRulesCommand(args: string[], ctx: CliContext) {
         lines.push('  --- 原文开始 ---')
         lines.push(file.rawContent.replace(/\r?\n$/u, ''))
         lines.push('  --- 原文结束 ---')
+      }
+    }
+    if (extraRuleFiles.length) {
+      if (lines.length) lines.push('')
+      lines.push('额外常驻规则（未受 AgentWeave 托管）：')
+      for (const extra of extraRuleFiles) {
+        const kindLabel = extra.kind === 'override' ? 'override' : 'alwaysApply'
+        lines.push(
+          `${extra.targetName} (${extra.targetId})  ${extra.path}  [${kindLabel} · ${extra.lineCount} 行 · ${extra.byteLength} B]`,
+        )
+        if (extra.description) lines.push(`  说明  ${extra.description}`)
+        if (extra.error) lines.push(`  错误  ${extra.error}`)
+        if (values.raw && extra.rawContent) {
+          lines.push('  --- 原文开始 ---')
+          lines.push(extra.rawContent.replace(/\r?\n$/u, ''))
+          lines.push('  --- 原文结束 ---')
+        }
+      }
+    }
+    if (pluginRuleFiles.length) {
+      if (lines.length) lines.push('')
+      lines.push('插件独立规则文件：')
+      for (const rule of pluginRuleFiles) {
+        const modeLabel = rule.alwaysApply
+          ? '常驻'
+          : rule.trigger
+            ? `条件(${rule.trigger})`
+            : rule.globs
+              ? `条件(${rule.globs})`
+              : '条件'
+        lines.push(
+          `${rule.targetName} (${rule.targetId})  ${rule.pluginName}/${rule.relativePath}  [${statusLabel[rule.status]} · ${modeLabel} · ${rule.lineCount} 行 · ${rule.byteLength} B]`,
+        )
+        lines.push(`  路径  ${rule.path}`)
+        if (rule.description) lines.push(`  说明  ${rule.description}`)
+        if (rule.error) lines.push(`  错误  ${rule.error}`)
+        if (values.raw && rule.rawContent) {
+          lines.push('  --- 原文开始 ---')
+          lines.push(rule.rawContent.replace(/\r?\n$/u, ''))
+          lines.push('  --- 原文结束 ---')
+        }
       }
     }
     return print(lines.join('\n'))

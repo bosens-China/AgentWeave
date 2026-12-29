@@ -5,8 +5,10 @@ import {
   removeManagedBlock,
   type CleanInstructionBlockTarget,
   type CleanInstructionFilePreview,
+  type TargetExtraRuleFileSnapshot,
   type TargetInstructionFileSnapshot,
   type TargetInstructionPluginBlock,
+  type TargetPluginRuleFileSnapshot,
 } from '@agentweave/protocol'
 import { readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -16,6 +18,12 @@ import { optional, underSyncLock } from '../files.js'
 import { openComponentLedger } from '../sync/ledger/component-ledger.js'
 import { resolveTargets, targetFor } from '../targets.js'
 import type { NativeTarget } from '../types.js'
+import {
+  countLines,
+  inspectTargetExtraRuleFiles,
+  inspectTargetPluginRuleFiles,
+  readOptionalFileBytes,
+} from './inspect-extra.js'
 import { readInstalledPluginStatusMap } from './inspect-status.js'
 
 const PLUGIN_BLOCK_PREFIX = `${DEFAULT_INSTRUCTION_BLOCK_ID}:`
@@ -29,7 +37,11 @@ export async function inspectTargetInstructions(options: {
   home?: string
   repositoryRoot?: string
   targetIds?: string[]
-}): Promise<{ files: TargetInstructionFileSnapshot[] }> {
+}): Promise<{
+  files: TargetInstructionFileSnapshot[]
+  extraRuleFiles: TargetExtraRuleFileSnapshot[]
+  pluginRuleFiles: TargetPluginRuleFileSnapshot[]
+}> {
   const home = resolve(options.home ?? homedir())
   const allTargets = await resolveTargets({
     home,
@@ -39,12 +51,22 @@ export async function inspectTargetInstructions(options: {
     ? new Set(options.targetIds.map((id) => id.trim()).filter(Boolean))
     : null
   const targets = allTargets.filter((target) => {
-    if (!target.instructionsPaths?.length) return false
+    const hasRuleSurface =
+      Boolean(target.instructionsPaths?.length) ||
+      Boolean(
+        target.plugin &&
+        (target.plugin.kind === 'antigravity' ||
+          target.plugin.kind === 'cursor' ||
+          target.plugin.kind === 'custom'),
+      )
+    if (!hasRuleSurface) return false
     if (filter) return filter.has(target.id)
     return target.detected
   })
 
   const files: TargetInstructionFileSnapshot[] = []
+  const extraRuleFiles: TargetExtraRuleFileSnapshot[] = []
+  const pluginRuleFiles: TargetPluginRuleFileSnapshot[] = []
   for (const target of targets) {
     const pluginStatus = await readInstalledPluginStatusMap(target)
     // 拆包插件没有原生安装目录，不能把仍在使用的规则列为可清理残留。
@@ -59,13 +81,15 @@ export async function inspectTargetInstructions(options: {
     }
     const primaryPath = target.instructions
     const paths = target.instructionsPaths ?? []
+    const handledPaths = new Set<string>()
 
     for (const filePath of paths) {
+      handledPaths.add(resolve(filePath))
       const isOverride =
         Boolean(primaryPath) &&
         resolve(filePath) !== resolve(primaryPath!) &&
         filePath.toLowerCase().includes('.override.')
-      const bytes = await optional((p) => readFile(p), filePath)
+      const bytes = await readOptionalFileBytes(filePath)
       if (bytes === null) {
         if (isOverride) continue
         files.push({
@@ -75,6 +99,8 @@ export async function inspectTargetInstructions(options: {
           exists: false,
           managed: false,
           rawContent: '',
+          lineCount: 0,
+          byteLength: 0,
           pluginBlocks: [],
         })
         continue
@@ -92,6 +118,8 @@ export async function inspectTargetInstructions(options: {
           ...(isOverride && { isOverride: true }),
           managed: false,
           rawContent: '',
+          lineCount: 0,
+          byteLength: bytes.byteLength,
           pluginBlocks: [],
           error: error instanceof Error ? error.message : String(error),
         })
@@ -135,6 +163,23 @@ export async function inspectTargetInstructions(options: {
         }
       }
 
+      const lineCount = countLines(rawContent)
+      const byteLength = bytes.byteLength
+      // Non-managed override files without plugin blocks are reported in extraRuleFiles to avoid double-counting.
+      if (isOverride && !managed && !pluginBlocks.length && !fileError) {
+        extraRuleFiles.push({
+          targetId: target.id,
+          targetName: target.name,
+          path: filePath,
+          kind: 'override',
+          alwaysApply: true,
+          lineCount,
+          byteLength,
+          rawContent,
+        })
+        continue
+      }
+
       files.push({
         targetId: target.id,
         targetName: target.name,
@@ -144,13 +189,22 @@ export async function inspectTargetInstructions(options: {
         managed,
         rawContent,
         ...(personalContent !== undefined && { personalContent }),
+        lineCount,
+        byteLength,
         pluginBlocks,
         ...(fileError && { error: fileError }),
       })
     }
+
+    extraRuleFiles.push(
+      ...(await inspectTargetExtraRuleFiles(target, handledPaths)),
+    )
+    pluginRuleFiles.push(
+      ...(await inspectTargetPluginRuleFiles(target, pluginStatus)),
+    )
   }
 
-  return { files }
+  return { files, extraRuleFiles, pluginRuleFiles }
 }
 
 function normalizeCleanItems(
