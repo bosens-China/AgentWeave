@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.3.1...plugin-v1.4.0) (2026-12-29)
+
+
+### Features
+
+* **plugin:** 新增第三方 Hook 跨平台转化与常驻规则审查配方并同步 CLI 技能手册 ([5ff58b4](https://github.com/bosens-China/AgentWeave/commit/5ff58b41ae42c7fbb5373c30d56197c96dec193a))
+
 ## [1.3.1](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.3.0...plugin-v1.3.1) (2026-12-28)
 
 
