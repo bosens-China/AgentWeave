@@ -29,9 +29,6 @@ test('recognizes and protects the bundled computer-use MCP without deleting its 
   expect(suggestedLocalSelections(scan.candidates)).not.toContainEqual({
     id: builtin.id,
   })
-  expect(
-    await service.run('read-scan-source', { id: builtin.id }),
-  ).toMatchObject({ readOnly: true })
   await service.run('import', { selections: [{ id: builtin.id }] })
   expect(
     await readFile(join(home, 'central/store/mcp.json'), 'utf8'),
@@ -161,16 +158,6 @@ test('offers a verified builtin as an explicit read-only import and protects its
     { id: personal.id },
   ])
   const path = 'skills/review/SKILL.md'
-  const read = await service.run('read-scan-source', { id: builtin.id, path })
-  expect(read).toMatchObject({ readOnly: true, content: skill })
-  await expect(
-    service.run('save-scan-source', {
-      id: builtin.id,
-      path,
-      revision: read.revision,
-      content: 'changed',
-    }),
-  ).rejects.toThrow('只供查看')
   const mirror = await previewSync({
     home,
     targetId: 'codex',
@@ -243,10 +230,7 @@ test('preserves unverified installs and refuses to substitute a different shippe
   const scan = await service.run('scan')
   const issue = scan.issues.find((i) => i.builtin)!
   expect(issue.reason).toContain('SKILL.md')
-  expect(
-    (await service.run('read-scan-source', { id: issue.id, path: manifest }))
-      .readOnly,
-  ).toBe(true)
+  expect(issue.editable).toBe(false)
   await rm(join(bundle, '.agents/plugins/marketplace.json'))
   const plan = await previewSync({
     home,

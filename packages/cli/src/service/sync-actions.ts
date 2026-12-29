@@ -7,7 +7,6 @@ import {
   applyPluginCleanup,
   inspectPluginCleanup,
 } from '@agentweave/protocol/node'
-import { errorMessage } from '../errors.js'
 import { applySync, previewSync } from '../adapters/index.js'
 import type { createRepository } from '../central/index.js'
 import {
@@ -15,13 +14,8 @@ import {
   readSyncPolicy,
   writeSyncPolicy,
 } from '../central/sync-policy.js'
-import { buildBundlePlan, parseSyncArgs, updateSyncBindings } from './bundle.js'
-import {
-  recordBaselines,
-  RequestError,
-  requiredString,
-  type Settings,
-} from './helpers.js'
+import { parseSyncArgs, updateSyncBindings } from './bundle.js'
+import { recordBaselines, requiredString, type Settings } from './helpers.js'
 import {
   reportProgress,
   runProgressStep,
@@ -29,11 +23,8 @@ import {
 } from './progress.js'
 
 type SyncActionName =
-  | 'set-profile'
   | 'preview-sync'
   | 'apply-sync'
-  | 'preview-bundle'
-  | 'apply-bundle'
   | 'inspect-plugin-cleanup'
   | 'apply-plugin-cleanup'
   | 'get-sync-policy'
@@ -54,30 +45,10 @@ export function createSyncActions({
   saveSettings: (settings: Settings) => Promise<void>
   mutate: <T>(fn: () => Promise<T>) => Promise<T>
 }) {
-  const syncArgs = (body: Record<string, unknown>, emptyAllowed = false) =>
-    parseSyncArgs(home, repositoryRoot, body, emptyAllowed)
-
-  const bundlePlan = async (body: Record<string, unknown>) =>
-    buildBundlePlan({
-      home,
-      repositoryRoot,
-      repository,
-      body,
-      baselines: (await readSettings()).baselines,
-    })
+  const syncArgs = (body: Record<string, unknown>) =>
+    parseSyncArgs(home, repositoryRoot, body)
 
   return {
-    'set-profile': (body) =>
-      mutate(async () => {
-        const { targetId, kinds } = await syncArgs(body, true)
-        const settings = await readSettings()
-        const profiles = settings.profiles.filter(
-          (profile) => profile.targetId !== targetId,
-        )
-        if (kinds.length) profiles.push({ targetId, kinds })
-        await saveSettings({ ...settings, profiles })
-        return profiles
-      }),
     'preview-sync': async (body) =>
       previewSync({
         ...(await syncArgs(body)),
@@ -116,53 +87,6 @@ export function createSyncActions({
           durationMs: Date.now() - startedAt,
         })
         return plan
-      }),
-    'preview-bundle': async (body) => (await bundlePlan(body)).result,
-    'apply-bundle': (body, options) =>
-      mutate(async () => {
-        const startedAt = Date.now()
-        const plan = await runProgressStep(
-          options?.onProgress,
-          { phase: 'plan', message: '校验 npm 包分发计划' },
-          () => bundlePlan(body),
-        )
-        if (requiredString(body.revision, '分发预览') !== plan.result.revision)
-          throw new RequestError('npm 包或分发目标已变化，请重新预览。', 409)
-        if (plan.options && plan.sync) {
-          await runProgressStep(
-            options?.onProgress,
-            {
-              phase: 'acquire',
-              message: `导入 ${plan.result.packageName} 到中央仓库`,
-            },
-            async () => {
-              await plan.bundle.prepareRuntime()
-              await repository.import(plan.candidates, plan.selections)
-            },
-          )
-          try {
-            const settings = await readSettings()
-            await applySync({
-              ...plan.options,
-              revision: plan.sync.revision,
-              onProgress: options?.onProgress,
-              recordBaselines: recordBaselines(settings),
-            })
-            await saveSettings(settings)
-          } catch (error) {
-            throw new Error(
-              `已导入中央仓库，目标分发失败：${errorMessage(error)}`,
-              { cause: error },
-            )
-          }
-        }
-        reportProgress(options?.onProgress, {
-          phase: 'done',
-          status: 'success',
-          message: `已完成 ${plan.result.packageName} 分发`,
-          durationMs: Date.now() - startedAt,
-        })
-        return plan.result
       }),
     'inspect-plugin-cleanup': (body) =>
       inspectPluginCleanup({

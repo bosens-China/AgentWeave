@@ -16,14 +16,11 @@ import lockfile from 'proper-lockfile'
 import { loadExternalAdapters } from '../adapters/external/external.js'
 import { optional, readTree } from '../adapters/files.js'
 import type { Tree } from '../adapters/types.js'
-import { normalizeResource } from './resource.js'
 import {
   decode,
   emptyTree,
   indexFile,
   layout,
-  legacy,
-  legacyStoreDirName,
   mcpStoreFile,
   readWorkspace,
   storeDirName,
@@ -32,7 +29,6 @@ import {
 } from './workspace-layout.js'
 
 const SWAP_JOURNAL_V2 = 'store-directory-swap-v2'
-const SWAP_JOURNAL_V1 = 'codex-directory-swap-v1'
 
 async function publish(
   root: string,
@@ -115,18 +111,15 @@ export async function workspaceState<S, T>(
   })
   try {
     const dir = join(root, storeDirName)
-    const legacyDir = join(root, legacyStoreDirName)
     const backup = join(root, '.agentweave-previous')
     const journal = join(root, '.agentweave-swap')
     if (await optional(lstat, journal)) {
       const marker = await readFile(journal, 'utf8')
-      if (marker !== SWAP_JOURNAL_V2 && marker !== SWAP_JOURNAL_V1)
+      if (marker !== SWAP_JOURNAL_V2)
         throw new Error('中央仓库的恢复记录无法识别')
-      const targetDir = marker === SWAP_JOURNAL_V1 ? legacyDir : dir
       if (await optional(lstat, backup)) {
-        if (await optional(lstat, targetDir))
-          await rm(backup, { recursive: true })
-        else await rename(backup, targetDir)
+        if (await optional(lstat, dir)) await rm(backup, { recursive: true })
+        else await rename(backup, dir)
       }
       await rm(journal)
     } else if (await optional(lstat, backup))
@@ -136,21 +129,12 @@ export async function workspaceState<S, T>(
     if (info && !info.isDirectory())
       throw new Error(`中央 ${storeDirName} 路径必须是普通目录`)
 
-    const legacyInfo = !info ? await optional(lstat, legacyDir) : null
-    const migratingLegacyDir = Boolean(legacyInfo?.isDirectory())
-
-    const disk = info
-      ? await readTree(dir)
-      : migratingLegacyDir
-        ? await readTree(legacyDir)
-        : emptyTree()
-
+    const disk = info ? await readTree(dir) : emptyTree()
     const raw = disk.files[indexFile]
     const index: Catalog<S> = raw
       ? JSON.parse(decode(raw))
       : { version: 2, entries: [], sources: [] }
-    if (index.version !== 1 && index.version !== 2)
-      throw new Error('不支持的中央目录版本')
+    if (index.version !== 2) throw new Error('不支持的中央目录版本')
 
     const externalAdapters = await loadExternalAdapters(root)
     const data = readWorkspace(disk, index, externalAdapters)
@@ -163,43 +147,31 @@ export async function workspaceState<S, T>(
       (path) =>
         path === indexFile ||
         path === mcpStoreFile ||
-        path === 'config.toml' ||
         path === 'AGENTS.md' ||
         /^instructions\/[^/]+\.md$/.test(path) ||
         /^mcp\/[^/]+\.json$/.test(path) ||
         folders.has(path.split('/').slice(0, 2).join('/')),
     )
 
-    if (!raw && (await optional(lstat, join(root, 'repository.sqlite')))) {
-      const previous = legacy<S>(root)
-      if (data.resources.length && previous.resources.length)
-        throw new Error('中央目录和旧数据库均有资源，请先整理目录以免覆盖')
-      if (previous.resources.length)
-        data.resources = previous.resources.map(normalizeResource)
-      data.sources = previous.sources
-    }
-
-    const needsMigrationWrite =
-      !raw || migratingLegacyDir || index.version !== 2
-    const migrated =
-      needsMigrationWrite && !writing ? layout(data, index.primary) : undefined
+    const needsIndexWrite = !raw
+    const bootstrapped =
+      needsIndexWrite && !writing ? layout(data, index.primary) : undefined
     const result = callback(data)
 
-    if (writing || needsMigrationWrite) {
-      const next = migrated ?? layout(data, index.primary)
-      const baseDisk = migratingLegacyDir ? emptyTree() : disk
+    if (writing || needsIndexWrite) {
+      const next = bootstrapped ?? layout(data, index.primary)
       const after: Tree = {
-        files: { ...baseDisk.files },
-        modes: { ...baseDisk.modes },
+        files: { ...disk.files },
+        modes: { ...disk.modes },
       }
       const managed = new Set(managedPaths)
       for (const p of new Set([...managed, ...Object.keys(next.files)])) {
         if (
-          baseDisk.files[p] === next.files[p] &&
-          baseDisk.modes?.[p] === next.modes?.[p]
+          disk.files[p] === next.files[p] &&
+          disk.modes?.[p] === next.modes?.[p]
         )
           continue
-        if (!managed.has(p) && Object.hasOwn(baseDisk.files, p))
+        if (!managed.has(p) && Object.hasOwn(disk.files, p))
           throw new Error(`中央目录已有同路径文件：${p}`)
         if (Object.hasOwn(next.files, p)) after.files[p] = next.files[p]
         else delete after.files[p]
@@ -207,11 +179,11 @@ export async function workspaceState<S, T>(
         else delete after.modes![p]
       }
       if (
-        needsMigrationWrite ||
-        !isDeepStrictEqual(after.files, baseDisk.files) ||
-        !isDeepStrictEqual(after.modes, baseDisk.modes ?? {})
+        needsIndexWrite ||
+        !isDeepStrictEqual(after.files, disk.files) ||
+        !isDeepStrictEqual(after.modes, disk.modes ?? {})
       ) {
-        await publish(root, dir, baseDisk, after, !!info, backup)
+        await publish(root, dir, disk, after, !!info, backup)
       }
     }
     return result

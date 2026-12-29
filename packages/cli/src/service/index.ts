@@ -3,13 +3,12 @@ import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import lockfile from 'proper-lockfile'
-import { errorMessage } from '../errors.js'
 import { keyOf, object } from '../adapters/files.js'
 import {
   matchesBuiltinMcp,
   readCodexBuiltinMcps,
 } from '../adapters/builtin/codex-builtin-mcp.js'
-import { listTargets, previewSync, scanTargets } from '../adapters/index.js'
+import { listTargets, scanTargets } from '../adapters/index.js'
 import { loadExternalAdaptersWithDiagnostics } from '../adapters/external/external.js'
 import {
   baselineSlot,
@@ -37,13 +36,22 @@ import {
 import { createInspectActions } from './inspect-actions.js'
 import { createPruneActions } from './prune-actions.js'
 import { createScanHelpers } from './scan.js'
-import { createScanActions } from './scan-actions.js'
 import { createSourceActions } from './source-actions.js'
 import { createResourceActions, slimOverviewResource } from './payload-slim.js'
 import { capabilities, checkUpdate } from './update.js'
 
 export { RequestError }
 export type { ServiceRunOptions }
+
+export type ServiceAction = Exclude<
+  ApiAction,
+  | 'list-scan-files'
+  | 'read-scan-source'
+  | 'save-scan-source'
+  | 'set-profile'
+  | 'preview-bundle'
+  | 'apply-bundle'
+>
 
 export function createService({
   home = homedir(),
@@ -70,7 +78,7 @@ export function createService({
     }
   }
 
-  const { scan, findScanSource, pluginFiles, scanSource } = createScanHelpers({
+  const { scan } = createScanHelpers({
     home,
     repositoryRoot,
     listResources: () => repository.list(),
@@ -81,7 +89,7 @@ export function createService({
   const actions = {
     capabilities,
     'check-update': checkUpdate,
-    async overview(body) {
+    async overview() {
       const [settings, snapshot, targets, builtinMcps, adapterLoad] =
         await Promise.all([
           readSettings(),
@@ -93,34 +101,6 @@ export function createService({
       const resources = snapshot.resources.filter(
         (resource) => !matchesBuiltinMcp(resource, builtinMcps),
       )
-      const drift = await Promise.all(
-        (body.checkDrift === false ? [] : settings.profiles)
-          .filter((p) => targets.some((t) => t.id === p.targetId && t.detected))
-          .map(async ({ targetId, kinds }) => {
-            try {
-              return {
-                targetId,
-                ...(await previewSync({
-                  home,
-                  repositoryRoot,
-                  targetId,
-                  kinds,
-                  baselines: settings.baselines,
-                  resources: snapshot.resources,
-                  builtinMcps,
-                })),
-              }
-            } catch (error) {
-              return {
-                targetId,
-                changes: [],
-                warnings: [errorMessage(error)],
-                affectedTargets: [],
-                revision: null,
-              }
-            }
-          }),
-      )
       const workspacePath = join(repositoryRoot, 'store')
       const resourceUpdatedAt = await readResourceUpdatedAt(
         workspacePath,
@@ -128,7 +108,7 @@ export function createService({
       )
       return {
         initialized: settings.initialized,
-        profiles: settings.profiles,
+        profiles: [],
         workspacePath,
         ...snapshot,
         resources: resources.map(slimOverviewResource),
@@ -137,7 +117,7 @@ export function createService({
         ...(adapterLoad.diagnostics.length && {
           adapterDiagnostics: adapterLoad.diagnostics,
         }),
-        drift,
+        drift: [],
         mcpProtocolBaseline: MCP_PROTOCOL_BASELINE,
       }
     },
@@ -153,20 +133,12 @@ export function createService({
         repositoryRoot,
         targets,
         resources: snapshot.resources,
-        profiles: settings.profiles,
         baselines: settings.baselines,
         builtinMcps,
       })
     },
-    ...createScanActions({
-      home,
-      repositoryRoot,
-      scan,
-      findScanSource,
-      pluginFiles,
-      scanSource,
-      mutate,
-    }),
+    scan: (body) =>
+      body.record === true ? mutate(() => scan(body)) : scan(body),
     ...createInspectActions({
       home,
       repositoryRoot,
@@ -269,13 +241,13 @@ export function createService({
     }),
     ...createSourceActions({ home, repositoryRoot, repository, mutate }),
   } satisfies {
-    [A in ApiAction]: (
+    [A in ServiceAction]: (
       body: Record<string, unknown>,
       options?: ServiceRunOptions,
     ) => Promise<Api[A]['response']>
   }
 
-  function run<A extends ApiAction>(
+  function run<A extends ServiceAction>(
     action: A,
     body?: Record<string, unknown>,
     options?: ServiceRunOptions,
@@ -293,7 +265,7 @@ export function createService({
     if (!Object.hasOwn(actions, action))
       throw new RequestError('请求不存在。', 404)
     if (!object(body)) throw new RequestError('请求必须是 JSON 对象。')
-    return actions[action as ApiAction](body, options)
+    return actions[action as ServiceAction](body, options)
   }
 
   return {

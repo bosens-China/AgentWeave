@@ -39,19 +39,9 @@ const CLI_OPTIONS = {
   raw: { type: 'boolean' },
   kind: { type: 'string', multiple: true },
   revision: { type: 'string' },
-  overwrite: { type: 'boolean' },
-  description: { type: 'string' },
   file: { type: 'string' },
   text: { type: 'string' },
   save: { type: 'boolean' },
-  path: { type: 'string' },
-  command: { type: 'string' },
-  arg: { type: 'string', multiple: true },
-  tag: { type: 'string', multiple: true },
-  env: { type: 'string', multiple: true },
-  header: { type: 'string', multiple: true },
-  url: { type: 'string' },
-  transport: { type: 'string' },
   remove: { type: 'boolean' },
   clear: { type: 'boolean' },
 } as const
@@ -70,7 +60,7 @@ function normalizeDashOptionValues(rawArgs?: string[]): string[] {
       break
     }
     if (
-      (token === '--arg' || token === '--text') &&
+      token === '--text' &&
       i + 1 < input.length &&
       input[i + 1].startsWith('-') &&
       !KNOWN_CLI_FLAGS.has(input[i + 1])

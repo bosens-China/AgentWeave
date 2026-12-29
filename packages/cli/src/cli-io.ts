@@ -1,7 +1,6 @@
 import { suggestedLocalSelections } from '@agentweave/protocol'
 import type {
   Api,
-  ApiAction,
   ComparedCandidate,
   Selection,
   SyncPlan,
@@ -10,10 +9,11 @@ import { stdin, stdout } from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { stripVTControlCharacters } from 'node:util'
 import type { CliValues } from './cli-args.js'
+import type { ServiceAction } from './service/index.js'
 
 export { help } from './cli-help.js'
 export { parseCliArgs, type CliValues } from './cli-args.js'
-export type CliRun = <A extends ApiAction>(
+export type CliRun = <A extends ServiceAction>(
   action: A,
   body?: Api[A]['request'] | Record<string, unknown>,
 ) => Promise<Api[A]['response']>
@@ -29,21 +29,6 @@ export type CliContext = {
     source: 'local' | 'github',
   ) => Promise<Selection[]>
   printPlan: (plan: Omit<SyncPlan, 'revision'>) => void
-}
-
-export function parseKeyValuePairs(
-  entries: string[] | undefined,
-  option: string,
-): Record<string, string> | undefined {
-  if (!entries?.length) return undefined
-  const record: Record<string, string> = {}
-  for (const entry of entries) {
-    const separator = entry.indexOf('=')
-    if (separator <= 0)
-      throw new Error(`${option} 选项格式应为 KEY=VALUE，收到：${entry}`)
-    record[entry.slice(0, separator)] = entry.slice(separator + 1)
-  }
-  return record
 }
 
 export function decodeResourceFile(encoded: string) {

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { stripVTControlCharacters } from 'node:util'
-import { errorMessage } from './errors.js'
+import { errorHint, errorMessage } from './errors.js'
 import { runCli } from './cli-runner.js'
 
 function classifyCliError(error: unknown): {
@@ -9,13 +9,14 @@ function classifyCliError(error: unknown): {
   hint?: string
 } {
   const raw = stripVTControlCharacters(errorMessage(error))
+  const explicitHint = errorHint(error)
   const errCode =
     error && typeof error === 'object' && 'code' in error
       ? String((error as { code?: unknown }).code ?? '')
       : ''
   if (errCode.startsWith('ERR_PARSE_ARGS')) {
-    const argHint = raw.includes('--arg')
-      ? '传入以 - 开头的值请使用等号格式，例如 --arg=-y'
+    const argHint = raw.includes('--text')
+      ? '传入以 - 开头的值请使用等号格式，例如 --text="- 规则"'
       : '请运行 agentweave --help 查看合法选项格式'
     return { code: 'INVALID_ARGS', message: raw, hint: argHint }
   }
@@ -39,7 +40,11 @@ function classifyCliError(error: unknown): {
   if (/找不到|不存在|未找到/u.test(raw)) {
     return { code: 'NOT_FOUND', message: raw }
   }
-  return { code: 'CLI_ERROR', message: raw }
+  return {
+    code: 'CLI_ERROR',
+    message: raw,
+    ...(explicitHint && { hint: explicitHint }),
+  }
 }
 
 function wantsJsonOutput(argv: string[]): boolean {
@@ -55,7 +60,9 @@ runCli().catch((error) => {
       JSON.stringify({ ok: false, error: classifyCliError(error) }, null, 2),
     )
   } else {
-    console.error(stripVTControlCharacters(errorMessage(error)))
+    const message = stripVTControlCharacters(errorMessage(error))
+    const hint = errorHint(error)
+    console.error(hint ? `${message}\n提示：${hint}` : message)
   }
   process.exitCode = 1
 })

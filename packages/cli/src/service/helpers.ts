@@ -2,7 +2,6 @@ import { buildPiPackageTree, stripOwnership } from '@agentweave/adapters'
 import { readPluginSource } from '@agentweave/core'
 import type {
   Candidate,
-  Profile,
   Resource,
   ResourceKind,
   Selection,
@@ -31,7 +30,6 @@ export type LocalBinding = {
 
 export type Settings = {
   initialized: boolean
-  profiles: Profile[]
   bindings?: LocalBinding[]
   baselines?: SyncBaselines
   localSnapshot?: LocalSnapshot
@@ -101,10 +99,13 @@ export function selectionsOf(
 
 export async function readSettings(settingsPath: string): Promise<Settings> {
   try {
-    return JSON.parse(await readFile(settingsPath, 'utf8'))
+    const raw = JSON.parse(await readFile(settingsPath, 'utf8')) as Settings & {
+      profiles?: unknown
+    }
+    const { profiles: _legacyProfiles, ...rest } = raw
+    return rest
   } catch (error) {
-    if (errorCode(error) === 'ENOENT')
-      return { initialized: false, profiles: [] }
+    if (errorCode(error) === 'ENOENT') return { initialized: false }
     throw error
   }
 }

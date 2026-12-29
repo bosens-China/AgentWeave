@@ -1,6 +1,5 @@
 import { conflictingWrites, isSubsetOfConfirmed } from '@agentweave/protocol'
 import type { ResourceKind, SyncChange, SyncPlan } from '@agentweave/protocol'
-import { resolve } from 'node:path'
 import type { CliContext } from '../cli-io.js'
 import { errorMessage } from '../errors.js'
 
@@ -38,26 +37,6 @@ function inferKindsFromKeys(keys: string[]): ResourceKind[] {
     if (kind) kinds.add(kind)
   }
   return [...kinds]
-}
-
-export async function handleProfileCommand(args: string[], ctx: CliContext) {
-  const { values, run, print } = ctx
-  if (!args[0]) {
-    const { profiles } = await run('overview')
-    if (values.json) return print(profiles)
-    return print(
-      profiles.length
-        ? profiles.map(
-            ({ targetId, kinds }) => `${targetId}  ${kinds.join('、')}`,
-          )
-        : '当前未设置启动检查范围。',
-    )
-  }
-  const result = await run('set-profile', {
-    targetId: args[0],
-    kinds: args.slice(1) as ResourceKind[],
-  })
-  return print(values.json ? result : '已保存启动检查设置。')
 }
 
 export async function handleSyncCommand(args: string[], ctx: CliContext) {
@@ -350,40 +329,4 @@ export async function handleSyncCommand(args: string[], ctx: CliContext) {
     revision: plan.revision,
   })
   return print(values.json ? result : '已完成同步。')
-}
-
-export async function handleDistributeCommand(ctx: CliContext) {
-  const { values, run, print, confirm, printPlan } = ctx
-  const targetId = values.target?.[0]
-  if (!values.from || !targetId)
-    throw new Error(
-      '请使用 --from 指定 npm 包目录，并用 --target 指定目标 Agent。',
-    )
-  const request = {
-    from: resolve(values.from),
-    targetId,
-    overwrite: values.overwrite,
-    preferComponents: values['prefer-component'],
-    cleanDuplicates: values['clean-duplicates'],
-    cleanShared: values['clean-shared'],
-  }
-  const plan = await run('preview-bundle', request)
-  if (!values.json) {
-    print(
-      `${plan.packageName}@${plan.packageVersion}  ${plan.resourceCount} 项资源`,
-    )
-    printPlan(plan)
-  }
-  if (!values.apply || !plan.resourceCount) {
-    if (values.json) print(plan)
-    return
-  }
-  if (values.revision && values.revision !== plan.revision)
-    throw new Error('分发预览已过期，请重新预览。')
-  if (!(await confirm('导入到中央仓库并应用列出的分发变更？'))) return
-  const result = await run('apply-bundle', {
-    ...request,
-    revision: plan.revision,
-  })
-  return print(values.json ? result : '已导入并分发 npm 包资源。')
 }

@@ -1,10 +1,7 @@
 import type { Resource, StandardMcpDocument } from '@agentweave/protocol'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { parse } from 'smol-toml'
 import { checkName, fingerprint, object } from '../adapters/files.js'
 import type { Tree } from '../adapters/types.js'
-import { decodeServer, normalizeMcpConfig } from '../adapters/mcp/mcp-format.js'
+import { normalizeMcpConfig } from '../adapters/mcp/mcp-format.js'
 import {
   parsePluginWithAdapters,
   type ExternalDiscoverAdapter,
@@ -16,7 +13,7 @@ export type Entry = Omit<Resource, 'files' | 'modes' | 'text'> & {
   signature?: string
 }
 export type Catalog<S> = {
-  version: 1 | 2
+  version: 2
   entries: Entry[]
   primary?: string
   sources: S[]
@@ -24,14 +21,7 @@ export type Catalog<S> = {
 export type State<S> = { resources: Resource[]; sources: S[] }
 export const indexFile = '.agentweave-index.json'
 export const storeDirName = 'store'
-export const legacyStoreDirName = 'codex'
 export const mcpStoreFile = 'mcp.json'
-
-const legacyCodexTarget = {
-  id: 'codex',
-  name: 'Codex',
-  mcp: { variant: 'codex' },
-}
 
 export const encode = (s: string) => Buffer.from(s).toString('base64')
 export const decode = (s: string) => utf8Text(Buffer.from(s, 'base64'))
@@ -88,16 +78,6 @@ export function readWorkspace<S>(
         ...payload,
       })
     } else {
-      // Strip legacy generated Codex manifest if migrating from an older catalog
-      const legacyGenerated = (
-        meta as (Entry & { generatedManifest?: string }) | undefined
-      )?.generatedManifest
-      if (
-        legacyGenerated &&
-        payload.files['.codex-plugin/plugin.json'] === legacyGenerated
-      ) {
-        delete payload.files['.codex-plugin/plugin.json']
-      }
       const signature = fingerprint(payload)
       if (meta?.signature === signature) {
         if (meta.components) add({ ...meta, ...payload })
@@ -155,7 +135,7 @@ export function readWorkspace<S>(
   for (const [path, raw] of Object.entries(tree.files)) {
     const extra = /^instructions\/([^/]+)\.md$/.exec(path)
     if (extra) instruction(extra[1], raw)
-    // Support hand-dropped or legacy per-server JSON files under mcp/*.json
+    // Support hand-dropped per-server JSON files under mcp/*.json
     const perFileMcp = /^mcp\/([^/]+)\.json$/.exec(path)
     if (perFileMcp) {
       const id = perFileMcp[1]
@@ -182,33 +162,6 @@ export function readWorkspace<S>(
     for (const [id, rawServer] of Object.entries(servers)) {
       const meta = entries.get(`mcp:${id}`)
       const config = normalizeMcpConfig(rawServer)
-      add({
-        kind: 'mcp',
-        id,
-        name: meta?.name ?? id,
-        tags: meta?.tags,
-        config,
-      })
-    }
-  }
-
-  // Legacy migration fallback: read Codex `config.toml` if present (e.g. from pre-v2 `codex/` folder)
-  if (Object.hasOwn(tree.files, 'config.toml')) {
-    const document = parse(decode(tree.files['config.toml']))
-    if (document.mcp_servers !== undefined && !object(document.mcp_servers))
-      throw new Error('config.toml 的 mcp_servers 必须是表')
-    for (const [id, raw] of Object.entries(document.mcp_servers ?? {})) {
-      if (ids.has(`mcp:${id}`.normalize('NFC').toLowerCase())) continue
-      const meta = entries.get(`mcp:${id}`)
-      let config = decodeServer(raw, legacyCodexTarget)
-      if (meta?.signature === fingerprint(raw) && meta.config)
-        config = meta.config
-      else if (object(meta?.config?.options)) {
-        const options = { ...meta.config.options }
-        delete options.codex
-        Object.assign(options, config.options)
-        if (Object.keys(options).length) config.options = options
-      }
       add({
         kind: 'mcp',
         id,
@@ -275,18 +228,4 @@ export function layout<S>(state: State<S>, preferred?: string) {
   }
   tree.files[indexFile] = encode(`${JSON.stringify(catalog)}\n`)
   return tree
-}
-
-export function legacy<S>(root: string): State<S> {
-  const db = new DatabaseSync(join(root, 'repository.sqlite'), {
-    readOnly: true,
-  })
-  try {
-    const row = db.prepare('SELECT data FROM state WHERE id = 1').get()
-    return row && typeof row.data === 'string'
-      ? JSON.parse(row.data)
-      : { resources: [], sources: [] }
-  } finally {
-    db.close()
-  }
 }

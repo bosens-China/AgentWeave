@@ -7,3 +7,11 @@ export function errorCode(error: unknown) {
     ? error.code
     : undefined
 }
+
+export function errorHint(error: unknown): string | undefined {
+  if (error && typeof error === 'object' && 'hint' in error) {
+    const hint = (error as { hint?: unknown }).hint
+    if (typeof hint === 'string' && hint.trim()) return hint.trim()
+  }
+  return undefined
+}

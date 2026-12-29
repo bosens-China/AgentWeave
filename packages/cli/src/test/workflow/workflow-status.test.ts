@@ -85,7 +85,7 @@ test.each(['skill', 'mcp', 'both', 'identical'])(
   },
 )
 
-test('sync-status 返回所有已检测平台的资源分布状态（不依赖 profile 配置）', async () => {
+test('sync-status 返回所有已检测平台的资源分布状态', async () => {
   const { home, service } = await fixture()
   await writeSkill(home, '.claude/skills', 'review', 'v2')
   await writeSkill(home, '.agents/skills', 'review', 'v1')
@@ -101,14 +101,7 @@ test('sync-status 返回所有已检测平台的资源分布状态（不依赖 p
   expect(byTarget.get('cursor')?.statuses['skill:review']).toBe('outdated')
   expect(byTarget.get('antigravity')?.statuses['skill:review']).toBe('missing')
   expect(byTarget.get('claude')?.drift).toBeUndefined()
-
-  await service.run('set-profile', { targetId: 'codex', kinds: ['skill'] })
-  const afterProfile = await service.run('sync-status')
-  const codex = afterProfile.find((item) => item.targetId === 'codex')
-  expect(codex?.drift?.revision).toBeTruthy()
-  expect(codex?.drift?.changes.map(({ action, key }) => [action, key])).toEqual(
-    [['overwrite', 'skill:review']],
-  )
+  expect(byTarget.get('codex')?.drift).toBeUndefined()
 })
 
 test('sync-status 将跳过的资源标为 error 并附带原因，而非 synced', async () => {

@@ -1,5 +1,4 @@
 import type {
-  Profile,
   Resource,
   ResourceTargetStatus,
   Target,
@@ -22,7 +21,6 @@ export async function computeSyncStatuses({
   repositoryRoot,
   targets,
   resources,
-  profiles,
   baselines,
   builtinMcps = [],
 }: {
@@ -32,7 +30,6 @@ export async function computeSyncStatuses({
   repositoryRoot?: string
   targets: Target[]
   resources: Resource[]
-  profiles: Profile[]
 }): Promise<TargetSyncStatus[]> {
   const detected = targets.filter((t) => t.detected)
   const syncPolicy = repositoryRoot
@@ -40,7 +37,6 @@ export async function computeSyncStatuses({
     : EMPTY_SYNC_POLICY
   return Promise.all(
     detected.map(async (target): Promise<TargetSyncStatus> => {
-      const profile = profiles.find((p) => p.targetId === target.id)
       const supportedResources = resources.filter(
         (r) =>
           (target.deliveryKinds ?? target.kinds).includes(r.kind) &&
@@ -59,12 +55,6 @@ export async function computeSyncStatuses({
           ...opts,
           kinds: target.deliveryKinds ?? target.kinds,
         })
-        const drift =
-          profile &&
-          (profile.kinds.length ===
-          (target.deliveryKinds ?? target.kinds).length
-            ? plan
-            : (await inspectSyncPlan({ ...opts, kinds: profile.kinds })).plan)
         const changesByKey = new Map<
           string,
           Partial<Record<'add' | 'overwrite', string>>
@@ -164,7 +154,6 @@ export async function computeSyncStatuses({
           providedByPlugin,
           pluginConflicts,
           ...(Object.keys(errors).length > 0 && { errors }),
-          ...(drift && { drift: { targetId: target.id, ...drift } }),
         }
       } catch (error) {
         const message = errorMessage(error)
@@ -175,15 +164,6 @@ export async function computeSyncStatuses({
           targetId: target.id,
           statuses,
           error: message,
-          ...(profile && {
-            drift: {
-              targetId: target.id,
-              changes: [],
-              warnings: [message],
-              affectedTargets: [],
-              revision: null,
-            },
-          }),
         }
       }
     }),

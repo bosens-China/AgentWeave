@@ -6,7 +6,7 @@ export async function handleOverviewCommand(
   args: string[],
   ctx: CliContext,
 ) {
-  const { values, run, print, chooseCandidates, printPlan } = ctx
+  const { values, run, print, chooseCandidates } = ctx
   const overview = await run('overview')
   if (command === 'init' && values.skip) {
     const imported = await run('import', { selections: [] })
@@ -253,9 +253,5 @@ export async function handleOverviewCommand(
       ].filter(Boolean)
       if (parts.length) print(`  ${key}  ${parts.join('  ')}`)
     }
-  }
-  for (const { targetId, ...plan } of overview.drift) {
-    print(`\n${targetId}`)
-    printPlan(plan)
   }
 }

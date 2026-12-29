@@ -13,15 +13,8 @@ import { handlePolicyCommand } from './commands/policy.js'
 import { handlePruneCommand } from './commands/prune.js'
 import { handleRulesCommand } from './commands/rules.js'
 import { handleOverviewCommand } from './commands/status.js'
-import {
-  handleDistributeCommand,
-  handleProfileCommand,
-  handleSyncCommand,
-} from './commands/sync.js'
-import {
-  handleLocalCommands,
-  handleResourceCommands,
-} from './commands/resources.js'
+import { handleSyncCommand } from './commands/sync.js'
+import { handleResourceCommands } from './commands/resources.js'
 
 export type RunCliOptions = {
   args?: string[]
@@ -93,14 +86,31 @@ export async function runCli(options: RunCliOptions = {}) {
     return handleRulesCommand(args, ctx)
   if (command === 'plugin') return handlePluginCommand(args, ctx)
   if (command === 'adapter') return handleAdapterCommand(args, ctx)
-  if (command === 'profile') return handleProfileCommand(args, ctx)
   if (command === 'policy') return handlePolicyCommand(args, ctx)
   if (command === 'inspect') return handleInspectCommand(args, ctx)
   if (command === 'prune') return handlePruneCommand(args, ctx)
   if (command === 'sync') return handleSyncCommand(args, ctx)
-  if (command === 'distribute') return handleDistributeCommand(ctx)
-  if (await handleLocalCommands(command, args, ctx)) return
   if (await handleResourceCommands(command, args, ctx)) return
 
-  throw new Error('未知命令，运行 agentweave --help 查看用法。')
+  const hint = command ? REMOVED_COMMAND_HINTS[command] : undefined
+  const error = new Error(
+    '未知命令，运行 agentweave --help 查看用法。',
+  ) as Error & {
+    hint?: string
+  }
+  if (hint) error.hint = hint
+  throw error
+}
+
+const REMOVED_COMMAND_HINTS: Record<string, string> = {
+  scan: 'scan 已移除；请改用 agentweave inspect（只读盘点本机各平台资源）',
+  profile:
+    'profile 已移除；请改用 agentweave policy（管理 store/sync-policy.json 差异分发策略）',
+  source:
+    'source 已移除；请改用 agentweave inspect --json 获取 physicalPath 后直接编辑',
+  create:
+    'create 已移除；请直接按规范维护 ~/AgentWeave/store/，或使用 agentweave rules set / import',
+  save: 'save 已移除；请直接按规范维护 ~/AgentWeave/store/，或使用 agentweave rules set / import',
+  distribute:
+    'distribute 已移除；请改用 agentweave build + sync，或无状态直装 npx @agentweave/install',
 }

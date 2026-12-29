@@ -57,7 +57,7 @@ export async function capabilities() {
   return {
     version: await readPackageVersion(),
     apiVersions: [1],
-    features: ['distribute-npm-bundle'],
+    features: [] as string[],
   }
 }
 

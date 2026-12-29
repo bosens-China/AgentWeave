@@ -2,7 +2,6 @@ import type { Resource } from '@agentweave/protocol'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
-import { readNpmBundle } from '../../central/npm-bundle.js'
 import { fixture, writeSkill } from './workflow-fixture.js'
 
 test('imports only checked resources', async () => {
@@ -31,23 +30,25 @@ test('imports the edited shared skill when the same agent also has a private cop
     'sample',
     'Private',
   )
-  await writeSkill(home, '.agents/skills', 'sample', 'Shared')
+  const sharedFile = await writeSkill(
+    home,
+    '.agents/skills',
+    'sample',
+    'Shared',
+  )
+  const edited = (await readFile(sharedFile, 'utf8')).replace(
+    'Shared',
+    'Updated shared copy',
+  )
+  await writeFile(sharedFile, edited)
   const scan = await service.run('scan', { targetIds: ['cursor'] })
   const shared = scan.candidates.find(({ resource }) =>
     Buffer.from(resource.files!['SKILL.md'], 'base64')
       .toString()
-      .includes('Shared'),
+      .includes('Updated shared copy'),
   )!
-  const source = await service.run('read-scan-source', { id: shared.id })
-  const edited = source.content.replace('Shared', 'Updated shared copy')
-  const next = await service.run('save-scan-source', {
-    id: shared.id,
-    revision: source.revision,
-    content: edited,
-  })
-  expect(next.updatedId).toBeDefined()
   const [imported] = await service.run('import', {
-    selections: [{ id: next.updatedId }],
+    selections: [{ id: shared.id }],
   })
   expect(Buffer.from(imported.files!['SKILL.md'], 'base64').toString()).toBe(
     edited,
@@ -65,13 +66,6 @@ test('scans and imports a local plugin larger than 32 MiB', async () => {
   )
   await writeFile(join(plugin, 'large.bin'), Buffer.alloc(33 * 1024 * 1024))
   await writeSkill(home, '.cursor/plugins/local/large/skills', 'valid', 'Body')
-  await writeFile(
-    join(plugin, 'package.json'),
-    JSON.stringify({ name: 'large', version: '1.0.0' }),
-  )
-  expect(
-    (await readNpmBundle(plugin, join(home, 'AgentWeave'))).candidates.length,
-  ).toBeGreaterThan(0)
   const scan = await service.run('scan', { targetIds: ['cursor'] })
   const candidate = scan.candidates.find((item) => item.resource.id === 'large')
   expect(candidate).toBeDefined()
@@ -136,7 +130,7 @@ test('rebuilds plugin components from edited files and rejects stale saves', asy
   )
 })
 
-test('edits an invalid scanned skill and rescans it without overwriting external changes', async () => {
+test('detects an invalid scanned skill and rescans it after direct file repair', async () => {
   const { home, service } = await fixture()
   const file = await writeSkill(home, '.cursor/skills', 'repair-me', 'Body')
   await writeFile(file, '---\nname: repair-me\n---\nBody\n')
@@ -147,27 +141,9 @@ test('edits an invalid scanned skill and rescans it without overwriting external
     kind: 'skill',
     editable: true,
   })
-  const source = await service.run('read-scan-source', { id: issue!.id })
-  await writeFile(file, 'changed externally')
-  await expect(
-    service.run('save-scan-source', {
-      id: issue!.id,
-      revision: source.revision,
-      content: 'replacement',
-    }),
-  ).rejects.toThrow()
-  expect(await readFile(file, 'utf8')).toBe('changed externally')
-  await writeFile(file, source.content)
-  const refreshed = await service.run('scan', {})
-  const current = refreshed.issues.find((item) => item.name === 'repair-me')!
-  const editable = await service.run('read-scan-source', { id: current.id })
   const content = '---\nname: repair-me\ndescription: Fixed\n---\nBody\n'
-  const result = await service.run('save-scan-source', {
-    id: current.id,
-    revision: editable.revision,
-    content,
-  })
-  expect(await readFile(file, 'utf8')).toBe(content)
+  await writeFile(file, content)
+  const result = await service.run('scan', {})
   expect(result.issues.some((item) => item.name === 'repair-me')).toBe(false)
   expect(
     result.candidates.some((item) => item.resource.id === 'repair-me'),

@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { parseGithubUrl } from '../github/github.js'
 import { createRepository } from '../index.js'
@@ -14,8 +13,8 @@ const bytes = (text: string) => Buffer.from(text).toString('base64')
 const skillText =
   '---\nname: review\ndescription: Review changes\n---\nLocal workflow\n'
 
-test('migrates SQLite into neutral store/ with unified mcp.json and untouched plugin payloads', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'agentweave-migration-'))
+test('stores resources under neutral store/ with unified mcp.json and picks up direct disk edits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agentweave-store-'))
   try {
     const plugin = pluginFromFiles(
       {
@@ -29,47 +28,27 @@ test('migrates SQLite into neutral store/ with unified mcp.json and untouched pl
       'cursor',
       true,
     )!
-    const data = {
-      resources: [
-        plugin,
-        {
-          kind: 'skill',
-          id: 'review',
-          name: 'review',
-          files: { 'SKILL.md': bytes(skillText) },
-        },
-        {
-          kind: 'mcp',
-          id: 'server',
-          name: 'server',
-          config: { command: 'node' },
-        },
-        {
-          kind: 'instructions',
-          id: 'rules',
-          name: 'Rules',
-          text: 'Initial rules',
-        },
-      ],
-      sources: [
-        {
-          id: 'source',
-          url: 'https://github.com/example/resources',
-          revision: 'abc',
-          bindings: { one: 'skill:review' },
-          excluded: [],
-          watchAll: true,
-        },
-      ],
-    }
-    const legacy = join(root, 'repository.sqlite')
-    const db = new DatabaseSync(legacy)
-    db.exec('CREATE TABLE state (id INTEGER PRIMARY KEY, data TEXT NOT NULL)')
-    db.prepare('INSERT INTO state VALUES (1,?)').run(JSON.stringify(data))
-    db.close()
-
-    const before = await readFile(legacy)
     const repo = createRepository(root)
+    await repo.save(plugin)
+    await repo.save({
+      kind: 'skill',
+      id: 'review',
+      name: 'review',
+      files: { 'SKILL.md': bytes(skillText) },
+    })
+    await repo.save({
+      kind: 'mcp',
+      id: 'server',
+      name: 'server',
+      config: { command: 'node' },
+    })
+    await repo.save({
+      kind: 'instructions',
+      id: 'rules',
+      name: 'Rules',
+      text: 'Initial rules',
+    })
+
     const dir = join(root, 'store')
 
     expect(await repo.list()).toHaveLength(4)
@@ -123,8 +102,6 @@ test('migrates SQLite into neutral store/ with unified mcp.json and untouched pl
     )
     await repo.remove('mcp:server')
     await expect(stat(join(dir, 'mcp.json'))).rejects.toThrow()
-    expect((await repo.listSources())[0].keys).toEqual(['skill:review'])
-    expect(await readFile(legacy)).toEqual(before)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -154,8 +131,8 @@ test('stores SSE and all neutral MCP configs directly in unified store/mcp.json'
   }
 })
 
-test('automatically migrates legacy codex/ folder and config.toml into neutral store/', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'agentweave-legacy-codex-'))
+test('ignores legacy codex/ folder and repository.sqlite without auto-migration', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'agentweave-no-legacy-'))
   try {
     const legacyDir = join(root, 'codex')
     await mkdir(join(legacyDir, 'skills/hello'), { recursive: true })
@@ -168,24 +145,10 @@ test('automatically migrates legacy codex/ folder and config.toml into neutral s
       join(legacyDir, 'skills/hello/SKILL.md'),
       '---\nname: hello\ndescription: Hello\n---\nHi\n',
     )
+    await writeFile(join(root, 'repository.sqlite'), 'legacy-db-placeholder')
 
     const repo = createRepository(root)
-    const resources = await repo.list()
-    expect(resources.map((r) => `${r.kind}:${r.id}`).sort()).toEqual([
-      'instructions:agents',
-      'mcp:docs',
-      'skill:hello',
-    ])
-
-    const mcpDoc = JSON.parse(
-      await readFile(join(root, 'store/mcp.json'), 'utf8'),
-    )
-    expect(mcpDoc.mcpServers.docs).toEqual({
-      url: 'https://docs.example.test/mcp',
-    })
-    expect(await readFile(join(root, 'store/AGENTS.md'), 'utf8')).toBe(
-      'Legacy rules',
-    )
+    expect(await repo.list()).toEqual([])
   } finally {
     await rm(root, { recursive: true, force: true })
   }

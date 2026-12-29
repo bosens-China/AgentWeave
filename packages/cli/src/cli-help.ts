@@ -19,21 +19,10 @@ export const help = `AgentWeave — AI-First 多 Agent 全局配置管理工具
   agentweave                           首次导入或查看状态
   agentweave status [--raw] [--json]   查看本机与跨平台同步状态（感知 sync-policy.json）
   agentweave init [--skip] [--yes]     扫描并选择导入资源（--skip 跳过首次导入）
-  agentweave scan [AGENT ...] [--kind KIND ...] [--all]
-                                         查看待导入资源、异常项与已移除项（--all 含已导入/内置项）
   agentweave import ID ... [--replace ID ...]
                                          导入指定资源（支持 8 位短 ID 前缀、KIND:ID 或资源 ID）
-  agentweave source files ID             查看扫描到的插件文件列表（支持 8 位短 ID 前缀）
-  agentweave source read ID [--path FILE]
-  agentweave source save ID --file FILE [--path FILE] --revision REV [--yes]
   agentweave list [KIND]                 列出中央资源（可按 skill/mcp/plugin/instructions 过滤）
   agentweave show KIND:ID [--file FILE]  查看中央资源详情（--json 可导出完整 JSON）
-  agentweave create skill ID --description TEXT --file FILE [--tag TAG ...]
-  agentweave create mcp ID --command PROGRAM [--arg ARG ...] [--env KEY=VALUE ...] [--tag TAG ...]
-                                         （--arg 支持 -y 或 --arg=-y 形式）
-  agentweave create mcp ID --url URL [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag TAG ...]
-  agentweave create instructions ID --file FILE [--tag TAG ...]
-  agentweave save FILE [--overwrite --yes] [--revision REV]
   agentweave remove KIND:ID [--yes]      删除中央资源（配合 prune 从各平台清理旧副本）
 
 全局规则与残留清理：
@@ -53,12 +42,10 @@ GitHub 来源、平台适配器与插件构建：
   agentweave github check                检查已添加的 GitHub 来源更新
   agentweave github sync SOURCE_ID [--yes] [--replace-shared]
   agentweave targets [AGENT]             查看已检测 Agent 和支持的类型
-  agentweave profile [AGENT [KIND ...]]  查看或设置启动检查关注的类型（省略类型则清除）
   agentweave adapter list|search|add|remove  管理外部平台适配器（npm 包、本地 TS 文件或目录）
   agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--update] [--override SRC=PATH ...] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]]
   agentweave update [DIR] [SOURCE ...] [--source SRC ...] [--override SRC=PATH ...]
   agentweave pack [BUILD_DIR] [--out FILE]
-  agentweave distribute --from DIR --target AGENT [--apply --yes]
   agentweave capabilities --json         查询 CLI 兼容版本和接入能力
   agentweave check-update                检查 AgentWeave 版本更新
 

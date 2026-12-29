@@ -48,27 +48,26 @@ async function cliJson<T = unknown>(
 }
 
 describe('CLI DX ergonomics & AI-First contracts', () => {
-  it('supports dash-prefixed --arg values and returns structured JSON on remove', async () => {
+  it('supports dash-prefixed --text values and returns structured JSON on remove', async () => {
     const home = await createSandboxHome(['cursor'])
     const root = join(home, 'AgentWeave')
+    const service = createService({ home, root })
 
-    const created = await cliJson<{
-      id: string
-      config?: { command?: string; args?: string[] }
-    }>(home, root, [
-      'create',
-      'mcp',
-      'demo-mcp',
-      '--command',
-      'npx',
-      '--arg',
-      '-y',
-      '--arg',
-      '@demo/mcp-server',
+    const rules = await cliJson<{ text?: string }>(home, root, [
+      'rules',
+      'set',
+      '--text',
+      '- bullet rule',
     ])
-    expect(created.id).toBe('demo-mcp')
-    expect(created.config?.command).toBe('npx')
-    expect(created.config?.args).toEqual(['-y', '@demo/mcp-server'])
+    expect(rules.text).toBe('- bullet rule')
+
+    await service.run('create-resource', {
+      kind: 'mcp',
+      id: 'demo-mcp',
+      transport: 'stdio',
+      command: 'npx',
+      args: ['-y', '@demo/mcp-server'],
+    })
 
     const removed = await cliJson<{ removed: boolean; key: string }>(
       home,
@@ -196,25 +195,14 @@ describe('CLI DX ergonomics & AI-First contracts', () => {
     ])
     expect(cleanupApplied.dryRun).toBe(false)
 
-    // create skill with existing YAML frontmatter does not produce duplicate frontmatter
-    const fmFile = join(home, 'input-skill.md')
-    await writeFile(
-      fmFile,
-      '---\nname: old\ndescription: old\n---\n\nActual body\n',
-    )
-    const createdSkill = await cliJson<{ files?: Record<string, string> }>(
-      home,
-      root,
-      [
-        'create',
-        'skill',
-        'dedup-skill',
-        '--description',
-        'Clean desc',
-        '--file',
-        fmFile,
-      ],
-    )
+    // create-resource skill with existing YAML frontmatter does not produce duplicate frontmatter
+    const service = createService({ home, root })
+    const createdSkill = await service.run('create-resource', {
+      kind: 'skill',
+      id: 'dedup-skill',
+      description: 'Clean desc',
+      text: '---\nname: old\ndescription: old\n---\n\nActual body\n',
+    })
     const decodedSkill = Buffer.from(
       createdSkill.files?.['SKILL.md'] ?? '',
       'base64',
