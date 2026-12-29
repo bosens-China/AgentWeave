@@ -82,19 +82,20 @@ npm install -g @agentweave/cli
 
 核心管理流程围绕 `inspect`、`sync`、`prune` 展开（所有查询与预览命令均支持 `--json`，写入命令默认预览并在确认或传入 `--yes` 后执行）：
 
-- **`inspect`（只读盘点）**：扫描本机各平台资源、物理路径与中央仓库对比状态，默认过滤平台内置项与账号同步项，不修改任何配置文件。
-- **`sync`（确定性单向同步）**：以 `~/AgentWeave/store/` 为准，默认全量分发并支持通过 `agentweave policy` 配置平台黑名单（`exclude`）与资源限定平台（`only`），对允许的资源直接新增或覆盖；绝不隐式删除未纳管或被排除的本地项，而是在输出中返回 `untracked` 列表供审阅。
+- **`inspect`（只读盘点与体检）**：扫描本机各平台非内置资源、物理路径与中央仓库对比状态，同时只读发现全局 Hooks、提示跨平台插件能力落差并检测 GUI 桌面端裸解释器 `PATH` 风险，绝不修改任何配置文件。
+- **`sync`（确定性单向同步）**：以 `~/AgentWeave/store/` 为准，默认全量分发并支持通过 `agentweave policy` 配置平台黑名单（`exclude`）与资源限定平台（`only`），对允许的资源直接新增或覆盖，并自动将历史软链接 Skill 规范化为真实目录副本（不触碰外部目标）；绝不隐式删除未纳管或被排除的本地项，而是在输出中返回 `untracked` 列表供审阅。
 - **`prune`（显式冗余清理）**：默认预览不在中央仓库中或被策略排除的非内置插件、MCP、散装或被插件遮蔽的 Skill 与孤立规则区块，经确认后精准清理（严守内置项、账号项与软链接目标安全）。
 
 常用命令：
 
 ```sh
-agentweave inspect --json                         # 只读盘点本机各平台非内置资源与差异
+agentweave inspect --json                         # 只读盘点本机资源、全局 Hooks、插件能力落差与 PATH 风险
 agentweave sync --all                             # 预览全平台同步差异并列出 untracked 项
 agentweave sync --all --apply --yes               # 确定性单向同步中央仓库到全部已检测平台
 agentweave policy exclude pi plugin:ponytail      # 配置平台黑名单（或用 policy only 限定单资源目标平台）
 agentweave prune --all                            # 预览待清理的冗余项（含共享技能池与策略排除项）
 agentweave prune --all --apply --yes              # 确认执行冗余清理
+agentweave rules inspect --json                   # 全景盘点各平台常驻规则（含额外 .mdc 与插件规则）
 agentweave rules sync                             # 预览全局规则区块同步（保留文件其余内容）
 agentweave github add bosens-China/AgentWeave     # 从 GitHub 导入插件至中央仓库
 ```

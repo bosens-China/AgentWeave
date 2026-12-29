@@ -5,7 +5,7 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 1. **统一标准协议（`@agentweave/protocol`）**：定义中立插件目录规范、标准 MCP 模型、统一纯 TypeScript 平台适配器协议（`defineAdapter`）与自描述构建安装清单（`agentweave-build.json`）。根导出严格不含 `node:*` 依赖。
 2. **Core 构建核心（`@agentweave/core`）**：类 Vite 工程体验（`agentweave/` + `agentweave.config.ts`），支持多仓库构建期聚合（`imports`）、本地 / CI 一次性编译多平台成品包并打包内容去重的 Release 归档（`agentweave-dist.tar.gz`），同时配套官方 Composite GitHub Action（`actions/release/action.yml`）。
 3. **独立安装器 CLI（`@agentweave/install`）**：面向单插件终端消费者的零外部运行时依赖 `npx` 包；无状态、不建立中央仓库，严格消费 `agentweave-build.json` 直接安装、卸载或清理到本机全局平台。
-4. **AI-First 管理型 CLI 与官方 Skill（`@agentweave/cli` + `agentweave/skills/`）**：彻底移除本地 Web UI 与 HTTP/WS 服务端，以命令行与内置 Skill 为唯一主交互入口（人类表达意图并审批变更，AI Agent 负责盘点、转换、同步与清理），围绕 `~/AgentWeave/store/` 标准协议中央仓库与 `inspect` / `sync` / `prune` 三枚正交原语管理本机全部 Agent 全局配置。
+4. **AI-First 管理型 CLI 与官方 Skill（`@agentweave/cli` + `agentweave/skills/`）**：彻底移除本地 Web UI 与 HTTP/WS 服务端，聚焦 **「确定性 CLI 底座 + AI 编排 Skills + 跨平台分发」** 最小闭环——CLI 封装重复易错的跨平台底层机械操作（路径发现、TOML/JSON/MDC 读写、内容哈希复制、轻量账本、全景盘点与安全清理），Skills 沉淀跨平台协议差异与最佳实践配方（第三方 Hook 跨平台调研与桥接转化、全平台常驻规则冲突与翻译审查、非标准仓归一化等），由人类表达意图并审批变更，AI Agent 围绕 `~/AgentWeave/store/` 与 `inspect` / `sync` / `prune` 完成编排执行。
 
 ### 双入口定位与边界
 
@@ -20,11 +20,11 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
   - 不提供本地 Web 管理台、HTTP API 或 WebSocket 服务。
   - 不支持项目级（具体业务代码仓库内）分发或安装，不做跨电脑云同步。
   - 不使用符号链接进行跨平台分发（全程采用真实目录复制，结合哈希跳过与 Windows 原地增量回退）。
-  - 独立安装器 CLI 不编译未经过 Core 构建的源码仓库；管理端 CLI 不在代码内硬编码脆弱的第三方非标准插件全量逆向转换（由 AI 依据 `inspect` 路径自行读取并写入 `store/`）。
+  - 独立安装器 CLI 不编译未经过 Core 构建的源码仓库；管理端 CLI 不引入 `store/hooks/` 全局 Hook 托管，也不在代码内硬编码脆弱的第三方非标准插件或私有 Hook 逆向转换（由 AI 依据 `inspect` 盘点结果与官方 Skill 配方自行完成转化、桥接与验证）。
 
 ## 中立中央仓库（`~/AgentWeave/store/`）
 
-默认位于 `~/AgentWeave/store/`（可通过 `--root` 或 `AGENTWEAVE_HOME` 覆盖，旧版 `codex/` 与 SQLite 仓库首次读取时自动迁移）：
+默认位于 `~/AgentWeave/store/`（可通过 `--root` 或 `AGENTWEAVE_HOME` 覆盖）：
 
 - **全局规则**：`store/AGENTS.md`（纯 Markdown 正文，不含受管注释标记）。
 - **Skills**：`store/skills/<id>/SKILL.md` 及附属文件与可执行权限。
@@ -46,20 +46,22 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 
 ## AI-First CLI 核心原语（`inspect` / `sync` / `prune`）
 
-### 1. `inspect`（只读本机盘点）
+### 1. `inspect`（只读本机盘点、全局 Hooks 发现与体检诊断）
 
-- 命令：`agentweave inspect [AGENT ...] [--target AGENT ...] [--kind KIND ...] [--all] [--json]`
+- 命令：`agentweave inspect [AGENT ...] [--target AGENT ...] [--kind KIND ...] [--all] [--raw] [--json]`
 - 纯只读：绝不写入 `agentweave-settings.json`、`localSnapshot` 或目标平台文件。
 - 默认严格过滤 `managedBy === 'builtin'`（含 Codex Windows `\\?\` 内置、Claude 内置与 `BUILTIN_MCP_RULES`）及 Claude `managedBy === 'account'`，保留本机所有非内置/非账号的 `plugin`、`skill`、`mcp`、`instructions`（含 `status: 'new' | 'conflict' | 'same'`）并返回精确磁盘路径 `physicalPath`、读取平台 `readers`、差异元数据、全局规则快照与 `issues`。传入 `--all` 时额外返回被过滤项并在 `filtered: { builtin, account }` 中统计。
+- **全局 Hooks 只读盘点**：自动扫描已检测平台的用户级全局 Hooks（Antigravity `~/.gemini/config/hooks.json`、Cursor `~/.cursor/hooks.json`、Codex `~/.codex/config.toml` `[[hooks.*]]` 及 `~/.codex/hooks.json`、Claude Code `~/.claude/settings.json` `hooks`），汇报各平台 Hook 路径、事件列表与命令概览（格式异常时温和记入 `issues` / `warnings`，绝不改写）。
+- **跨平台插件能力落差与 GUI 桌面端 `PATH` 体检**：诚实识别并汇报同一插件在多平台的真实能力差异（如部分平台具备 hooks / extension / rules，另一些平台仅落盘 Skills），并在检测到 MCP 或全局 Hook 使用裸 `node` / `npx` / `python3` / `python` 且当前环境走 `fnm` / `nvm` / `volta` / `asdf` / `mise` / `pyenv` 时输出非阻断警告，避免 GUI 桌面客户端（Cursor / Antigravity）静默失效。
 
-### 2. `sync`（确定性单向 Add + Overwrite）
+### 2. `sync`（确定性单向 Add + Overwrite 与软链接规范化）
 
 - 命令：`agentweave sync <AGENT> [KIND ...] [--resource KIND:ID ...] [--apply] [--yes] [--json]` 与 `agentweave sync --all [--target AGENT ...] [KIND ...] [--resource KIND:ID ...] [--apply] [--yes] [--json]`
-- **单向权威覆写**：对中央仓库中存在的 `plugin` / `skill` / `mcp` / `instructions`，目标缺失则 `add`，内容或版本不同则直接 `overwrite`（不再阻断外部修改或独立安装器写入的插件）。仅保护 `builtin`、`account`、`unverified-bundle`、已停用插件及 `BUILTIN_MCP_RULES` / 无法解析的原生 MCP。
-- **禁止隐式删除，汇总 `untracked`**：`sync` 绝不隐式删除不存在于中央仓库或被策略排除的本地插件、MCP、全局规则或散装 Skill；所有不在中央仓库中或受策略排除的非内置、非账号项统一返回至 `SyncPlan.untracked`（标明 `not-in-store`、`excluded`、`plugin-shadowed-skill` 或 `orphaned-rule-block`），由 AI 汇报给用户决定导入或清理。
+- **单向权威覆写与软链接规范化**：对中央仓库中存在的 `plugin` / `skill` / `mcp` / `instructions`，目标缺失则 `add`，内容或版本不同则直接 `overwrite`（不再阻断外部修改或独立安装器写入的插件）。若目标 Skill 目录（共享池或平台私有目录）本身是符号链接（`lstat().isSymbolicLink()`，如旧 `skillshare` 遗留），即使内容哈希一致也一律视为需要规范化并替换为真实目录副本——仅 `unlink` 软链接本身，绝不删改外部指向目标。仅保护 `builtin`、`account`、`unverified-bundle`、已停用插件及 `BUILTIN_MCP_RULES` / 无法解析的原生 MCP。
+- **禁止隐式删除，汇总 `untracked`**：`sync` 绝不隐式删除不存在于中央仓库或被策略排除的本地插件、MCP、全局规则或散装 Skill；所有不在中央仓库中或受策略排除的非内置、非账号项统一返回至 `SyncPlan.untracked[]`（标明 `not-in-store`、`excluded`、`plugin-shadowed-skill` 或 `orphaned-rule-block`），由 AI 汇报给用户决定导入或通过 `prune` 显式清理。
 - **差异分发策略与共享池自动分流（`agentweave policy`）**：默认中央仓库全部资源同步至全部平台；可通过 `agentweave policy exclude <AGENT> <KIND|KIND:ID ...>` 配置平台黑名单，或 `agentweave policy only <KIND:ID> <AGENT ...>` 限定资源仅发往指定平台（`exclude` 优先级高于 `only`）。若某独立 Skill 被任意共享池消费平台（Codex / Cursor / Pi）排除，`sync` 自动将其退出 `~/.agents/skills/` 共享池并分别写入其余允许平台的私有技能目录（如 `~/.codex/skills/`、`~/.cursor/skills/`、`~/.pi/agent/skills/`），共享池旧副本标为 `excluded` 交由 `prune` 清理。
 - **轻量分发账本（移除 `backup` 恢复）**：`~/.agentweave/distribution/<target>.json` 移除 `backup`、`nativeMcp` 与 `origin: 'replaced'`，仅保留 `{ owners, path, hash, origin: 'created' | 'reused', detached? }` 轻量元数据；读写时自动剥离历史膨胀备份字段，使旧版 15 MB+ 账本自动瘦身至 1 KB 以内。
-- **全局规则区块与首次原地包裹**：继续通过 `<!-- agentweave:start --> ... <!-- agentweave:end -->` 托管个人规则，不破坏区块外第三方内容或 `<!-- agentweave:<plugin>:start/end -->` 插件规则块；当目标文件尚无受管块、且剥离插件块与 `.mdc` 头后的正文与中央 `store/AGENTS.md` 等价时，原地包裹既有正文，绝不追加重复副本。配套 `agentweave rules show|set|import|sync|inspect|clean`。
+- **全局规则区块、首次原地包裹与全景常驻盘点**：继续通过 `<!-- agentweave:start --> ... <!-- agentweave:end -->` 托管个人规则，不破坏区块外第三方内容或 `<!-- agentweave:<plugin>:start/end -->` 插件规则块；当目标文件尚无受管块、且剥离插件块与 `.mdc` 头后的正文与中央 `store/AGENTS.md` 等价时，原地包裹既有正文，绝不追加重复副本。配套 `agentweave rules show|set|import|sync|inspect|clean`，其中 `rules inspect` 提供全平台常驻规则全景盘点——除受管主文件与插件区块外，同时列出非受管常驻规则（`extraRuleFiles`，如 Cursor 其他 `alwaysApply: true` `.mdc` 与 `AGENTS.override.md`）、插件自带独立规则文件（`pluginRuleFiles`，如 Antigravity `plugins/*/rules/*.md`、Cursor `plugins/local/*/rules/*.mdc`）及 `lineCount` / `byteLength` 体量估算（默认省略大段原文，传 `--raw` 获取全文）。
 - **真实复制与安全并发**：写入与卸载共用用户级锁 `underSyncLock`；内容与执行权限一致时跳过目录替换；Windows 遇子目录句柄占用（`EPERM` / `EBUSY`）自动回退为可回滚的原地增量文件同步；耗时命令在 TTY 输出原生步骤进度，非 TTY 逐行输出，`--json` 模式全程静默。
 
 ### 3. `prune`（显式冗余清理）
@@ -72,7 +74,8 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
   3. 不存在于 `store/skills/` 或被策略排除的平台私有散装 Skill，以及被已安装插件同名遮蔽的重复散装副本（遇软链接/目录联接仅 `unlink`，绝不删除指向目标；按策略分流至私有目录的受允许 Skill 受保护不误删）；
   4. **共享技能池（`~/.agents/skills/`）**：单目标默认保守跳过（记入 `skipped`，`reason: 'shared-in-use'`），显式传 `--clean-shared` 才清理；传 `--all` 或选定目标覆盖全部已检测共享池消费平台时，自动进入统一共享池清理模式（`unifiedSharedPool: true`），一并清理不在中央仓库或已按策略退出共享池（`reason: 'excluded'`）的共享 Skill；
   5. 全局规则文件中 `status === 'orphaned'` 的残留 `<!-- agentweave:<plugin>:start/end -->` 区块，以及被策略排除时的个人受管规则块 `<!-- agentweave:start/end -->`（不碰第三方块，文件清空时删除空文件）。
-- 其余管理命令（`status`、`init`、`scan`、`source`、`import`、`list`、`show`、`create`、`save`、`remove`、`distribute`、`rules`、`plugin cleanup`、`targets`、`adapter`、`profile`、`policy`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用。所有命令支持 `--json`（出错时输出 `{ ok: false, error: { code, message, hint? } }` 并以非零退出码退出）；`status`、`inspect`、`rules inspect` 与 `github preview` 默认输出精简 JSON（传 `--raw` 获取完整正文/文件）；`plugin cleanup` 默认只读预览（传 `--apply --yes` 执行清理）。
+- 其余精简聚焦后的管理命令（`status`、`init`、`import`、`list`、`show`、`remove`、`rules`、`plugin cleanup`、`targets`、`adapter`、`policy`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用；已移除与 AI 原生文件读写、`inspect` 或 `policy` 重叠的冗余命令（`scan`、`source`、`create`、`save`、`profile`、`distribute`）及早期 `codex/` / SQLite 历史迁移逻辑。所有命令支持 `--json`（出错时输出 `{ ok: false, error: { code, message, hint? } }` 并以非零退出码退出）；`status`、`inspect`、`rules inspect` 与 `github preview` 默认输出精简 JSON（传 `--raw` 获取完整正文/文件）；`plugin cleanup` 默认只读预览（传 `--apply --yes` 执行清理）。
+- **官方 Skill 赋能配方（`agentweave/skills/agentweave-cli/`）**：内置「第三方 Hook 跨平台调研与转化配方」（沉淀 Claude Code / Codex / Cursor / Antigravity Hook I/O 协议速查表及 fail-open 桥接五步工作流）与「全平台常驻规则冲突与翻译审查配方」（配合全景 `rules inspect` 输出对比矩阵、翻译非中文规则并标记语义冲突与跨平台不对称项）。
 
 ## Core 构建、独立安装器与官方 GitHub Action
 
