@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.0.0](https://github.com/bosens-China/AgentWeave/compare/cli-v1.2.1...cli-v2.0.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* **cli:** 移除管理端 CLI 的 scan、source（files/read/save）、create、save、profile 与 distribute 命令及相关参数（已附带迁移 hint，分别由 inspect、policy、rules set/import、build+sync 或直接维护 ~/AgentWeave/store/ 替代），并移除旧版 codex/ 目录与 repository.sqlite 仓库自动迁移逻辑。
+
+### Features
+
+* **cli:** inspect 新增全局 Hooks 盘点、插件能力落差与桌面端 PATH 体检 ([bf19fd2](https://github.com/bosens-China/AgentWeave/commit/bf19fd2175317e4f0fde7fd0159ae32b91ddd520))
+* **cli:** sync 强制规范化技能软链接并升级 rules inspect 全景常驻规则盘点 ([01ec9b2](https://github.com/bosens-China/AgentWeave/commit/01ec9b2932338a11046779bfeda52f6e3eed80cf))
+* **cli:** 精简冗余管理命令并移除旧版仓库自动迁移 ([6161d2a](https://github.com/bosens-China/AgentWeave/commit/6161d2a45bdb2fcfb61e9703d22ad5daee70565f))
+
 ## [1.2.1](https://github.com/bosens-China/AgentWeave/compare/cli-v1.2.0...cli-v1.2.1) (2026-12-28)
 
 
