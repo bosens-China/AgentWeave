@@ -1,6 +1,6 @@
 ---
 name: agentweave-cli
-description: Manage local AI coding agent global configs across Codex, Claude Code, Cursor, Antigravity, Pi, and external adapters via `@agentweave/cli` (`agentweave`) and the central store (`~/AgentWeave/store/`). Trigger when inspecting or auditing local configs (`inspect`), importing or normalizing resources into `store/`, installing global Skills/MCP/plugins from a GitHub repo or URL (`github preview` / `github add`), configuring differential distribution policies (`policy exclude` / `only`), syncing Skills/MCP/plugins/global rules (`sync`), pruning untracked redundancies (`prune`), cleaning orphaned plugin rule blocks (`rules inspect` / `rules clean`), or cleaning verified plugin residuals (`plugin cleanup`).
+description: Manage local AI coding agent global configs across Codex, Claude Code, Cursor, Antigravity, Pi, and external adapters via `@agentweave/cli` (`agentweave`) and the central store (`~/AgentWeave/store/`). Trigger when inspecting local configs, global hooks, plugin capability gaps, or GUI desktop PATH issues (`inspect`), importing or normalizing resources into `store/`, installing global Skills/MCP/plugins from GitHub (`github preview` / `github add`), configuring differential distribution policies (`policy exclude` / `only`), syncing Skills/MCP/plugins/global rules (`sync`), auditing always-on rules or orphaned rule blocks (`rules inspect` / `rules clean`), translating third-party hooks across platforms, pruning untracked redundancies (`prune`), or cleaning verified plugin residuals (`plugin cleanup`).
 ---
 
 # AgentWeave 管理端 CLI（AI-First）
@@ -18,11 +18,11 @@ description: Manage local AI coding agent global configs across Codex, Claude Co
 
 日常接管用户本机多 Agent 配置时，严格按以下四步执行：
 
-1. **只读盘点（`inspect --json`）**：运行 `agentweave inspect --json` 获取各已检测平台上的非内置、非账号同步资源列表、精确磁盘路径 `physicalPath`、中央仓库对比状态（`new` / `conflict` / `same`）、全局规则文件快照与异常列表。该步骤纯只读，不修改任何配置文件。
+1. **只读盘点（`inspect --json`）**：运行 `agentweave inspect --json` 获取各已检测平台上的非内置、非账号同步资源列表、精确磁盘路径 `physicalPath`、中央仓库对比状态（`new` / `conflict` / `same`）、全局规则快照、全局 Hooks 只读盘点、跨平台插件能力落差、GUI 桌面端 `PATH` 诊断与异常列表。该步骤纯只读，不修改任何配置文件。
 2. **整理并写入中央仓库（`~/AgentWeave/store/`）**：
-   - 标准可识别的插件、Skill、MCP 与全局规则：直接使用 `agentweave import`、`agentweave rules import --save`、`agentweave create` 或 `agentweave save` 入库。
-   - 非标准第三方插件目录、需要裁剪合并的配置或损坏文件：由 AI 直接读取 `inspect` 返回的 `physicalPath`，按标准协议格式（`store/AGENTS.md`、`store/skills/`、`store/mcp.json`、`store/plugins/`）整理并写入中央仓库。
-3. **确定性单向同步（`sync`）**：先运行 `agentweave sync --all --json` 预览，确认后执行 `agentweave sync --all --apply --yes --json`。`sync` 对中央仓库中存在的资源一律执行确定性新增与覆盖，绝不隐式删除未纳管本地项，并将所有不在中央仓库中的非内置项汇总至 `untracked[]`。
+   - 标准可识别的插件、Skill、MCP 与全局规则：直接使用 `agentweave import`、`agentweave rules import --save` 或 `agentweave rules set` 入库。
+   - 非标准第三方插件目录、自定义编辑、需要裁剪合并的配置或损坏文件：`~/AgentWeave/store/` 本身就是极简标准目录与 Markdown / JSON 文件，由 AI 直接读取 `inspect` 返回的 `physicalPath`，按标准协议格式（`store/AGENTS.md`、`store/skills/`、`store/mcp.json`、`store/plugins/`）整理并写入中央仓库。
+3. **确定性单向同步（`sync`）**：先运行 `agentweave sync --all --json` 预览，确认后执行 `agentweave sync --all --apply --yes --json`。`sync` 对中央仓库中存在的资源一律执行确定性新增与覆盖（并自动将软链接形态的 Skill 目录规范化为真实目录副本，不触碰外部原目标），绝不隐式删除未纳管本地项，并将所有不在中央仓库中的非内置项汇总至 `untracked[]`。
 4. **人类审批后显式清理（`prune`）**：将 `sync` 返回的 `untracked[]` 或 `agentweave prune --all --json` 预览清单清晰汇报给用户（说明将删除的目标、原因与路径），待用户明确批准后再执行 `agentweave prune --all --apply --yes --json`（或按 `--target` / `--kind` / `--resource` 精确清理）。
 
 ### 从远程仓库安装（一句话需求默认路由）
@@ -56,8 +56,8 @@ description: Manage local AI coding agent global configs across Codex, Claude Co
    - 差异分发策略：`store/sync-policy.json`（可选，`version: 1`，记录平台黑名单 `targets.<agent>.exclude` 与资源限定平台 `resources.<kind:id>.only`）
    - 外部平台适配器：`adapters/<id>/`（支持纯 TS 与预编译 `.js`/`.mjs` npm 包）
 3. **非交互调用优先 `--json`**：读取、盘点、预览与执行类命令统一加 `--json`，便于准确提取 `items`、`untracked`、`changes`、`skillConflicts`、`issues`、`revision` 等字段；传入 `--json` 时，所有参数错误、确认拒绝与异常均统一输出结构化 `{ ok: false, error: { code, message, hint? } }` 并返回非零退出码。耗时命令在交互终端自动输出实时步骤进度，非 TTY 自动降级为逐行日志，传 `--json` 时全程静默以保证纯 JSON 输出。
-4. **先预览，再写入**：`sync`、`prune`、`plugin cleanup`、`rules sync`、`rules clean`、`distribute`、`github sync`、`save --overwrite`、`remove`、`source save` 默认安全预览或要求确认；AI Agent 非交互执行时先预览，确认后再显式传 `--apply --yes` 或 `--yes`。
-5. **真实复制与轻量账本**：跨平台分发全程采用真实文件复制（按内容与执行权限跳过未变文件，不使用符号链接）；分发账本（`~/.agentweave/distribution/<target>.json`）仅保留轻量归属元数据，已移除旧版 `backup` 备份恢复机制（历史膨胀账本在读写时自动瘦身）。
+4. **先预览，再写入**：`sync`、`prune`、`plugin cleanup`、`rules sync`、`rules clean`、`github sync`、`remove` 默认安全预览或要求确认；AI Agent 非交互执行时先预览，确认后再显式传 `--apply --yes` 或 `--yes`。
+5. **真实复制、软链接规范化与轻量账本**：跨平台分发全程采用真实文件复制（按内容与执行权限跳过未变文件，不使用符号链接）；若目标 Skill 路径为历史软链接（如旧 `skillshare` 遗留），即使指向内容与中央仓库一致，`sync` 也会将其强制规范化为真实目录副本（仅 `unlink` 软链接本身，绝不删改外部原目标）。分发账本（`~/.agentweave/distribution/<target>.json`）仅保留轻量归属元数据，已移除旧版 `backup` 备份恢复机制（历史膨胀账本在读写时自动瘦身）。
 6. **内置保护边界**：`inspect`、`sync`、`prune` 均严格保护平台内置项（`managedBy: 'builtin'`，含 Codex Windows `\\?\` 内置与 `BUILTIN_MCP_RULES`）、Claude 账号同步项（`managedBy: 'account'`）及 `unverified-bundle`。规则检查显示「入口未核验」时，先检查插件链接，禁止作为卸载残留清理。
 7. **平台标识与资源键**：
    - 官方内置 5 平台：`codex`、`claude`、`cursor`、`antigravity`、`pi`（统一注册于仓库 `adapters/`）
@@ -74,8 +74,12 @@ description: Manage local AI coding agent global configs across Codex, Claude Co
 ```sh
 agentweave inspect [AGENT ...] [--target AGENT ...] [--kind KIND ...] [--all] [--raw] [--json]
 # 纯只读盘点本机各平台资源、physicalPath（含 isSymlink / symlinkTarget / policyExcluded / policyExcludedTargets）与中央仓库对比状态；
-# 默认严格过滤 builtin 与 Claude account 项（filtered 统计被过滤数量），JSON 模式下默认省略 instructions 原文（传 --raw 包含原文）；传 --all 显示全部。
-# JSON 返回：{ workspacePath, targets, items, instructions, issues, warnings, filtered }
+# 同时只读发现全局 Hooks（Antigravity / Cursor / Codex / Claude Code）、汇报跨平台插件能力落差并体检 GUI 桌面端裸解释器 PATH 风险；
+# 默认严格过滤 builtin 与 Claude account 项（filtered 统计被过滤数量），JSON 模式下默认省略 instructions 原文与 hooks[].rawContent（传 --raw 包含原文）；传 --all 显示全部。
+# JSON 返回：{ workspacePath, targets, items, instructions, hooks, capabilityGaps, issues, warnings, filtered }
+#   - hooks[]: { targetId, targetName, path, exists, format, events, commandCount, commands, lineCount?, rawContent?, error? }
+#   - capabilityGaps[]: { pluginId, pluginName, allCapabilities, targets, summary }（同时汇总至 warnings[]）
+#   - warnings[]: 含能力落差摘要与 GUI 桌面端裸解释器 PATH 体检提示（fnm/nvm/volta/asdf/mise/pyenv）
 
 agentweave status [--raw] --json         # 查看中央仓库、跨平台同步状态与本机变化（默认精简资源文件体，传 --raw 包含完整 files）
 agentweave targets --json                # 列出本机已检测到的 Agent 及支持的资源类型
@@ -84,20 +88,15 @@ agentweave capabilities --json           # 查看 CLI 版本、API 版本与能�
 agentweave check-update --json           # 检查 @agentweave/cli 版本更新
 ```
 
-### 2. 确定性单向同步（`sync`）与平台关注配置（`profile`）
+### 2. 确定性单向同步（`sync`）与差异分发策略（`policy`）
 
-- **单向新增与覆盖**：对中央仓库中存在的 `plugin`、`skill`、`mcp`、`instructions`，目标缺失则 `add`，内容或版本不同则直接 `overwrite`（即使该插件曾被外部修改或由 `@agentweave/install` 独立安装，也不再阻断覆盖）。仅保护 `builtin`、`account`、`unverified-bundle`、已停用插件以及 `BUILTIN_MCP_RULES` / 无法解析的原生 MCP。
+- **单向新增、覆盖与软链接规范化**：对中央仓库中存在的 `plugin`、`skill`、`mcp`、`instructions`，目标缺失则 `add`，内容或版本不同则直接 `overwrite`（即使该插件曾被外部修改或由 `@agentweave/install` 独立安装，也不再阻断覆盖）。若目标 Skill 目录（共享池 `~/.agents/skills/<id>` 或平台私有目录）是符号链接，即使内容哈希一致也会视为需要规范化并替换为真实目录副本（仅 `unlink` 软链接本身，绝不删改外部目标）。仅保护 `builtin`、`account`、`unverified-bundle`、已停用插件以及 `BUILTIN_MCP_RULES` / 无法解析的原生 MCP。
 - **不隐式删除，返回 `untracked`**：`sync` 绝不隐式删除不存在于中央仓库或被分发策略排除的本地插件、MCP、全局规则或散装 Skill；所有未纳管与被排除项汇总在 `SyncPlan.untracked[]`（`reason: 'not-in-store' | 'excluded' | 'plugin-shadowed-skill' | 'orphaned-rule-block'`），交由人类决定导入或运行 `prune`。
 - **差异分发策略（`policy`）与共享池自动分流**：默认全量分发；可通过 `agentweave policy exclude` 给平台配置黑名单（支持整类或 `KIND:ID`），或用 `agentweave policy only` 限定某项资源只发给指定平台（`exclude` 优先于 `only`）。当某个独立 Skill 被任意共享技能池平台（Codex / Cursor / Pi）排除时，`sync` 会自动将其退出 `~/.agents/skills/` 共享池并写入其余允许平台的私有技能目录（如 `~/.codex/skills/`、`~/.cursor/skills/`、`~/.pi/agent/skills/`），共享池旧副本标为 `excluded` 交由 `prune` 清理。
 - **真实复制与 Windows 容错**：写入与卸载共用用户级锁；Windows 下若宿主持有插件子目录句柄导致整目录替换报 `EPERM`/`EBUSY`，自动回退为可回滚的原地增量文件同步（Pi 升级遇旧摘要目录占用时保留新版本并将旧目录延后清理），无需关闭 Agent；同步后顺手静默清理已核实的旧目录与空目录残留，也可用 `agentweave plugin cleanup` 手动预览清理。
 - **插件与散装通道**：支持插件的平台按原生/部分插件安装（自动编译跨平台 `rules/`、`agents/` 与标准 `hooks.json`；Codex / Claude Code / Pi 等无原生插件规则的平台默认把混合插件的 `rules/` 降级写入 `<!-- agentweave:<pluginId>:start/end -->` 全局规则块）；无插件概念的平台（如 OpenCode）自动拆包写入全局目录。预览同步时若发现插件 Skill 与本机散装 Skill 同名，`skillConflicts` 会列出路径与差异并默认保留两份，也可配合 `prune` 或 `--clean-duplicates` 处理私有副本。
 
 ```sh
-# 平台关注类型配置（决定 status / 启动检查纳入哪些资源类型）
-agentweave profile --json                        # 查看所有平台已保存的关注类型
-agentweave profile <AGENT> <KIND ...> --json     # 设置指定平台关注的资源类型
-agentweave profile <AGENT> --json                # 清除指定平台的关注类型配置
-
 # 差异分发策略（写入 store/sync-policy.json：默认全量 + 平台黑名单 exclude + 资源限定 only）
 agentweave policy --json                                       # 查看当前差异分发策略
 agentweave policy exclude <AGENT> <KIND|KIND:ID ...> --json    # 添加平台黑名单项
@@ -151,55 +150,35 @@ agentweave prune [AGENT ...] [--all] [--target AGENT ...] [--kind KIND ...] [--r
 # JSON 返回 PruneResult：{ dryRun: false, targets, unifiedSharedPool, removed, failed, skipped, warnings }
 ```
 
-### 4. 本机发现、原文件修复与导入（`init` / `scan` / `source` / `import`）
+### 4. 本机初始化与导入（`init` / `import`）
 
 ```sh
 agentweave init [--skip] [--yes] [--json]
 # 首次初始化并扫描导入（--skip 直接初始化空仓库）
 
-agentweave scan [AGENT ...] [--kind KIND ...] [--all] [--json]
-# 兼容扫描入口：展示 8 位短 ID、冲突原因与异常项；默认隐藏 status=same 与内置项；--all 查看全部
-
 agentweave import <ID...> [--replace <ID> ...] --json
-# ID 支持完整扫描 ID、唯一 ≥6 位前缀（如 8 位短 ID）、KIND:ID 或资源 ID；覆盖中央已有冲突项时使用 --replace <ID>
+# ID 支持 inspect 返回的完整 ID、唯一 ≥6 位前缀、KIND:ID 或资源 ID；覆盖中央已有冲突项时使用 --replace <ID>
 ```
 
-查看或就地修复扫描出的本机原文件（如格式损坏的 Skill / MCP 配置）：
+> 若 `inspect --json` 报告原文件损坏或属于非标准第三方配置，直接用原生文件工具读取并编辑 `physicalPath`（或按标准协议写入 `~/AgentWeave/store/`）即可，无需额外中间命令。
 
-```sh
-agentweave source files <SCAN_ID> --json
-agentweave source read <SCAN_ID> [--path <REL_PATH>] --json
-agentweave source save <SCAN_ID> --file <LOCAL_FILE> [--path <REL_PATH>] --revision <REV> --yes --json
-# source save 返回 updatedId 后即可 agentweave import <updatedId> --json
-```
+### 5. 中央仓库资源管理（`list` / `show` / `remove`）
 
-### 5. 中央仓库资源管理（`list` / `show` / `create` / `save` / `remove` / `distribute`）
+`~/AgentWeave/store/` 本身由纯 Markdown、JSON 与标准目录构成（`store/AGENTS.md`、`store/skills/<id>/SKILL.md`、`store/mcp.json`、`store/plugins/<id>/`）。新增或编辑资源时，除使用 `import`、`rules set`、`github add` 外，AI Agent 可直接读写 `store/` 下的标准文件，再用 `sync` 预览并分发。
 
 ```sh
 agentweave list [KIND] --json                     # 列出全部或按 plugin/skill/mcp/instructions 过滤
-agentweave show <KIND:ID> --json                  # 导出完整资源 JSON（含 revision，用于编辑后回存）
+agentweave show <KIND:ID> --json                  # 查看完整资源结构 JSON
 agentweave show <KIND:ID> [--file <REL_PATH>]     # 查看资源详情、插件子组件或指定文本文件内容
-
-# 新建本地资源（--tag 可重复传入）
-agentweave create skill <ID> --description "<DESC>" --file <BODY.md> [--tag <TAG> ...] --json
-agentweave create mcp <ID> --command <PROG> [--arg <ARG> ...] [--env KEY=VALUE ...] [--tag <TAG> ...] --json
-agentweave create mcp <ID> --url <URL> [--transport streamable-http|sse] [--header KEY=VALUE ...] [--tag <TAG> ...] --json
-agentweave create instructions <ID> --file <RULES.md> [--tag <TAG> ...] --json
-
-# 从 JSON 保存或覆盖（覆盖需携带 show --json 的 revision 或 --revision REV）
-agentweave save <RESOURCE.json> [--overwrite --yes] [--revision <REV>] --json
 
 # 删除中央资源（仅删中央仓库副本；如需同步从各平台下线，请配合 agentweave prune --all --resource KIND:ID）
 agentweave remove <KIND:ID> --yes --json
-
-# 导入并分发本地 npm Bundle 目录
-agentweave distribute --from <DIR> --target <AGENT> [--apply --yes] [--json]
 ```
 
-### 6. 全局规则管理与平台规则检查（`rules`，别名 `instructions`）
+### 6. 全局规则管理与全平台常驻规则全景盘点（`rules`，别名 `instructions`）
 
 - **个人规则受管块与首次原地包裹**：仅读写各平台规则文件中的 `<!-- agentweave:start --> ... <!-- agentweave:end -->` 区块，完整保留区块外第三方区块与插件规则块。当目标文件尚未包含个人受管块，且剥离插件规则块（及 `.mdc` frontmatter）后的正文与中央 `store/AGENTS.md` 规范化匹配时，首次同步会**原地包裹**既有个人正文，保留前后插件块与 `.mdc` 头，绝不追加重复副本。已安装但尚无规则文件的平台会自动创建目录与文件（Cursor 自动维护 `alwaysApply: true` 头）；未安装平台自动跳过。
-- **平台规则检查与残留清理**：只读扫描各平台真实全局规则文件中的 `<!-- agentweave:<pluginName>:start/end -->` 区块并核对插件状态（「生效中」「插件已停用」「已卸载·残留」「入口未核验」）。`rules clean` 默认仅清理已卸载残留，也可通过 `--plugin <NAME>` 精准清理指定插件区块；文件清空时自动删除空文件。
+- **全平台常驻规则全景盘点与残留清理**：`rules inspect` 只读扫描各平台受管全局规则文件（`files[]`）及 `<!-- agentweave:<pluginName>:start/end -->` 区块状态（「生效中」「插件已停用」「已卸载·残留」「入口未核验」），并同时盘点非受管常驻规则文件（`extraRuleFiles[]`，如 Cursor 下其他 `alwaysApply: true` 或无 `globs` 限制的 `.mdc` / `.md`，以及未含受管块或插件块的 `AGENTS.override.md`——不与 `files[]` 重复计数）与已安装插件自带的独立规则文件（`pluginRuleFiles[]`，如 Antigravity `plugins/*/rules/*.md`、Cursor `plugins/local/*/rules/*.mdc`，标注 `status: 'installed' | 'disabled' | 'unverified'` 与 `alwaysApply` / `trigger` / `globs`），三类条目均附带 `lineCount` 与 `byteLength` 体量估算（默认省略原文，传 `--raw` 返回完整内容）。`rules clean` 默认仅清理已卸载残留，也可通过 `--plugin <NAME>` 精准清理指定插件区块；文件清空时自动删除空文件。
 
 ```sh
 agentweave rules show --json                                       # 查看中央 store/AGENTS.md 正文
@@ -209,7 +188,7 @@ agentweave rules import <AGENT> --json                             # 预览指�
 agentweave rules import <AGENT> --save --json                      # 导入并保存到中央仓库
 agentweave rules sync [AGENT ...] [--target <AGENT> ...] --json    # 预览全局规则分发差异
 agentweave rules sync [AGENT ...] [--target <AGENT> ...] --apply --yes --json  # 确认写入各已安装平台
-agentweave rules inspect [AGENT ...] [--target <AGENT> ...] [--raw] --json     # 查看各平台真实全局规则与插件区块状态
+agentweave rules inspect [AGENT ...] [--target <AGENT> ...] [--raw] --json     # 全景盘点各平台常驻规则；JSON 返回 { files, extraRuleFiles, pluginRuleFiles }
 agentweave rules clean [AGENT ...] [--target <AGENT> ...] [--plugin <NAME> ...] --json                # 预览清理差异
 agentweave rules clean [AGENT ...] [--target <AGENT> ...] [--plugin <NAME> ...] --apply --yes --json  # 确认执行清理
 ```
@@ -281,9 +260,9 @@ agentweave prune --all --resource skill:old-skill --apply --yes --json
 ### 配方 3：安全编辑中央仓库 MCP 配置并精准同步
 
 ```sh
-agentweave show mcp:docs --json > /tmp/mcp-docs.json
-# 修改 /tmp/mcp-docs.json（保留 revision 字段）
-agentweave save /tmp/mcp-docs.json --overwrite --yes --json
+agentweave show mcp:docs --json
+# 直接编辑 ~/AgentWeave/store/mcp.json 中的 docs 条目
+agentweave sync --all mcp --resource mcp:docs --json
 agentweave sync --all mcp --resource mcp:docs --apply --yes --json
 ```
 
@@ -297,12 +276,13 @@ agentweave rules clean --apply --yes --json
 agentweave prune --all --kind instructions --apply --yes --json
 ```
 
-### 配方 5：接入第三方平台（如 OpenCode）并设置关注同步类型
+### 配方 5：接入第三方平台（如 OpenCode）并按策略同步
 
 ```sh
 agentweave adapter add ./adapters/opencode.ts --json
 agentweave targets --json
-agentweave profile opencode skill mcp --json
+# 如需屏蔽该平台不关心的整类或单项资源，通过 policy exclude 持久化配置：
+agentweave policy exclude opencode plugin --json
 agentweave sync opencode --json
 agentweave sync opencode --apply --yes --json
 ```
@@ -344,4 +324,89 @@ agentweave sync --all --apply --yes --json
 # 再预览并经用户确认后 prune 清理旧副本（含退出共享池的旧共享 Skill）
 agentweave prune --all --json
 agentweave prune --all --apply --yes --json
+```
+
+### 配方 9：第三方 Hook 跨平台调研与转化配方
+
+`@agentweave/cli` 对用户级全局 Hooks 坚持 **「只读盘点 + Skill 引导 Agent 桥接」** 边界，不引入 `store/hooks/` 强托管，也不在 CLI 代码内硬编码脆弱的第三方脚本逆向转换。当某工具在 Claude Code / Codex / Cursor 等平台有全局 Hook，而其他平台缺失时，按下方协议速查表与五步法完成安全桥接。
+
+#### 各平台全局 Hook I/O 协议速查表
+
+| 平台                    | 配置文件                                                                                                         | 关键事件与结构                                                                                                                                                                                       | stdout 注入上下文契约与防踩坑要点                                                                                                                                                                                                                                                                                                                                                                                                               |
+| :---------------------- | :--------------------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Claude Code / Codex** | `~/.claude/settings.json`（`hooks` 对象）<br>`~/.codex/config.toml`（`[[hooks.*]]`，兼容 `~/.codex/hooks.json`） | `SessionStart`、`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`SubagentStart`、`Stop`                                                                                                             | `{ "hookSpecificOutput": { "hookEventName": "...", "additionalContext": "..." } }`                                                                                                                                                                                                                                                                                                                                                              |
+| **Cursor**              | `~/.cursor/hooks.json`                                                                                           | `sessionStart`、`beforeSubmitPrompt`、`preToolUse`、`postToolUse`、`stop`                                                                                                                            | `sessionStart` 输出 `{ "additional_context": "..." }`；事件名采用小驼峰                                                                                                                                                                                                                                                                                                                                                                         |
+| **Antigravity**         | `~/.gemini/config/hooks.json`                                                                                    | **外层必须按分组名包裹** `{ "<groupName>": { ... } }`；组内支持 `SessionStart`（扁平处理器列表）、`PreInvocation`（扁平处理器列表）、`PreToolUse` / `PostToolUse`（带 `matcher` 的分组列表）、`Stop` | **严格 protojson**：`{ "injectSteps": [{ "systemMessage": { "systemMessage": "..." } }] }`。<br>⚠️ **四大红线**：① 必须用外层 `<groupName>` 对象包裹，严禁把 `SessionStart` / `PreInvocation` 直接放在 JSON 顶层；② 未知顶层键（如 `additionalContext`）会静默 fail-open 且**不注入任何内容**；③ `PreInvocation` **必须按 `invocationNum === 0` 防抖**，避免每轮重复注入；④ `PreToolUse` / `PostToolUse` 仅支持门禁或改写，**不支持上下文注入** |
+
+Antigravity `~/.gemini/config/hooks.json` 最小合法骨架（外层 `<groupName>` 不可省略）：
+
+```json
+{
+  "<groupName>": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "/opt/homebrew/bin/node /abs/path/to/hook.mjs",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/opt/homebrew/bin/node /abs/path/to/hook.mjs",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 /abs/path/to/guard.py",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+#### 五步转化工作流
+
+1. **只读盘点现有 Hooks 与环境体检**：运行 `agentweave inspect --json`，查看 `hooks[]`（各平台全局 Hooks 路径、事件与命令）、`capabilityGaps[]`（跨平台插件能力落差，含 `hooks` / `pi-extension` / `rules` 等）以及 `warnings[]`（含 GUI 桌面端裸解释器 `PATH` 体检提示），明确哪些平台已有 Hook、哪些平台缺失。
+2. **阅读上游 Hook 逻辑**：读取源平台配置指向的脚本源码或 CLI 子命令，理清触发事件、stdin JSON 结构、环境变量依赖以及预期输出的上下文或拦截条件。
+3. **编写 fail-open 桥接脚本（固定解释器绝对路径）**：
+   - 将桥接脚本放在稳定位置（如 `~/.agentweave/hooks/` 或目标平台配置目录下），保留可执行权限。
+   - **全程 fail-open**：任何解析失败、上游命令超时或无需注入的场景，必须静默输出 `{}` 并以退出码 `0` 退出，绝不阻断宿主正常对话。
+   - **Antigravity 专项适配**：若挂载到 `PreInvocation`，从 stdin JSON 校验 `invocationNum === 0`（非首次直接输出 `{}`）；需要注入提示词时严格输出 `{ "injectSteps": [{ "systemMessage": { "systemMessage": "..." } }] }`。
+   - **固定稳定解释器绝对路径**：用 `which` / `command -v` 定位稳定绝对路径（如 `/opt/homebrew/bin/node`、`/usr/bin/python3` 或非易变符号链接），不要写裸 `node` / `npx` / `python3`，防止 Cursor / Antigravity 等 GUI 桌面端因未继承 `fnm` / `nvm` / `pyenv` 的 shell `PATH` 而静默失败。
+4. **注册到目标平台 `hooks.json`**：先向用户展示将写入的配置片段（注意区分 Antigravity 的扁平列表事件与带 `matcher` 分组事件），获批后合并写入目标 `hooks.json`，保留已有其他 Hook 不覆盖。
+5. **执行 stdin / stdout 冒烟验证**：在终端直接喂入模拟事件 JSON 测试脚本输出，确认正常分支返回严格符合目标平台契约的单行 JSON（无多余日志污染 stdout），异常、空输入或非首次 `invocationNum` 分支稳定回落 `{}` 且退出码为 `0`：
+
+```sh
+# 示例：验证 Antigravity 桥接脚本的首次触发与非首次防抖
+printf '{"invocationNum":0}\n' | /opt/homebrew/bin/node ~/.agentweave/hooks/my-bridge.mjs
+printf '{"invocationNum":1}\n' | /opt/homebrew/bin/node ~/.agentweave/hooks/my-bridge.mjs
+```
+
+### 配方 10：全平台常驻规则冲突与翻译审查配方
+
+配合全景 `rules inspect`，帮助用户一次性看清所有平台真正会注入上下文的常驻规则（包含非受管 `.mdc`、覆盖文件与插件独立规则），识别隐性冲突与跨平台割裂：
+
+1. **采集全平台常驻规则全景**：运行 `agentweave rules inspect --json`（需要阅读原文细节时加 `--raw`），收集 `{ files, extraRuleFiles, pluginRuleFiles }`——涵盖各平台的受管全局规则文件（`files[]`）、非受管常驻规则（`extraRuleFiles[]`，`kind: 'cursor-rule' | 'override'`，如 Cursor 目录下其他 `alwaysApply: true` 或无 `globs` 限制的 `.mdc` / `.md` 以及未含受管块的 `AGENTS.override.md`）与插件独立规则（`pluginRuleFiles[]`，如 Antigravity `plugins/*/rules/*.md`、Cursor `plugins/local/*/rules/*.mdc`，含 `status` / `alwaysApply` / `trigger` / `globs`），以及各文件的 `lineCount` / `byteLength` 体积估算。
+2. **输出平台对比矩阵**：按平台汇总一张清晰对照表，列出「受管主文件与区块」「额外常驻规则文件」「插件独立规则文件」「总行数与体积」，让用户一眼识别上下文膨胀点。
+3. **非中文规则翻译审阅**：对英文或其他非中文的常驻规则（尤其是第三方插件自带规则与历史遗留 `.mdc`），逐条翻译提炼为简洁直白的中文要点，注明触发方式（常驻 / glob / 插件随附）与核心指令，方便用户快速决策去留。
+4. **标出冲突规则与跨平台不对称项**：
+   - **语义 / 工具冲突**：重点排查相互矛盾的路由或行为约束（例如 Cursor 中额外常驻的 `context7.mdc` 与 `loci` 规则争夺文档查询优先级，或不同插件对同一工具链给出相反规范）。
+   - **跨平台规则不对称**：高亮只在部分平台生效的插件规则（如 Cursor 有 `plugins/local/*/rules/*.mdc`、Antigravity 有 `plugins/*/rules/*.md`，而 Codex / Claude Code 仅降级为规则区块或完全缺失），给出「收敛进 `store/AGENTS.md`」「用 `rules clean` 清理孤立区块」或「按平台删减冲突文件」的明确建议，待用户确认后再执行修改。
+
+```sh
+# 1. 获取全平台常驻规则结构与体量统计
+agentweave rules inspect --json
+
+# 2. 需要审阅或翻译具体英文规则正文时拉取完整内容
+agentweave rules inspect --raw --json
 ```
