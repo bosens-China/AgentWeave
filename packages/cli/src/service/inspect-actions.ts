@@ -8,6 +8,7 @@ import type {
 import { lstat, readlink, realpath } from 'node:fs/promises'
 import { join } from 'node:path'
 import { actualPath, keyOf } from '../adapters/files.js'
+import { inspectTargetHooks } from '../adapters/hooks-inspect.js'
 import { scanTargets } from '../adapters/index.js'
 import { inspectTargetInstructions } from '../adapters/instructions/inspect.js'
 import { matchesProjectedMcp } from '../adapters/mcp/mcp-project.js'
@@ -28,6 +29,8 @@ import {
   stringList,
   type Settings,
 } from './helpers.js'
+import { detectPluginCapabilityGaps } from './inspect-capabilities.js'
+import { detectGuiPathWarnings } from './inspect-path-diag.js'
 
 const VALID_KINDS = new Set<ResourceKind>([
   'skill',
@@ -243,20 +246,76 @@ export function createInspectActions({
         (warning) => !suppressedWarnings.has(warning),
       )
 
+      const visibleCandidates = candidates.filter((candidate) => {
+        if (kindSet && !kindSet.has(candidate.resource.kind)) return false
+        if (!includeAll) {
+          if (candidate.builtin === true || candidate.managedBy === 'builtin') {
+            return false
+          }
+          if (candidate.managedBy === 'account') return false
+        }
+        return true
+      })
+
       const shouldReadInstructions = !kindSet || kindSet.has('instructions')
-      const { files: rawInstructions } = shouldReadInstructions
-        ? await inspectTargetInstructions({
-            home,
-            repositoryRoot,
-            targetIds: targets.map((t) => t.id),
-          })
-        : { files: [] }
-      const instructions = await Promise.all(
-        rawInstructions.map(async (file) => ({
-          ...file,
-          path: await actualPath(file.path),
-        })),
-      )
+      const shouldReadHooks = !kindSet
+      const shouldCheckCapabilities = !kindSet || kindSet.has('plugin')
+
+      const [instructionsResult, hooksResult] = await Promise.all([
+        shouldReadInstructions || shouldCheckCapabilities
+          ? inspectTargetInstructions({
+              home,
+              repositoryRoot,
+              targetIds: targets.map((t) => t.id),
+            })
+          : Promise.resolve({
+              files: [],
+              extraRuleFiles: [],
+              pluginRuleFiles: [],
+            }),
+        shouldReadHooks || shouldCheckCapabilities
+          ? inspectTargetHooks({ targets })
+          : Promise.resolve({ hooks: [], warnings: [] }),
+      ])
+      const instructions = shouldReadInstructions
+        ? await Promise.all(
+            instructionsResult.files.map(async (file) => ({
+              ...file,
+              path: await actualPath(file.path).catch(() => file.path),
+            })),
+          )
+        : []
+
+      const { capabilityGaps, warnings: capabilityWarnings } =
+        shouldCheckCapabilities
+          ? detectPluginCapabilityGaps({
+              candidates,
+              resources,
+              targets,
+              syncPolicy,
+              includeAll,
+              instructions: instructionsResult.files,
+              pluginRuleFiles: instructionsResult.pluginRuleFiles,
+              hooks: hooksResult.hooks,
+            })
+          : { capabilityGaps: [], warnings: [] }
+
+      const visibleHooks = shouldReadHooks ? hooksResult.hooks : []
+      const visibleHookWarnings = shouldReadHooks ? hooksResult.warnings : []
+
+      const pathWarnings = detectGuiPathWarnings({
+        candidates: visibleCandidates,
+        hooks: visibleHooks,
+      })
+
+      const allWarnings = [
+        ...new Set([
+          ...visibleWarnings,
+          ...visibleHookWarnings,
+          ...capabilityWarnings,
+          ...pathWarnings,
+        ]),
+      ]
 
       return {
         workspacePath: join(repositoryRoot, 'store'),
@@ -270,8 +329,10 @@ export function createInspectActions({
         ),
         items,
         instructions,
+        hooks: visibleHooks,
+        capabilityGaps,
         issues: visibleIssues,
-        warnings: visibleWarnings,
+        warnings: allWarnings,
         filtered: { builtin: filteredBuiltin, account: filteredAccount },
       }
     },

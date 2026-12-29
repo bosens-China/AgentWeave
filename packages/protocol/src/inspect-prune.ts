@@ -56,11 +56,63 @@ export type InspectItem = {
   contentHash: string
 }
 
+export type GlobalHookCommand = {
+  event: string
+  command: string
+  args?: string[]
+  matcher?: string
+  timeout?: number
+  group?: string
+  disabled?: boolean
+}
+
+export type GlobalHookSnapshot = {
+  targetId: string
+  targetName: string
+  path: string
+  exists: boolean
+  format: 'json' | 'toml'
+  events: string[]
+  commandCount: number
+  commands: GlobalHookCommand[]
+  lineCount?: number
+  rawContent?: string
+  error?: string
+}
+
+export type PluginCapability =
+  | 'skills'
+  | 'mcp'
+  | 'hooks'
+  | 'rules'
+  | 'agents'
+  | 'commands'
+  | 'pi-extension'
+
+export type PluginTargetCapabilities = {
+  targetId: string
+  targetName: string
+  installed: boolean
+  capabilities: PluginCapability[]
+  missingCapabilities: PluginCapability[]
+  hookPaths?: string[]
+}
+
+export type PluginCapabilityGap = {
+  pluginId: string
+  pluginName: string
+  allCapabilities: PluginCapability[]
+  targets: PluginTargetCapabilities[]
+  summary: string
+}
+
 export type InspectResult = {
   workspacePath: string
   targets: Pick<Target, 'id' | 'name' | 'usesSharedSkills' | 'pluginSupport'>[]
   items: InspectItem[]
   instructions: TargetInstructionFileSnapshot[]
+  hooks: GlobalHookSnapshot[]
+  capabilityGaps: PluginCapabilityGap[]
   issues: ScanIssue[]
   warnings: string[]
   filtered: { builtin: number; account: number }

@@ -94,8 +94,9 @@ export async function handleBuildCommand(
   for (const diag of diagnostics) {
     ctx.print(`提示  外部适配器 ${diag.source} 加载失败：${diag.error}`)
   }
+  const normalizedVersion = manifest.pluginVersion?.trim().replace(/^v+/iu, '')
   ctx.print(
-    `已构建插件 ${manifest.pluginName}${manifest.pluginVersion ? ` v${manifest.pluginVersion}` : ''} → ${manifest.outDir}`,
+    `已构建插件 ${manifest.pluginName}${normalizedVersion ? ` v${normalizedVersion}` : ''} → ${manifest.outDir}`,
   )
   for (const target of manifest.targets) {
     ctx.print(`  ${target.targetId}  ${target.dir}（${target.files} 个文件）`)

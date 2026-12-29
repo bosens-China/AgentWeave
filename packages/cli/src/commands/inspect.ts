@@ -34,6 +34,11 @@ const STATUS_LABELS: Record<string, string> = {
   same: '一致',
 }
 
+function formatVersionTag(version?: string): string | undefined {
+  const cleaned = version?.trim().replace(/^v+/iu, '')
+  return cleaned ? `v${cleaned}` : undefined
+}
+
 export async function handleInspectCommand(args: string[], ctx: CliContext) {
   const { values, run, print } = ctx
   const kinds = parseKinds(values.kind)
@@ -60,6 +65,7 @@ export async function handleInspectCommand(args: string[], ctx: CliContext) {
           ),
         }),
       ),
+      hooks: result.hooks.map(({ rawContent: _raw, ...rest }) => rest),
     })
   }
 
@@ -90,7 +96,7 @@ export async function handleInspectCommand(args: string[], ctx: CliContext) {
               ? '未核实内置'
               : undefined
       const meta = [
-        item.version ? `v${item.version}` : undefined,
+        formatVersionTag(item.version),
         item.format,
         item.mcpTransport,
         item.mcpEndpoint,
@@ -121,6 +127,16 @@ export async function handleInspectCommand(args: string[], ctx: CliContext) {
     if (file.exists && orphanCount > 0) {
       lines.push(
         `规则残留  ${file.targetId}  ${file.path}  ${orphanCount} 个孤立插件规则区块`,
+      )
+    }
+  }
+
+  for (const hook of result.hooks) {
+    if (hook.error) {
+      lines.push(`Hooks异常  ${hook.targetId}  ${hook.path}  ${hook.error}`)
+    } else if (hook.exists && hook.commandCount > 0) {
+      lines.push(
+        `Hooks  ${hook.targetId}  ${hook.events.join('、')}（${hook.commandCount} 条）  ${hook.path}`,
       )
     }
   }
