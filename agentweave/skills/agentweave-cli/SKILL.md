@@ -1,6 +1,6 @@
 ---
 name: agentweave-cli
-description: Manage local AI coding agent global configs across Codex, Claude Code, Cursor, Antigravity, Pi, and external adapters via `@agentweave/cli` (`agentweave`) and the central store (`~/AgentWeave/store/`). Trigger when inspecting local configs, global hooks, plugin capability gaps, or GUI desktop PATH issues (`inspect`), importing or normalizing resources into `store/`, installing global Skills/MCP/plugins from GitHub (`github preview` / `github add`), configuring differential distribution policies (`policy exclude` / `only`), syncing Skills/MCP/plugins/global rules (`sync`), auditing always-on rules or orphaned rule blocks (`rules inspect` / `rules clean`), translating third-party hooks across platforms, pruning untracked redundancies (`prune`), or cleaning verified plugin residuals (`plugin cleanup`).
+description: Manage local AI coding agent global configs across Codex, Claude Code, Cursor, Antigravity, Pi, and external adapters via `@agentweave/cli` (`agentweave`) and the central store (`~/AgentWeave/store/`). Trigger when inspecting local configs, global hooks, plugin capability gaps, or GUI desktop PATH issues (`inspect`), importing or normalizing resources into `store/`, installing global Skills/MCP/plugins from GitHub (`github preview` / `github add`), configuring differential distribution policies (`policy exclude` / `only`), syncing Skills/MCP/plugins/global rules (`sync`), auditing always-on rules or orphaned rule blocks (`rules inspect` / `rules clean`), translating third-party hooks across platforms, pruning untracked redundancies (`prune`), cleaning verified plugin residuals (`plugin cleanup`), or configuring optional cross-device Git sync, background polling daemon, OS autostart, and conflict resolution (`remote`).
 ---
 
 # AgentWeave 管理端 CLI（AI-First）
@@ -85,7 +85,8 @@ agentweave status [--raw] --json         # 查看中央仓库、跨平台同步�
 agentweave targets --json                # 列出本机已检测到的 Agent 及支持的资源类型
 agentweave targets <AGENT> --json        # 查看指定 Agent 的 MCP 传输方式、共享技能池与全局规则路径
 agentweave capabilities --json           # 查看 CLI 版本、API 版本与能力清单
-agentweave check-update --json           # 检查 @agentweave/cli 版本更新
+agentweave check-update --json           # 检查 @agentweave/cli 版本更新（优先 npm 注册表）
+agentweave self-update [--apply --yes] [--dry-run] --json  # 识别包管理器原地升级 @agentweave/cli 并平滑重启开机守护
 ```
 
 ### 2. 确定性单向同步（`sync`）与差异分发策略（`policy`）
@@ -224,6 +225,25 @@ agentweave github sync <SOURCE_ID> --yes [--replace-shared] --json
 agentweave build [DIR] [--out DIR] [--target AGENT ...] [--plugin-version VER] [--update] [--override SRC=PATH ...] [--marketplace|--no-marketplace] [--pack [--pack-out FILE]] --json
 agentweave update [DIR] [SOURCE ...] [--source SRC ...] [--override SRC=PATH ...] --json
 agentweave pack [BUILD_DIR] [--out FILE] --json
+```
+
+### 9. 可选跨设备 Git 同步与轻量守护进程（`remote`）
+
+默认关闭、按需启用；以用户自有 Git 仓库（公有或私有自选）同步 `~/AgentWeave/store/`（`.git` 位于 `~/AgentWeave/` 根目录，白名单 `.gitignore` 严格隔离本机 `agentweave-settings.json` 与锁文件）：
+
+- **首次接入与新机并集（`remote init`）**：显式传 `<URL>` 时默认只读预览；交互终端无参运行 `agentweave remote init` 进入引导向导（支持 `owner/repo` 简写与 HTTPS/SSH 协议选择、空 `store/` 但本机已有非内置配置时的并集防呆提醒、收尾顺手开启开机自启）。当本机与远端均已有资源时自动对非冲突项取并集，冲突项通过 `--resolve KIND:ID=local|remote` 或 `--conflict local|remote` 显式裁决后再合入并推送；后续冲突解决（`remote resolve`）自动基于 `git merge-base` 做三路合并，避免复活远端已删除资源。
+- **密钥守门**：推送前自动扫描 `store/mcp.json`、插件内 `mcp.json` 及文本文件中的疑似明文密钥，默认阻断并提示改用 `${ENV_VAR}`（确认安全后可传 `--allow-secrets`）。
+- **稳态同步与精准删旧**：CLI 写入 `store/` 后按配置自动推送；拉取新提交时先计算远端明确删除的资源键并定向 `prune`（绝不误删本机其他未纳管项），再自动 `sync --all --apply --yes` 分发；遇到合并冲突时立刻中止 rebase 保持 `store/` 完整并发送系统原生桌面通知。
+- **可选守护与开机自启**：`remote watch` 以轻量 `git ls-remote` 轮询（默认 60 秒，支持 `--interval` 与 `--once`）监听远端更新；`remote autostart enable|disable|status` 按需注册/移除 Windows 计划任务（无黑窗）、macOS `launchd` 或 Linux `systemd --user`。
+
+```sh
+agentweave remote init [URL] [--branch NAME] [--conflict local|remote] [--resolve KIND:ID=local|remote] [--interval SEC] [--no-auto-push] [--no-sync] [--no-sync-deletes] [--no-notify] [--allow-secrets] [--autostart] [--apply --yes] --json
+agentweave remote status --json
+agentweave remote push|pull|sync [--no-sync] [--no-sync-deletes] [--allow-secrets] --json
+agentweave remote resolve [--conflict local|remote] [--resolve KIND:ID=local|remote] [--no-sync] [--allow-secrets] [--apply --yes] --json
+agentweave remote watch [--interval SEC] [--once] [--no-watch-fs] --json
+agentweave remote autostart [enable|disable|status] [--interval SEC] [--dry-run] --json
+agentweave remote disconnect --yes --json
 ```
 
 ---
@@ -409,4 +429,60 @@ agentweave rules inspect --json
 
 # 2. 需要审阅或翻译具体英文规则正文时拉取完整内容
 agentweave rules inspect --raw --json
+```
+
+### 配方 11：跨设备 Git 同步引导（首次接入）与冲突解决配方
+
+当用户希望在多台设备（如 Windows + macOS）间同步中央仓库，或收到桌面提醒/发现 `status` 报同步冲突时，按以下编排步骤引导处理（**严禁替用户擅自开启开机自启、擅自放行明文密钥或擅自裁决冲突**）：
+
+#### 一、首次同步仓库引导流程
+
+1. **确认仓库地址与状态**：向用户获取自有 Git 仓库地址（支持 HTTPS、SSH 或 GitHub 简写 `owner/repo`；公有/私有由用户自选，若用户准备用公有仓库须提醒切勿存入明文密钥），并先跑只读预览：
+   ```sh
+   agentweave remote init <URL> --json
+   ```
+2. **按预览返回的 `mode` 分流引导**：
+   - **`bootstrap-push`（首台设备，远端为空）**：确认用户本机想同步的配置已导入 `~/AgentWeave/store/`（若 `store/` 还是空的，先引导走「配方 1」导入），确认无 `secretWarnings` 后执行 `--apply --yes --json` 完成首次推送。
+   - **`fresh-pull`（新机接入，本机 `store/` 为空）**：
+     - **防呆检查**：重点查看预览 JSON 中的 `localExistingCount` 与 `localExistingKeys`！若 `localExistingCount > 0`，必须先暂停告知用户：「本机 Agent 目录里已有 N 项非内置配置（如 `skill:xxx`），但中央 `store/` 为空；直接拉取会用远端同名项覆盖且不会上传本机已有项」——询问用户是**先运行 `agentweave init`（或 `inspect` + `import`）导入后再并集合并**，还是**直接以远端为准覆盖**。
+   - **`join-merge`（第二台已有 `store/` 的设备接入）**：向用户展示清晰汇总——`remoteOnly`（远端拉入）、`localOnly`（本机保留并回推，实现 `AB + BC → ABC` 并集）、`same`（语义一致）与 `conflicts`（需裁决项）。无冲突时直接经确认执行 `--apply --yes --json`；有冲突时转入下方「冲突解决流程」。
+3. **密钥拦截处理（`secretWarnings` / `blocked-secrets`）**：
+   - 若预览或推送检测到疑似明文密钥，向用户展示脱敏后的位置与原因，优先帮用户把 `store/mcp.json`（或插件内 `mcp.json`）中的明文值改为 `${ENV_VAR}` 占位符再重试；**绝不默认传 `--allow-secrets`**，仅在用户明知风险并明确要求放行时才使用。
+4. **可选收尾（开机自启与后台轮询）**：
+   - 绑定与首次分发完成后，主动询问用户：「是否顺便开启可选的系统原生开机自启与每 60 秒后台轮询守护（冲突时弹桌面提醒）？」获批后再执行：
+     ```sh
+     agentweave remote autostart enable --json
+     ```
+
+#### 二、仓库冲突解决流程（首次接入冲突 / 日常同步冲突）
+
+遇到首次接入 `conflicts[]` 不为空，或日常拉取/桌面通知提示冲突（`remote status --json` 显示 `runtime.state === 'conflict'`；此时 `store/` 已自动 `rebase --abort` 保持干净，无 `<<<<<<<` 破坏标记）时：
+
+1. **采集冲突明细**：
+   - 首次接入冲突：使用 `agentweave remote init <URL> --json` 返回的 `conflicts[]`。
+   - 日常同步冲突：运行 `agentweave remote resolve --json` 获取基于 `git merge-base` 计算的三路冲突列表 `conflicts[]`（含内容双向修改冲突，以及「一方修改、另一方已删除」的删改冲突）。
+2. **向用户展示清晰对比（按需读具体 diff）**：
+   - 逐项列出 `key`（`KIND:ID`）、`localSummary` 与 `remoteSummary`；若用户需要判断具体改了哪几行，AI 可直接读取本地 `~/AgentWeave/store/...` 与 `git -C ~/AgentWeave show origin/<branch>:store/...` 提炼中文差异要点后交由用户拍板。
+3. **按用户明确选择执行合并与推送**：
+   - 逐项指定不同保留方时使用多个 `--resolve KIND:ID=local|remote`；全部保留同一侧时使用 `--conflict local|remote`：
+     ```sh
+     # 首次接入冲突裁决示例
+     agentweave remote init <URL> --resolve skill:shared=local --resolve instructions:agents=remote --apply --yes --json
+
+     # 日常同步冲突裁决示例（三路合并不会复活远端已删的未修改资源）
+     agentweave remote resolve --resolve instructions:agents=local --apply --yes --json
+     # 或全部以远端/本机为准：
+     agentweave remote resolve --conflict remote --apply --yes --json
+     ```
+4. **收口核验**：运行 `agentweave remote status --json`，确认 `runtime.state === 'idle'`，向用户汇报合并后的提交短哈希与自动分发的目标平台。
+
+```sh
+# 常用日常命令速查
+agentweave remote status --json                   # 查看同步状态、冲突列表、守护进程与开机自启
+agentweave remote sync --json                     # 手动双向同步（拉取 + 删旧 + 分发 + 推送）
+agentweave remote watch --once --json             # 执行一次守护进程检查（适合排查验证）
+agentweave remote autostart disable --json        # 关闭开机自启
+agentweave remote disconnect --yes --json         # 解除远程绑定并停守护（保留本地 store/）
+agentweave self-update --dry-run --json           # 预览 CLI 自更新与识别到的包管理器
+agentweave self-update --apply --yes --json       # 原地升级 @agentweave/cli 并平滑重启开机守护
 ```
