@@ -15,10 +15,10 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
 
 ## 使用范围与非目标
 
-- **范围内**：本机用户级全局配置；内置 5 个官方平台（核心 4 平台 **Codex、Claude Code、Cursor、Antigravity**，外展平台 **Pi** 有限支持）；纯 TypeScript 外部平台适配器扩展；共享技能池（`~/.agents/skills`）；GitHub 远程发现与更新；官方 Release Composite GitHub Action。
+- **范围内**：本机用户级全局配置；内置 5 个官方平台（核心 4 平台 **Codex、Claude Code、Cursor、Antigravity**，外展平台 **Pi** 有限支持）；纯 TypeScript 外部平台适配器扩展；共享技能池（`~/.agents/skills`）；GitHub 远程发现与更新；基于用户自有 Git 仓库的可选跨设备同步与轻量守护进程；官方 Release Composite GitHub Action。
 - **非目标**：
-  - 不提供本地 Web 管理台、HTTP API 或 WebSocket 服务。
-  - 不支持项目级（具体业务代码仓库内）分发或安装，不做跨电脑云同步。
+  - 不提供本地 Web 管理台、HTTP API、WebSocket 服务或跨平台托盘 GUI 程序，不搭建官方托管同步服务器。
+  - 不支持项目级（具体业务代码仓库内）分发或安装。
   - 不使用符号链接进行跨平台分发（全程采用真实目录复制，结合哈希跳过与 Windows 原地增量回退）。
   - 独立安装器 CLI 不编译未经过 Core 构建的源码仓库；管理端 CLI 不引入 `store/hooks/` 全局 Hook 托管，也不在代码内硬编码脆弱的第三方非标准插件或私有 Hook 逆向转换（由 AI 依据 `inspect` 盘点结果与官方 Skill 配方自行完成转化、桥接与验证）。
 
@@ -74,7 +74,13 @@ AgentWeave 是面向本机用户级全局配置的 **AI-First** Agent 资源管�
   3. 不存在于 `store/skills/` 或被策略排除的平台私有散装 Skill，以及被已安装插件同名遮蔽的重复散装副本（遇软链接/目录联接仅 `unlink`，绝不删除指向目标；按策略分流至私有目录的受允许 Skill 受保护不误删）；
   4. **共享技能池（`~/.agents/skills/`）**：单目标默认保守跳过（记入 `skipped`，`reason: 'shared-in-use'`），显式传 `--clean-shared` 才清理；传 `--all` 或选定目标覆盖全部已检测共享池消费平台时，自动进入统一共享池清理模式（`unifiedSharedPool: true`），一并清理不在中央仓库或已按策略退出共享池（`reason: 'excluded'`）的共享 Skill；
   5. 全局规则文件中 `status === 'orphaned'` 的残留 `<!-- agentweave:<plugin>:start/end -->` 区块，以及被策略排除时的个人受管规则块 `<!-- agentweave:start/end -->`（不碰第三方块，文件清空时删除空文件）。
-- 其余精简聚焦后的管理命令（`status`、`init`、`import`、`list`、`show`、`remove`、`rules`、`plugin cleanup`、`targets`、`adapter`、`policy`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`）保持可用；已移除与 AI 原生文件读写、`inspect` 或 `policy` 重叠的冗余命令（`scan`、`source`、`create`、`save`、`profile`、`distribute`）及早期 `codex/` / SQLite 历史迁移逻辑。所有命令支持 `--json`（出错时输出 `{ ok: false, error: { code, message, hint? } }` 并以非零退出码退出）；`status`、`inspect`、`rules inspect` 与 `github preview` 默认输出精简 JSON（传 `--raw` 获取完整正文/文件）；`plugin cleanup` 默认只读预览（传 `--apply --yes` 执行清理）。
+- **其余精简聚焦后的管理命令**（`status`、`init`、`import`、`list`、`show`、`remove`、`rules`、`plugin cleanup`、`targets`、`adapter`、`policy`、`remote`、`github`、`build`、`update`、`pack`、`capabilities`、`check-update`、`self-update`）保持可用；已移除与 AI 原生文件读写、`inspect` 或 `policy` 重叠的冗余命令（`scan`、`source`、`create`、`save`、`profile`、`distribute`）及早期 `codex/` / SQLite 历史迁移逻辑。所有命令支持 `--json`（出错时输出 `{ ok: false, error: { code, message, hint? } }` 并以非零退出码退出）；`status`、`inspect`、`rules inspect` 与 `github preview` 默认输出精简 JSON（传 `--raw` 获取完整正文/文件）；`plugin cleanup` 默认只读预览（传 `--apply --yes` 执行清理）；`self-update` 自动识别全局包管理器（`npm`/`pnpm`/`bun`/`volta`/`yarn v1`，拒绝开发仓与 `npx` 临时缓存）按注册表精确版本原地升级，并在原已开启开机守护时交由新版二进制平滑重启。
+- **可选跨设备 Git 同步与轻量守护进程（`agentweave remote`）**：
+  - 默认关闭、按需启用，未绑定时对现有本机工作流零影响；用户自选任意 Git 托管平台及公有/私有仓库，认证复用本机 Git 凭证（后台强制 `GIT_TERMINAL_PROMPT=0` 防卡死）。
+  - `.git` 位于 `~/AgentWeave/` 根目录，通过白名单 `.gitignore` 仅追踪 `store/**`、`.gitignore` 与 `.gitattributes`（强制 LF 换行并关闭 `autocrlf`/`filemode` 保障 Windows 与 macOS 可执行位一致），彻底隔离 `agentweave-settings.json`、锁文件与 `adapters/`；`.agentweave-index.json` 格式化稳定排序以减少并发合并假冲突。
+  - 首次接入或新机加入（`remote init`）在显式传参时默认只读预览，在交互终端无参调用时提供自然引导向导（支持 `owner/repo` 简写协议选择、空 `store/` 已有旧配置防呆提示与收尾顺手引导开机自启）；按语义比对远端与本地 `store/`，非冲突项自动并集（`AB + BC → ABC`），内容冲突项支持批量/逐项裁决；冲突解决（`remote resolve`）引入 `git merge-base` 三路合并防已删资源复活；推送前自动扫描根目录与插件内 `mcp.json` 及文本文件中的疑似明文密钥（阻断提示改用 `${VAR}`，支持 `--allow-secrets` 放行）。
+  - 稳态同步：CLI 写入 `store/` 后按配置自动提交推送；拉取新提交时先对比上次已同步提交计算远端明确删除的资源键并定向 `prune`（不碰本机其他未纳管项），再自动执行 `sync --all --apply --yes` 分发；遇到合并冲突时立即 `git rebase --abort` 保持 `store/` 完整，记录冲突状态并触发零依赖系统原生桌面通知（macOS `osascript`、Windows PowerShell Toast、Linux `notify-send`，按冲突提交去重防刷屏），由用户或 AI 通过 `remote resolve` 处理。
+  - 轻量后台守护（`remote watch`，默认每 60 秒 `git ls-remote` 轻量轮询 + 休眠唤醒检测 + 防抖监听 `store/` 本地编辑）与系统原生开机自启（`remote autostart enable|disable|status`，支持 Windows 计划任务无窗 `.vbs` 启动、macOS `launchd`、Linux `systemd --user`）均为可选开关，随时可通过 `remote disconnect` 解除绑定并保留本地 `store/`。
 - **官方 Skill 赋能配方（`agentweave/skills/agentweave-cli/`）**：内置「第三方 Hook 跨平台调研与转化配方」（沉淀 Claude Code / Codex / Cursor / Antigravity Hook I/O 协议速查表及 fail-open 桥接五步工作流）与「全平台常驻规则冲突与翻译审查配方」（配合全景 `rules inspect` 输出对比矩阵、翻译非中文规则并标记语义冲突与跨平台不对称项）。
 
 ## Core 构建、独立安装器与官方 GitHub Action

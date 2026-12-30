@@ -85,6 +85,7 @@ npm install -g @agentweave/cli
 - **`inspect`（只读盘点与体检）**：扫描本机各平台非内置资源、物理路径与中央仓库对比状态，同时只读发现全局 Hooks、提示跨平台插件能力落差并检测 GUI 桌面端裸解释器 `PATH` 风险，绝不修改任何配置文件。
 - **`sync`（确定性单向同步）**：以 `~/AgentWeave/store/` 为准，默认全量分发并支持通过 `agentweave policy` 配置平台黑名单（`exclude`）与资源限定平台（`only`），对允许的资源直接新增或覆盖，并自动将历史软链接 Skill 规范化为真实目录副本（不触碰外部目标）；绝不隐式删除未纳管或被排除的本地项，而是在输出中返回 `untracked` 列表供审阅。
 - **`prune`（显式冗余清理）**：默认预览不在中央仓库中或被策略排除的非内置插件、MCP、散装或被插件遮蔽的 Skill 与孤立规则区块，经确认后精准清理（严守内置项、账号项与软链接目标安全）。
+- **`remote`（可选跨设备 Git 同步与守护）**：默认关闭、按需启用；以自有 Git 仓库（公有或私有自选）同步 `~/AgentWeave/store/`，首次新机接入自动并集合并并支持冲突抉择，日常变更自动推送、拉取时精准清理远端已删资源并分发，并可按需开启轻量轮询守护进程、系统原生开机自启与冲突桌面提醒。
 
 常用命令：
 
@@ -98,6 +99,9 @@ agentweave prune --all --apply --yes              # 确认执行冗余清理
 agentweave rules inspect --json                   # 全景盘点各平台常驻规则（含额外 .mdc 与插件规则）
 agentweave rules sync                             # 预览全局规则区块同步（保留文件其余内容）
 agentweave github add bosens-China/AgentWeave     # 从 GitHub 导入插件至中央仓库
+agentweave remote init git@github.com:you/cfg.git # 可选：预览或绑定自有 Git 仓库做跨设备同步（交互终端支持无参引导）
+agentweave remote autostart enable                # 可选：开启系统原生开机自启与后台轮询守护
+agentweave self-update                            # 检查并通过当前包管理器升级 @agentweave/cli
 ```
 
 ## 标准协议与 GitHub Action 发布
