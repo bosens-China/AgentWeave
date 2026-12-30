@@ -11,7 +11,9 @@ import { handlePluginCommand } from './commands/cleanup.js'
 import { handleInspectCommand } from './commands/inspect.js'
 import { handlePolicyCommand } from './commands/policy.js'
 import { handlePruneCommand } from './commands/prune.js'
+import { handleRemoteCommand } from './commands/remote.js'
 import { handleRulesCommand } from './commands/rules.js'
+import { handleSelfUpdateCommand } from './commands/self-update.js'
 import { handleOverviewCommand } from './commands/status.js'
 import { handleSyncCommand } from './commands/sync.js'
 import { handleResourceCommands } from './commands/resources.js'
@@ -63,7 +65,7 @@ export async function runCli(options: RunCliOptions = {}) {
     command === 'show' ||
     command === 'targets'
   ) {
-    return handleOverviewCommand(command, args, ctx)
+    return handleOverviewCommand(command, args, ctx, service.remote)
   }
 
   if (command === 'check-update') {
@@ -79,6 +81,14 @@ export async function runCli(options: RunCliOptions = {}) {
     if (info.error) process.exitCode = 1
     return
   }
+  if (command === 'self-update') {
+    return handleSelfUpdateCommand(ctx, {
+      repositoryRoot: service.repositoryRoot,
+      remote: service.remote,
+      isTTY: options.isTTY,
+      stopProgress: progress.stop,
+    })
+  }
   if (command === 'build') return handleBuildCommand(args, ctx)
   if (command === 'update') return handleUpdateCommand(args, ctx)
   if (command === 'pack') return handlePackCommand(args, ctx)
@@ -87,6 +97,16 @@ export async function runCli(options: RunCliOptions = {}) {
   if (command === 'plugin') return handlePluginCommand(args, ctx)
   if (command === 'adapter') return handleAdapterCommand(args, ctx)
   if (command === 'policy') return handlePolicyCommand(args, ctx)
+  if (command === 'remote') {
+    return handleRemoteCommand(args, ctx, {
+      home: options.home,
+      repositoryRoot: service.repositoryRoot,
+      remote: service.remote,
+      isTTY: options.isTTY,
+      onProgress: progress.reporter,
+      stopProgress: progress.stop,
+    })
+  }
   if (command === 'inspect') return handleInspectCommand(args, ctx)
   if (command === 'prune') return handlePruneCommand(args, ctx)
   if (command === 'sync') return handleSyncCommand(args, ctx)

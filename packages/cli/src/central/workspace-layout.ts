@@ -220,12 +220,24 @@ export function layout<S>(state: State<S>, preferred?: string) {
     tree.files[mcpStoreFile] = encode(`${JSON.stringify(doc, null, 2)}\n`)
   }
 
+  const sortedEntries = [...entries].sort((left, right) =>
+    `${left.kind}:${left.id}`.localeCompare(`${right.kind}:${right.id}`),
+  )
+  const sortedSources = [...state.sources].sort((left, right) => {
+    const leftId =
+      left && typeof left === 'object' && 'id' in left ? String(left.id) : ''
+    const rightId =
+      right && typeof right === 'object' && 'id' in right
+        ? String(right.id)
+        : ''
+    return leftId.localeCompare(rightId)
+  })
   const catalog: Catalog<S> = {
     version: 2,
     primary,
-    entries,
-    sources: state.sources,
+    entries: sortedEntries,
+    sources: sortedSources,
   }
-  tree.files[indexFile] = encode(`${JSON.stringify(catalog)}\n`)
+  tree.files[indexFile] = encode(`${JSON.stringify(catalog, null, 2)}\n`)
   return tree
 }

@@ -44,6 +44,18 @@ const CLI_OPTIONS = {
   save: { type: 'boolean' },
   remove: { type: 'boolean' },
   clear: { type: 'boolean' },
+  branch: { type: 'string' },
+  conflict: { type: 'string' },
+  resolve: { type: 'string', multiple: true },
+  interval: { type: 'string' },
+  'no-auto-push': { type: 'boolean' },
+  'no-sync': { type: 'boolean' },
+  'no-sync-deletes': { type: 'boolean' },
+  'no-notify': { type: 'boolean' },
+  'allow-secrets': { type: 'boolean' },
+  autostart: { type: 'boolean' },
+  once: { type: 'boolean' },
+  'no-watch-fs': { type: 'boolean' },
 } as const
 
 const KNOWN_CLI_FLAGS = new Set(

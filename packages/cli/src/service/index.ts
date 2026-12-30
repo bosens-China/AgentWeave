@@ -18,6 +18,8 @@ import { MCP_PROTOCOL_BASELINE } from '../adapters/mcp/mcp-format.js'
 import { createRepository } from '../central/index.js'
 import { matching, resolveCandidateById } from '../central/resource.js'
 import { compareLocalSnapshot } from '../local-snapshot.js'
+import { createRemoteService } from '../remote/remote-service.js'
+import { createRemoteBridge } from './remote-bridge.js'
 import { type ServiceRunOptions } from './progress.js'
 import { createSyncActions } from './sync-actions.js'
 import {
@@ -69,7 +71,8 @@ export function createService({
     await mkdir(repositoryRoot, { recursive: true, mode: 0o700 })
     const release = await lockfile.lock(repositoryRoot, {
       lockfilePath: join(repositoryRoot, '.operation.lock'),
-      retries: { retries: 4, minTimeout: 100, maxTimeout: 400 },
+      stale: 120_000,
+      retries: { retries: 30, minTimeout: 100, maxTimeout: 500 },
     })
     try {
       return await fn()
@@ -247,6 +250,34 @@ export function createService({
     ) => Promise<Api[A]['response']>
   }
 
+  const STORE_MUTATING_ACTIONS = new Set([
+    'import',
+    'create-resource',
+    'save-resource',
+    'save-resource-file',
+    'delete-resource',
+    'update-sync-policy',
+    'add-github',
+    'sync-github',
+  ])
+
+  const bridge = createRemoteBridge({
+    home,
+    repositoryRoot,
+    repository,
+    readSettings,
+    saveSettings,
+  })
+
+  const remote = createRemoteService({
+    home,
+    repositoryRoot,
+    readSettings,
+    saveSettings,
+    mutate,
+    ...bridge,
+  })
+
   function run<A extends ServiceAction>(
     action: A,
     body?: Record<string, unknown>,
@@ -265,10 +296,16 @@ export function createService({
     if (!Object.hasOwn(actions, action))
       throw new RequestError('请求不存在。', 404)
     if (!object(body)) throw new RequestError('请求必须是 JSON 对象。')
-    return actions[action as ServiceAction](body, options)
+    const output = await actions[action as ServiceAction](body, options)
+    if (STORE_MUTATING_ACTIONS.has(action)) {
+      await remote.triggerAutoPush(action)
+    }
+    return output
   }
 
   return {
     run,
+    remote,
+    repositoryRoot,
   }
 }

@@ -35,6 +35,21 @@ export const help = `AgentWeave — AI-First 多 Agent 全局配置管理工具
   agentweave plugin cleanup [--target AGENT ...] [--plugin NAME ...] [--dry-run] [--apply --yes] [--json]
                                          默认只读预览，追加 --apply --yes（或 --yes）清理各平台已核实的旧插件残留目录
 
+跨设备 Git 同步与可选守护进程（默认关闭，按需启用）：
+  agentweave remote init [URL] [--branch NAME] [--conflict local|remote] [--resolve KIND:ID=local|remote] [--interval SEC] [--no-auto-push] [--no-sync] [--no-sync-deletes] [--no-notify] [--allow-secrets] [--autostart] [--apply --yes] [--json]
+                                         交互引导、预览或绑定 Git 远程仓库（支持 owner/repo 简写、并集合并与冲突抉择）
+  agentweave remote status [--json]      查看远程同步配置、Git 状态、守护进程与开机自启状态
+  agentweave remote push|pull|sync [--no-sync] [--no-sync-deletes] [--allow-secrets] [--json]
+                                         手动推送、拉取（自动精准清理远端已删项并分发）或双向同步
+  agentweave remote resolve [--conflict local|remote] [--resolve KIND:ID=local|remote] [--no-sync] [--allow-secrets] [--apply --yes] [--json]
+                                         查看并解决跨设备内容冲突
+  agentweave remote watch [--interval SEC] [--once] [--no-watch-fs] [--json]
+                                         运行轻量后台轮询守护进程（冲突时触发系统原生桌面通知）
+  agentweave remote autostart [enable|disable|status] [--interval SEC] [--dry-run] [--json]
+                                         可选开启或关闭系统原生开机自启（Windows 计划任务 / macOS launchd / Linux systemd）
+  agentweave remote disconnect [--yes] [--json]
+                                         解除远程同步绑定并关闭开机自启（保留本地 store/）
+
 GitHub 来源、平台适配器与插件构建：
   agentweave github list                 列出已添加的 GitHub 来源
   agentweave github preview URL [--mode auto|git|release] [--release] [--ref REF] [--asset FILE] [--sub-path DIR] [--raw] [--json]
@@ -48,6 +63,8 @@ GitHub 来源、平台适配器与插件构建：
   agentweave pack [BUILD_DIR] [--out FILE]
   agentweave capabilities --json         查询 CLI 兼容版本和接入能力
   agentweave check-update                检查 AgentWeave 版本更新
+  agentweave self-update [--apply --yes] [--dry-run] [--json]
+                                         自动识别包管理器并升级 @agentweave/cli（若已开启开机守护则平滑重启）
 
 全局选项  --root PATH  --json（错误也输出结构化 JSON）  --yes  --help  --version
 资源类型  skill  mcp  instructions  plugin`

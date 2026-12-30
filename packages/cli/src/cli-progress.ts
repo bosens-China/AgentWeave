@@ -63,7 +63,8 @@ export function createCliProgressRenderer(
     return { reporter: undefined, stop: () => {} }
   }
 
-  const isTTY = options.isTTY ?? Boolean(process.stderr.isTTY)
+  const isDumb = process.env.TERM === 'dumb'
+  const isTTY = !isDumb && (options.isTTY ?? Boolean(process.stderr.isTTY))
   const writeStderr =
     options.writeStderr ?? ((chunk: string) => void process.stderr.write(chunk))
   const intervalMs = options.intervalMs ?? SPINNER_INTERVAL_MS

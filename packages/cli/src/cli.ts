@@ -27,6 +27,20 @@ function classifyCliError(error: unknown): {
       hint: '非交互或 --json 模式下请追加 --yes',
     }
   }
+  if (raw.includes('存在未解决的冲突项')) {
+    return {
+      code: 'REMOTE_CONFLICT',
+      message: raw,
+      hint: '请通过 --resolve KIND:ID=local|remote 或 --conflict local|remote 指定冲突保留版本',
+    }
+  }
+  if (raw.includes('疑似明文密钥')) {
+    return {
+      code: 'SECRET_DETECTED',
+      message: raw,
+      hint: '建议改为 ${ENV_VAR} 占位符，或在确认安全后传入 --allow-secrets',
+    }
+  }
   if (raw.includes('与中央仓库资源重名') || raw.includes('重名冲突')) {
     return {
       code: 'CONFLICT',

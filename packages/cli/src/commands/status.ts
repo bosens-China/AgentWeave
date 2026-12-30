@@ -1,10 +1,12 @@
 import { stdin } from 'node:process'
 import { decodeResourceFile, type CliContext } from '../cli-io.js'
+import type { RemoteService } from '../remote/remote-service.js'
 
 export async function handleOverviewCommand(
   command: string | undefined,
   args: string[],
   ctx: CliContext,
+  remote?: RemoteService,
 ) {
   const { values, run, print, chooseCandidates } = ctx
   const overview = await run('overview')
@@ -124,10 +126,11 @@ export async function handleOverviewCommand(
     )
   }
 
-  const [local, github, syncStatus] = await Promise.all([
+  const [local, github, syncStatus, remoteStatus] = await Promise.all([
     run('scan'),
     overview.sources.length ? run('check-github') : [],
     overview.targets.some((t) => t.detected) ? run('sync-status') : [],
+    remote ? remote.status() : undefined,
   ])
   const visibleLocalCandidates = local.candidates.filter(
     (c) => !c.builtin && c.resource.kind !== 'instructions',
@@ -188,6 +191,7 @@ export async function handleOverviewCommand(
       },
       github,
       syncStatus,
+      ...(remoteStatus?.configured && { remote: remoteStatus }),
     })
   }
   print(
@@ -206,6 +210,18 @@ export async function handleOverviewCommand(
   )
   if (!overview.initialized)
     print('运行 agentweave init 或 agentweave inspect 开始首次设置。')
+  if (remoteStatus?.configured && remoteStatus.config) {
+    print(
+      `远程同步  ${remoteStatus.config.url}（${remoteStatus.config.branch}）  状态：${remoteStatus.runtime.state}  守护进程：${remoteStatus.daemon.running ? `运行中（PID ${remoteStatus.daemon.pid}）` : '未运行'}  开机自启：${remoteStatus.autostart.installed ? '已开启' : '未开启'}`,
+    )
+    if (remoteStatus.runtime.state === 'conflict' && remoteStatus.runtime.conflicts?.length) {
+      print(
+        `远程同步冲突  ${remoteStatus.runtime.conflicts.map((c) => c.key).join('、')}（运行 agentweave remote resolve 处理）`,
+      )
+    } else if (remoteStatus.runtime.lastError) {
+      print(`远程同步提示  ${remoteStatus.runtime.lastError}`)
+    }
+  }
   if (overview.resources.length && syncStatus.length) {
     const statusByTarget = new Map(
       syncStatus.map((entry) => [entry.targetId, entry]),

@@ -46,6 +46,13 @@ export type CliContextOptions = {
   isTTY?: boolean
 }
 
+export class UserCancelledError extends Error {
+  constructor(message = '已取消操作。') {
+    super(message)
+    this.name = 'UserCancelledError'
+  }
+}
+
 export function createCliContext(
   values: CliValues,
   run: CliRun,
@@ -70,6 +77,16 @@ export function createCliContext(
     const line = createInterface({ input: stdin, output: stdout })
     try {
       return (await line.question(prompt)).trim()
+    } catch (error) {
+      const code =
+        error && typeof error === 'object' && 'code' in error
+          ? String((error as { code?: unknown }).code ?? '')
+          : ''
+      const name = error instanceof Error ? error.name : ''
+      if (name === 'AbortError' || code === 'ABORT_ERR' || code === 'ERR_USE_AFTER_CLOSE') {
+        throw new UserCancelledError()
+      }
+      throw error
     } finally {
       line.close()
     }

@@ -17,6 +17,7 @@ import { resolveTargets, targetFor } from '../adapters/targets.js'
 import { matching, sameContent } from '../central/resource.js'
 import type { SyncBaselines } from '../adapters/types.js'
 import type { LocalSnapshot } from '../local-snapshot.js'
+import type { RemoteConfig } from '../remote/types.js'
 export { computeSyncStatuses } from './sync-status.js'
 
 export type LocalBinding = {
@@ -33,6 +34,7 @@ export type Settings = {
   bindings?: LocalBinding[]
   baselines?: SyncBaselines
   localSnapshot?: LocalSnapshot
+  remote?: RemoteConfig
 }
 
 export const recordBaselines =

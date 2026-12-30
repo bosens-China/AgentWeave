@@ -13,7 +13,7 @@ function parseSemver(version: string) {
   return { major, minor, patch, pre }
 }
 
-function compareSemver(a: string, b: string) {
+export function compareSemver(a: string, b: string) {
   const pa = parseSemver(a)
   const pb = parseSemver(b)
   if (pa.major !== pb.major) return pa.major - pb.major
@@ -45,7 +45,7 @@ function safeReleaseUrl(candidate?: string): string {
   return candidate.startsWith(`${REPO_URL}/`) ? candidate : fallback
 }
 
-async function readPackageVersion() {
+export async function readPackageVersion() {
   const pkgUrl = import.meta.url.includes('/dist/')
     ? new URL('../package.json', import.meta.url)
     : new URL('../../package.json', import.meta.url)
@@ -73,6 +73,29 @@ function parseCliReleaseVersion(tag?: string): string | undefined {
 export async function checkUpdate() {
   const currentVersion = await readPackageVersion()
   const errors: string[] = []
+  try {
+    const npm = await fetch(
+      'https://registry.npmjs.org/@agentweave%2Fcli/latest',
+      { signal: AbortSignal.timeout(5000) },
+    )
+    if (npm.ok) {
+      const meta = (await npm.json()) as { version?: string }
+      const latestVersion = meta.version?.trim()
+      if (latestVersion) {
+        return {
+          currentVersion,
+          latestVersion,
+          hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
+          releaseUrl: `${REPO_URL}/releases`,
+        }
+      }
+    } else {
+      errors.push(`npm (${npm.status})`)
+    }
+  } catch (error) {
+    errors.push(`npm: ${errorMessage(error)}`)
+  }
+
   try {
     const gh = await fetch(
       'https://api.github.com/repos/bosens-China/AgentWeave/releases?per_page=20',
@@ -111,29 +134,6 @@ export async function checkUpdate() {
     }
   } catch (error) {
     errors.push(`GitHub: ${errorMessage(error)}`)
-  }
-
-  try {
-    const npm = await fetch(
-      'https://registry.npmjs.org/@agentweave%2Fcli/latest',
-      { signal: AbortSignal.timeout(5000) },
-    )
-    if (npm.ok) {
-      const meta = (await npm.json()) as { version?: string }
-      const latestVersion = meta.version?.trim()
-      if (latestVersion) {
-        return {
-          currentVersion,
-          latestVersion,
-          hasUpdate: compareSemver(latestVersion, currentVersion) > 0,
-          releaseUrl: `${REPO_URL}/releases`,
-        }
-      }
-    } else {
-      errors.push(`npm (${npm.status})`)
-    }
-  } catch (error) {
-    errors.push(`npm: ${errorMessage(error)}`)
   }
 
   return {
