@@ -232,7 +232,7 @@ agentweave pack [BUILD_DIR] [--out FILE] --json
 默认关闭、按需启用；一次仅绑定一个用户自有 Git 仓库（公有或私有自选；已绑定时仅预览同仓库返回 `mode: 'already-linked'`，传入不同仓库、无参调用或追加 `--apply` 均报错并提示先 `disconnect`），同步 `~/AgentWeave/store/`（`.git` 位于 `~/AgentWeave/` 根目录，白名单 `.gitignore` 严格隔离本机 `agentweave-settings.json`、`adapters/` 与锁文件）：
 
 - **首次接入与新机并集（`remote init`）**：显式传 `<URL>` 时默认只读预览（已绑定状态下预览同仓库返回 `mode: 'already-linked'`，传入不同仓库、无参调用或加 `--apply` 则报错并要求先运行 `agentweave remote disconnect`）；交互终端无参运行 `agentweave remote init` 进入引导向导（支持 `owner/repo` 简写与 HTTPS/SSH 协议选择、空 `store/` 但本机已有非内置配置时的并集防呆提醒、收尾顺手开启开机自启）。当本机与远端均已有资源时自动对非冲突项取并集，冲突项通过 `--resolve KIND:ID=local|remote`（`store/sync-policy.json` 策略冲突键为 `policy:sync-policy`）或 `--conflict local|remote` 显式裁决后再合入并推送；后续冲突解决（`remote resolve`）自动基于 `git merge-base` 做三路合并，避免复活远端已删除资源。
-- **配置持久化管理（`remote config`）**：随时查看或修改轮询间隔（`--interval`，严格校验 `15 ~ 86400` 秒整数）、自动推送（`--auto-push`/`--no-auto-push`）、自动分发（`--auto-sync`/`--no-sync`）、同步删旧（`--sync-deletes`/`--no-sync-deletes`）与桌面通知（`--notify`/`--no-notify`）；修改 `--interval` 时若已开启开机自启则同步刷新自启配置。
+- **配置持久化管理（`remote config`）**：随时查看或修改轮询间隔（`--interval`，严格校验 `15 ~ 86400` 秒整数）、自动推送（`--auto-push`/`--no-auto-push`）、自动分发（`--auto-sync`/`--no-sync`）、同步删旧（`--sync-deletes`/`--no-sync-deletes`）、桌面通知（`--notify`/`--no-notify`）与私有仓密钥放行（`--allow-secrets`/`--no-allow-secrets`）；修改 `--interval` 时若已开启开机自启则同步刷新自启配置。
 - **密钥守门与跨系统 MCP 保险分发**：推送前自动扫描 `store/mcp.json`、插件内 `mcp.json` 及文本文件中的疑似明文密钥，默认阻断并提示改用 `${ENV_VAR}`（确认安全后可传 `--allow-secrets`），同时温和提示含单系统绝对路径的 MCP；拉取或 `sync` 分发时，**只分发当前系统可安全处理的项**——遇到含异系统绝对路径（如 Windows 遇到 `/opt/homebrew/...` 或 `/Users/...`，macOS/Linux 遇到 `C:\...`）的 `stdio` MCP 会安全跳过不写入，并将告警持久化至 `runtime.lastWarnings`（可通过 `agentweave remote status --json` 查看）交由用户/AI 适配。
 - **稳态同步、策略删旧与正交边界**：`sync` 保持纯本机分发不碰网络；CLI 写入 `store/` 后按 `autoPush` 自动推送，若 AI 直接编辑 `store/` 文件，开启后台守护进程时会在安静满 **1 分钟防抖** 后自动推送（未开守护进程时按需手动补跑 `agentweave remote push --json`）。拉取新提交时，自动精准清理远端已删除资源及本次 `sync-policy.json` 变更中新变成 `excluded` 的旧副本（绝不误删本机其他未纳管项），再自动分发；遇到合并冲突时立刻中止 rebase 保持 `store/` 完整并发送桌面提醒。
 - **退出码与 JSON 契约提示**：`remote pull|push|sync --json` 遇到冲突（`conflict`）、密钥拦截（`blocked-secrets`）或同步受阻（`error`）时，返回退出码 `1`，但 `stdout` 仍输出带 `conflicts` / `secretWarnings` 明细的业务结构化 JSON（便于 AI 直接读取并进入解决流程）。
@@ -241,7 +241,7 @@ agentweave pack [BUILD_DIR] [--out FILE] --json
 ```sh
 agentweave remote init [URL] [--branch NAME] [--conflict local|remote] [--resolve KIND:ID=local|remote] [--interval SEC] [--no-auto-push] [--no-sync] [--no-sync-deletes] [--no-notify] [--allow-secrets] [--autostart] [--apply --yes] --json
 agentweave remote status --json
-agentweave remote config [--interval SEC] [--auto-push|--no-auto-push] [--auto-sync|--no-sync] [--sync-deletes|--no-sync-deletes] [--notify|--no-notify] --json
+agentweave remote config [--interval SEC] [--auto-push|--no-auto-push] [--auto-sync|--no-sync] [--sync-deletes|--no-sync-deletes] [--notify|--no-notify] [--allow-secrets|--no-allow-secrets] --json
 agentweave remote push|pull|sync [--no-sync] [--no-sync-deletes] [--allow-secrets] --json
 agentweave remote resolve [--conflict local|remote] [--resolve KIND:ID=local|remote] [--no-sync] [--allow-secrets] [--apply --yes] --json
 agentweave remote watch [--interval SEC] [--once] [--no-watch-fs] --json
@@ -442,10 +442,12 @@ agentweave rules inspect --raw --json
 
 #### 一、首次同步仓库引导流程
 
-1. **确认仓库地址与状态**：向用户获取自有 Git 仓库地址（支持 HTTPS、SSH 或 GitHub 简写 `owner/repo`；公有/私有由用户自选，若用户准备用公有仓库须提醒切勿存入明文密钥），并先跑只读预览：
-   ```sh
-   agentweave remote init <URL> --json
-   ```
+1. **发现或创建仓库并预览**：
+   - 若用户未给出具体仓库地址（如仅说「帮我开启跨设备同步」或「把我的同步仓库接上」），当本机已登录 `gh` CLI 时，先用 `gh repo list --topic agentweave-store --json nameWithOwner,url,isPrivate` 查找已有私有同步仓；若未找到，主动提议用 `gh repo create <owner>/agentweave-store --private --description "Personal AgentWeave central store for cross-device sync"` 创建私有仓库，并顺手打上 `agentweave-store`、`agentweave`、`ai-agents`、`dotfiles` 关键词标签（`gh repo edit <repo> --add-topic ...`），方便以后在新电脑上一句话自动发现。
+   - 确认仓库地址（支持 HTTPS、SSH 或 GitHub 简写 `owner/repo`；公有/私有由用户自选，若用户准备用公有仓库须提醒切勿存入明文密钥）后，先跑只读预览：
+     ```sh
+     agentweave remote init <URL> --json
+     ```
 2. **按预览返回的 `mode` 分流引导**：
    - **`bootstrap-push`（首台设备，远端为空）**：确认用户本机想同步的配置已导入 `~/AgentWeave/store/`（若 `store/` 还是空的，先引导走「配方 1」导入），确认无 `secretWarnings` 后执行 `--apply --yes --json` 完成首次推送。
    - **`fresh-pull`（新机接入，本机 `store/` 为空）**：
@@ -453,7 +455,10 @@ agentweave rules inspect --raw --json
    - **`join-merge`（第二台已有 `store/` 的设备接入）**：向用户展示清晰汇总——`remoteOnly`（远端拉入）、`localOnly`（本机保留并回推，实现 `AB + BC → ABC` 并集）、`same`（语义一致）与 `conflicts`（需裁决项）。无冲突时直接经确认执行 `--apply --yes --json`；有冲突时转入下方「冲突解决流程」。
    - **`already-linked`（已绑定同一仓库）**：仅在已绑定状态下预览同仓库时返回；若要修改同步参数改用 `agentweave remote config`，若要更换不同仓库或重新 `--apply` 须先运行 `agentweave remote disconnect --yes`。
 3. **密钥拦截处理（`secretWarnings` / `blocked-secrets`）**：
-   - 若预览或推送检测到疑似明文密钥，向用户展示脱敏后的位置与原因，优先帮用户把 `store/mcp.json`（或插件内 `mcp.json`）中的明文值改为 `${ENV_VAR}` 占位符再重试；**绝不默认传 `--allow-secrets`**，仅在用户明知风险并明确要求放行时才使用。
+   - 若预览或推送检测到疑似明文密钥，先暂停并向用户展示脱敏后的位置与原因，**绝不默认静默传 `--allow-secrets`**。
+   - **按仓库可见性给出清晰选择**：
+     - **公开仓库**：强烈建议将 `store/mcp.json`（或插件内 `mcp.json`）中的明文值改为 `${ENV_VAR}` 占位符，绝不建议放行；
+     - **个人私有仓库**：平等提供两个选项由用户拍板——① 改为 `${ENV_VAR}` 占位符更安全；② 个人私有仓库追求跨机零配置省事，经用户明确授权后传 `--allow-secrets` 直接上传并持久化（第二台接入同一私有仓的设备在用户确认后也可用 `agentweave remote config --allow-secrets --json` 一次性持久化放行，避免后续自动推送反复拦截）。
 4. **可选收尾（开机自启与后台轮询）**：
    - 绑定与首次分发完成后，主动询问用户：「是否顺便开启可选的系统原生开机自启与每 60 秒后台轮询守护（冲突时弹桌面提醒）？」获批后再执行：
      ```sh
