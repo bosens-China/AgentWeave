@@ -57,6 +57,7 @@ const CLI_OPTIONS = {
   notify: { type: 'boolean' },
   'no-notify': { type: 'boolean' },
   'allow-secrets': { type: 'boolean' },
+  'no-allow-secrets': { type: 'boolean' },
   autostart: { type: 'boolean' },
   once: { type: 'boolean' },
   'no-watch-fs': { type: 'boolean' },

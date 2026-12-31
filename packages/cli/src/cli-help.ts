@@ -39,8 +39,8 @@ export const help = `AgentWeave — AI-First 多 Agent 全局配置管理工具
   agentweave remote init [URL] [--branch NAME] [--conflict local|remote] [--resolve KIND:ID=local|remote] [--interval SEC] [--no-auto-push] [--no-sync] [--no-sync-deletes] [--no-notify] [--allow-secrets] [--autostart] [--apply --yes] [--json]
                                          交互引导、预览或绑定单个 Git 远程仓库（支持 owner/repo 简写、并集合并与冲突抉择）
   agentweave remote status [--json]      查看远程同步配置、Git 状态、守护进程与开机自启状态
-  agentweave remote config [--interval SEC] [--auto-push|--no-auto-push] [--auto-sync|--no-sync] [--sync-deletes|--no-sync-deletes] [--notify|--no-notify] [--json]
-                                         查看或持久化修改远程同步策略（轮询间隔 15~86400 秒、自动推送、通知等）
+  agentweave remote config [--interval SEC] [--auto-push|--no-auto-push] [--auto-sync|--no-sync] [--sync-deletes|--no-sync-deletes] [--notify|--no-notify] [--allow-secrets|--no-allow-secrets] [--json]
+                                         查看或持久化修改远程同步策略（轮询间隔 15~86400 秒、自动推送、通知、私有仓密钥放行等）
   agentweave remote push|pull|sync [--no-sync] [--no-sync-deletes] [--allow-secrets] [--json]
                                          手动推送、拉取（自动精准清理远端已删/策略排除项并安全分发）或双向同步
   agentweave remote resolve [--conflict local|remote] [--resolve KIND:ID=local|remote] [--no-sync] [--allow-secrets] [--apply --yes] [--json]

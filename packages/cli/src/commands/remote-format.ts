@@ -111,7 +111,7 @@ export function parseInterval(raw?: string): number | undefined {
 export function printRemoteConfig(config: RemoteConfig, ctx: CliContext) {
   ctx.print(`远程仓库  ${config.url}（分支：${config.branch}）`)
   ctx.print(
-    `同步策略  自动推送:${config.autoPush ? '开' : '关'}  自动分发:${config.autoDistribute ? '开' : '关'}  同步删旧:${config.syncDeletes ? '开' : '关'}  轮询:${config.pollIntervalSec}s  桌面提醒:${config.notify ? '开' : '关'}`,
+    `同步策略  自动推送:${config.autoPush ? '开' : '关'}  自动分发:${config.autoDistribute ? '开' : '关'}  同步删旧:${config.syncDeletes ? '开' : '关'}  轮询:${config.pollIntervalSec}s  桌面提醒:${config.notify ? '开' : '关'}${config.allowSecrets ? '  密钥放行:开' : ''}`,
   )
 }
 
@@ -337,7 +337,7 @@ export function printStatus(status: RemoteStatusResult, ctx: CliContext) {
     `同步状态  ${stateDot} ${runtime.state}  当前提交：${git.head?.slice(0, 8) ?? '无'}  未提交变更：${git.dirty ? '有' : '无'}`,
   )
   ctx.print(
-    `同步策略  自动推送:${config.autoPush ? '开' : '关'}  自动分发:${config.autoDistribute ? '开' : '关'}  同步删旧:${config.syncDeletes ? '开' : '关'}  轮询:${config.pollIntervalSec}s  桌面提醒:${config.notify ? '开' : '关'}`,
+    `同步策略  自动推送:${config.autoPush ? '开' : '关'}  自动分发:${config.autoDistribute ? '开' : '关'}  同步删旧:${config.syncDeletes ? '开' : '关'}  轮询:${config.pollIntervalSec}s  桌面提醒:${config.notify ? '开' : '关'}${config.allowSecrets ? '  密钥放行:开' : ''}`,
   )
   ctx.print(
     `后台守护  ${daemon.running ? `${statusDot('ok')} 运行中（PID ${daemon.pid}）` : `${statusDot('off')} 未运行`}  开机自启：${autostart.installed ? `${statusDot('ok')} 已开启` : `${statusDot('off')} 未开启（可选）`}`,

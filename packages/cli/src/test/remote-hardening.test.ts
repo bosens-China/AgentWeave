@@ -239,6 +239,25 @@ describe('remote sync hardening', () => {
       dev.runCli(['remote', 'config', '--notify', '--no-notify']),
     ).rejects.toThrow(/参数冲突/u)
 
+    // remote config --allow-secrets / --no-allow-secrets persists and rejects conflicting pairs
+    const allowOn = JSON.parse(
+      (await dev.runCli(['remote', 'config', '--allow-secrets', '--json']))
+        .text,
+    )
+    expect(allowOn.changed).toBe(true)
+    expect(allowOn.config.allowSecrets).toBe(true)
+
+    const allowOff = JSON.parse(
+      (await dev.runCli(['remote', 'config', '--no-allow-secrets', '--json']))
+        .text,
+    )
+    expect(allowOff.changed).toBe(true)
+    expect(allowOff.config.allowSecrets).toBeUndefined()
+
+    await expect(
+      dev.runCli(['remote', 'config', '--allow-secrets', '--no-allow-secrets']),
+    ).rejects.toThrow(/参数冲突/u)
+
     // autostart enable --interval persists interval into settings
     await dev.runCli([
       'remote',

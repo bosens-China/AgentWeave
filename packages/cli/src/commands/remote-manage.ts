@@ -85,6 +85,13 @@ export async function handleRemoteConfigSubcommand(
     patch.autoDistribute = toggles.autoDistribute
   if (toggles.syncDeletes !== undefined) patch.syncDeletes = toggles.syncDeletes
   if (toggles.notify !== undefined) patch.notify = toggles.notify
+  const allowSecrets = parseToggle(
+    values['allow-secrets'],
+    values['no-allow-secrets'],
+    'allow-secrets',
+    'no-allow-secrets',
+  )
+  if (allowSecrets !== undefined) patch.allowSecrets = allowSecrets
 
   if (!Object.keys(patch).length) {
     return values.json

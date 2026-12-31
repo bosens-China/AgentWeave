@@ -136,7 +136,12 @@ export type RemoteResolveResult = {
 export type RemoteConfigPatch = Partial<
   Pick<
     RemoteConfig,
-    'pollIntervalSec' | 'autoPush' | 'autoDistribute' | 'syncDeletes' | 'notify'
+    | 'pollIntervalSec'
+    | 'autoPush'
+    | 'autoDistribute'
+    | 'syncDeletes'
+    | 'notify'
+    | 'allowSecrets'
   >
 >
 

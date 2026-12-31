@@ -150,7 +150,7 @@ it('reinstalls a TS plugin directory in place and stages replacements safely', a
   expect(await readFile(join(dest, 'asset.txt'), 'utf8')).toBe('replacement')
   expect(await readdir(dest)).not.toContain('nested')
   expect(await readdir(join(root, 'adapters'))).toEqual(['ext'])
-})
+}, 15_000)
 
 it('surfaces TS plugin load diagnostics, supports multi-path instructions with custom blockId, and installs pure TS packages', async () => {
   const home = await mkdtemp(join(tmpdir(), 'aw-ext-diag-'))

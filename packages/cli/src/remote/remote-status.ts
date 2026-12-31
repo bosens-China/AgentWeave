@@ -217,8 +217,13 @@ export async function updateRemoteConfig(params: {
       '当前未启用远程 Git 同步，请先运行 agentweave remote init <仓库地址> --apply。',
     )
   }
+  const { allowSecrets: _curAllowSecrets, ...currentBase } = current
+  const nextAllowSecrets =
+    params.patch.allowSecrets !== undefined
+      ? params.patch.allowSecrets
+      : current.allowSecrets
   const next: RemoteConfig = {
-    ...current,
+    ...currentBase,
     ...(params.patch.pollIntervalSec !== undefined
       ? { pollIntervalSec: clampPollIntervalSec(params.patch.pollIntervalSec) }
       : {}),
@@ -234,13 +239,15 @@ export async function updateRemoteConfig(params: {
     ...(params.patch.notify !== undefined
       ? { notify: params.patch.notify }
       : {}),
+    ...(nextAllowSecrets ? { allowSecrets: true } : {}),
   }
   const changed =
     next.pollIntervalSec !== current.pollIntervalSec ||
     next.autoPush !== current.autoPush ||
     next.autoDistribute !== current.autoDistribute ||
     next.syncDeletes !== current.syncDeletes ||
-    next.notify !== current.notify
+    next.notify !== current.notify ||
+    Boolean(next.allowSecrets) !== Boolean(current.allowSecrets)
   if (changed) {
     await params.saveSettings({ ...settings, remote: next })
   }
