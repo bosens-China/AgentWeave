@@ -1,6 +1,6 @@
 {
   "packages/core": "1.0.1",
   "packages/installer": "1.0.1",
-  "agentweave": "1.5.0",
-  ".": "2.1.1"
+  "agentweave": "1.6.0",
+  ".": "2.2.0"
 }

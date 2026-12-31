@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.5.0...plugin-v1.6.0) (2026-12-31)
+
+
+### Features
+
+* **plugin:** 补充私有同步仓自动发现打标与私有仓密钥放行配方 ([95b7ea8](https://github.com/bosens-China/AgentWeave/commit/95b7ea8678fa9ef39cf6724c2018badd5ea26727))
+
 ## [1.5.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.4.0...plugin-v1.5.0) (2026-12-31)
 
 
