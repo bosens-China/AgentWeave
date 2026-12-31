@@ -214,12 +214,18 @@ export async function handleOverviewCommand(
     print(
       `远程同步  ${remoteStatus.config.url}（${remoteStatus.config.branch}）  状态：${remoteStatus.runtime.state}  守护进程：${remoteStatus.daemon.running ? `运行中（PID ${remoteStatus.daemon.pid}）` : '未运行'}  开机自启：${remoteStatus.autostart.installed ? '已开启' : '未开启'}`,
     )
-    if (remoteStatus.runtime.state === 'conflict' && remoteStatus.runtime.conflicts?.length) {
+    if (
+      remoteStatus.runtime.state === 'conflict' &&
+      remoteStatus.runtime.conflicts?.length
+    ) {
       print(
         `远程同步冲突  ${remoteStatus.runtime.conflicts.map((c) => c.key).join('、')}（运行 agentweave remote resolve 处理）`,
       )
     } else if (remoteStatus.runtime.lastError) {
       print(`远程同步提示  ${remoteStatus.runtime.lastError}`)
+    }
+    for (const warning of remoteStatus.runtime.lastWarnings ?? []) {
+      print(`远程同步提示  ${warning}`)
     }
   }
   if (overview.resources.length && syncStatus.length) {

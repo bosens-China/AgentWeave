@@ -4,24 +4,22 @@ import { loadExternalAdapters } from '../adapters/external/external.js'
 import type { Tree } from '../adapters/types.js'
 import { emptyTree } from '../central/workspace-layout.js'
 import type { Settings } from '../service/helpers.js'
+import { clampPollIntervalSec } from './autostart-templates.js'
 import {
   commitStore,
   configureRemoteRepo,
   ensureManagedGitFiles,
   fetchBranch,
   getHeadCommit,
-  getMergeBase,
   lsRemoteHead,
   pointBranchToCommit,
   pushBranch,
   readCommitStoreTree,
   runGit,
 } from './git-client.js'
-import {
-  buildMergedStoreTree,
-  compareStoreTrees,
-  diffRemovedResourceKeys,
-} from './merge.js'
+import { buildMergedStoreTree, compareStoreTrees } from './merge.js'
+import type { Notifier } from './notify.js'
+import { recordDistributionWarnings } from './remote-delta.js'
 import {
   createDeviceId,
   readLocalStoreTree,
@@ -34,13 +32,15 @@ import type {
   RemoteConfig,
   RemoteInitResult,
   RemoteJoinPlan,
-  RemoteResolveResult,
 } from './types.js'
+
+export { runRemoteResolve } from './remote-resolve.js'
 
 export type DistributeCallback = () => Promise<{
   appliedTargets: string[]
   changes: number
   skipped: boolean
+  warnings?: string[]
 }>
 
 export type ScanLocalExistingCallback = () => Promise<{
@@ -54,8 +54,64 @@ export type RemoteInitDeps = {
   readSettings: () => Promise<Settings>
   saveSettings: (settings: Settings) => Promise<void>
   distributeAll: DistributeCallback
-  pruneResources?: (resources: string[]) => Promise<number>
+  pruneResources?: (
+    resources: string[],
+    targetIds?: string[],
+  ) => Promise<number>
+  listDetectedTargetContext?: () => Promise<{
+    targetIds: string[]
+    sharedConsumerIds: string[]
+  }>
   scanLocalExisting?: ScanLocalExistingCallback
+  notifier?: Notifier
+}
+
+const CASE_INSENSITIVE_GIT_HOSTS = new Set([
+  'github.com',
+  'gitlab.com',
+  'bitbucket.org',
+])
+
+export function canonicalRemoteUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const stripSuffix = (p: string) =>
+    p
+      .replace(/\/+$/u, '')
+      .replace(/\.git$/iu, '')
+      .replace(/\/+$/u, '')
+  const schemeMatch =
+    /^(?:https?|ssh|git):\/\/(?:[^/@]+@)?([^/]+)\/(.+)$/iu.exec(trimmed)
+  if (schemeMatch) {
+    const rawHost = schemeMatch[1].toLowerCase().replace(/:(?:22|80|443)$/u, '')
+    const rawPath = stripSuffix(schemeMatch[2])
+    const hostName = rawHost.split(':')[0]
+    const normPath = CASE_INSENSITIVE_GIT_HOSTS.has(hostName)
+      ? rawPath.toLowerCase()
+      : rawPath
+    return `${rawHost}/${normPath}`
+  }
+  const scpMatch = /^(?:[^/@:\s]+@)?([A-Za-z0-9.-]+):\/?([^\\/].*)$/u.exec(
+    trimmed,
+  )
+  if (scpMatch && scpMatch[1].length > 1) {
+    const rawHost = scpMatch[1].toLowerCase()
+    const rawPath = stripSuffix(scpMatch[2])
+    const normPath = CASE_INSENSITIVE_GIT_HOSTS.has(rawHost)
+      ? rawPath.toLowerCase()
+      : rawPath
+    return `${rawHost}/${normPath}`
+  }
+  let local = trimmed
+  if (/^file:\/\//iu.test(local)) {
+    local = local.replace(/^file:\/\//iu, '')
+    if (/^\/[A-Za-z]:[\\/]/u.test(local)) local = local.slice(1)
+  }
+  local = local.replace(/\\/gu, '/')
+  if (/^[A-Za-z]:\//u.test(local)) {
+    local = local[0].toLowerCase() + local.slice(1)
+  }
+  return stripSuffix(local)
 }
 
 export type RemoteInitOptions = {
@@ -88,10 +144,13 @@ async function fetchRemoteStoreReadOnly(
   const tempDir = await mkdtemp(`${tmpdir()}/agentweave-remote-preview-`)
   try {
     await runGit(['init', '--bare'], { cwd: tempDir })
-    await runGit(['fetch', '--no-tags', '--depth=1', url, `refs/heads/${branch}`], {
-      cwd: tempDir,
-      timeoutMs: 45_000,
-    })
+    await runGit(
+      ['fetch', '--no-tags', '--depth=1', url, `refs/heads/${branch}`],
+      {
+        cwd: tempDir,
+        timeoutMs: 45_000,
+      },
+    )
     return await readCommitStoreTree(tempDir, 'FETCH_HEAD')
   } finally {
     await rm(tempDir, { recursive: true, force: true })
@@ -105,8 +164,38 @@ export async function runRemoteInit(
   const url = options.url.trim()
   if (!url) throw new Error('请提供远程 Git 仓库地址。')
 
+  const existingSettings = await deps.readSettings()
+  if (existingSettings.remote?.enabled) {
+    const boundUrl = existingSettings.remote.url.trim()
+    const sameRepo = canonicalRemoteUrl(boundUrl) === canonicalRemoteUrl(url)
+    if (!options.apply && sameRepo) {
+      return {
+        mode: 'already-linked',
+        url: boundUrl,
+        branch: existingSettings.remote.branch,
+        remoteEmpty: false,
+        localEmpty: false,
+        remoteOnly: [],
+        localOnly: [],
+        same: [],
+        conflicts: [],
+        secretWarnings: [],
+        requiresResolution: false,
+        applied: false,
+      }
+    }
+    const hint = sameRepo
+      ? `当前已绑定该远程仓库（${boundUrl}）；如需重新初始化请先运行 agentweave remote disconnect --yes，修改参数请用 agentweave remote config。`
+      : `当前已绑定远程仓库（${boundUrl}），一次仅支持绑定一个仓库；如需更换请先运行 agentweave remote disconnect --yes 解除绑定。`
+    throw new Error(hint)
+  }
+
   const externalAdapters = await loadExternalAdapters(deps.repositoryRoot)
-  const remoteHead = await lsRemoteHead(tmpdir(), url, options.branch?.trim() || undefined)
+  const remoteHead = await lsRemoteHead(
+    tmpdir(),
+    url,
+    options.branch?.trim() || undefined,
+  )
   const branch = remoteHead.branch
   const localTree = await readLocalStoreTree(deps.repositoryRoot)
   const remoteEmpty = remoteHead.empty
@@ -115,7 +204,11 @@ export async function runRemoteInit(
     const remoteTree = remoteEmpty
       ? emptyTree()
       : await fetchRemoteStoreReadOnly(url, branch)
-    const comparison = compareStoreTrees(localTree, remoteTree, externalAdapters)
+    const comparison = compareStoreTrees(
+      localTree,
+      remoteTree,
+      externalAdapters,
+    )
     const localEmpty =
       !comparison.localOnly.length &&
       !comparison.same.length &&
@@ -136,10 +229,14 @@ export async function runRemoteInit(
       remoteEmpty,
       localEmpty,
       ...(localExisting?.count
-        ? { localExistingCount: localExisting.count, localExistingKeys: localExisting.keys }
+        ? {
+            localExistingCount: localExisting.count,
+            localExistingKeys: localExisting.keys,
+          }
         : {}),
       ...comparison,
-      secretWarnings: mode === 'fresh-pull' ? [] : scanTreeForSecrets(localTree),
+      secretWarnings:
+        mode === 'fresh-pull' ? [] : scanTreeForSecrets(localTree),
       requiresResolution: comparison.conflicts.length > 0,
       applied: false,
     }
@@ -182,7 +279,9 @@ export async function runRemoteInit(
   const secretsToCheck =
     mode === 'fresh-pull'
       ? []
-      : scanTreeForSecrets(mode === 'join-merge' && mergedTree ? mergedTree : localTree)
+      : scanTreeForSecrets(
+          mode === 'join-merge' && mergedTree ? mergedTree : localTree,
+        )
   if (!options.allowSecrets && secretsToCheck.length > 0) {
     const preview = secretsToCheck
       .slice(0, 5)
@@ -202,9 +301,8 @@ export async function runRemoteInit(
     autoDistribute:
       options.autoDistribute ?? settings.remote?.autoDistribute ?? true,
     syncDeletes: options.syncDeletes ?? settings.remote?.syncDeletes ?? true,
-    pollIntervalSec: Math.max(
-      15,
-      Math.floor(options.pollIntervalSec ?? settings.remote?.pollIntervalSec ?? 60),
+    pollIntervalSec: clampPollIntervalSec(
+      options.pollIntervalSec ?? settings.remote?.pollIntervalSec ?? 60,
     ),
     notify: options.notify ?? settings.remote?.notify ?? true,
     ...(options.allowSecrets ? { allowSecrets: true } : {}),
@@ -226,7 +324,9 @@ export async function runRemoteInit(
     if (commit) {
       const pushRes = await pushBranch(deps.repositoryRoot, branch)
       if (!pushRes.ok) {
-        throw new Error(`推送到远程仓库失败：${pushRes.stderr || '请检查仓库权限与网络'}`)
+        throw new Error(
+          `推送到远程仓库失败：${pushRes.stderr || '请检查仓库权限与网络'}`,
+        )
       }
       finalCommit = commit
       pushed = true
@@ -248,7 +348,9 @@ export async function runRemoteInit(
     if (committed) {
       const pushRes = await pushBranch(deps.repositoryRoot, branch)
       if (!pushRes.ok) {
-        throw new Error(`合并后推送到远程仓库失败：${pushRes.stderr || '请稍后重试'}`)
+        throw new Error(
+          `合并后推送到远程仓库失败：${pushRes.stderr || '请稍后重试'}`,
+        )
       }
       pushed = true
     }
@@ -274,8 +376,17 @@ export async function runRemoteInit(
   }))
 
   let distributed: RemoteInitResult['distributed']
-  if (config.autoDistribute && (mode === 'fresh-pull' || mode === 'join-merge')) {
+  if (
+    config.autoDistribute &&
+    (mode === 'fresh-pull' || mode === 'join-merge')
+  ) {
     distributed = await deps.distributeAll()
+    await recordDistributionWarnings({
+      repositoryRoot: deps.repositoryRoot,
+      config,
+      warnings: distributed.warnings ?? [],
+      notifier: deps.notifier,
+    })
   }
 
   return {
@@ -291,106 +402,5 @@ export async function runRemoteInit(
     commit: finalCommit,
     pushed,
     distributed,
-  }
-}
-
-export async function runRemoteResolve(
-  deps: RemoteInitDeps,
-  options: RemoteResolveOptions,
-): Promise<RemoteResolveResult> {
-  const settings = await deps.readSettings()
-  const config = settings.remote
-  if (!config?.enabled) {
-    throw new Error('当前未配置远程 Git 同步，请先运行 agentweave remote init <URL>。')
-  }
-  const externalAdapters = await loadExternalAdapters(deps.repositoryRoot)
-  const fetched = await fetchBranch(deps.repositoryRoot, config.branch)
-  if (!fetched) throw new Error(`未能获取远端分支 ${config.branch}。`)
-
-  const localTree = await readLocalStoreTree(deps.repositoryRoot)
-  const remoteTree = await readCommitStoreTree(deps.repositoryRoot, fetched)
-  const mergeBase = await getMergeBase(deps.repositoryRoot, 'HEAD', fetched)
-  const baseTree = mergeBase
-    ? await readCommitStoreTree(deps.repositoryRoot, mergeBase).catch(() => undefined)
-    : undefined
-  const comparison = compareStoreTrees(
-    localTree,
-    remoteTree,
-    externalAdapters,
-    baseTree,
-  )
-
-  if (!options.apply) {
-    return {
-      applied: false,
-      conflicts: comparison.conflicts,
-      message: comparison.conflicts.length
-        ? `发现 ${comparison.conflicts.length} 项冲突，请传 --resolve KIND:ID=local|remote 或 --conflict local|remote 并加 --apply 执行。`
-        : '当前无内容冲突，可直接传 --apply 完成合并同步。',
-    }
-  }
-
-  const { tree: mergedTree, appliedResolutions } = buildMergedStoreTree(
-    localTree,
-    remoteTree,
-    options.resolutions ?? {},
-    options.conflict,
-    externalAdapters,
-    baseTree,
-  )
-
-  const allowSecrets = options.allowSecrets ?? config.allowSecrets ?? false
-  if (!allowSecrets) {
-    const findings = scanTreeForSecrets(mergedTree)
-    if (findings.length) {
-      throw new Error(
-        `合并结果包含 ${findings.length} 处疑似明文密钥，已中止推送（传 --allow-secrets 可放行）。`,
-      )
-    }
-  }
-
-  await pointBranchToCommit(deps.repositoryRoot, config.branch, fetched)
-  await replaceStoreTree(deps.repositoryRoot, mergedTree)
-  await ensureManagedGitFiles(deps.repositoryRoot)
-  const { committed, commit } = await commitStore(
-    deps.repositoryRoot,
-    `merge(store): resolve conflicts from ${config.deviceId}`,
-  )
-  const finalCommit = commit ?? (await getHeadCommit(deps.repositoryRoot))
-  let pushed = false
-  if (committed) {
-    const pushRes = await pushBranch(deps.repositoryRoot, config.branch)
-    if (!pushRes.ok) {
-      throw new Error(`冲突合并后推送失败：${pushRes.stderr || '请稍后重试'}`)
-    }
-    pushed = true
-  }
-
-  const now = new Date().toISOString()
-  await updateRemoteRuntimeState(deps.repositoryRoot, (cur) => ({
-    ...cur,
-    state: 'idle',
-    lastSyncedCommit: finalCommit,
-    lastCheckedAt: now,
-    lastSyncedAt: now,
-    ...(pushed ? { lastPushAt: now } : {}),
-    conflicts: undefined,
-    lastError: undefined,
-    lastNotifiedKey: undefined,
-  }))
-  if (config.syncDeletes && deps.pruneResources) {
-    const removed = diffRemovedResourceKeys(localTree, mergedTree, externalAdapters)
-    if (removed.length > 0) await deps.pruneResources(removed)
-  }
-  const shouldDistribute = options.autoDistribute ?? config.autoDistribute
-  const distributed = shouldDistribute ? await deps.distributeAll() : undefined
-  return {
-    applied: true,
-    conflicts: comparison.conflicts,
-    resolved: appliedResolutions,
-    commit: finalCommit,
-    pushed,
-    distributed,
-    message: '冲突已解决并完成同步。',
   }
 }

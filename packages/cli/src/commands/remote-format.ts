@@ -1,11 +1,17 @@
 import { existsSync } from 'node:fs'
 import { UserCancelledError, type CliContext } from '../cli-io.js'
+import {
+  MAX_POLL_INTERVAL_SEC,
+  MIN_POLL_INTERVAL_SEC,
+} from '../remote/autostart-templates.js'
 import type {
   ConflictChoice,
+  RemoteConfig,
   RemoteConflictItem,
   RemoteJoinPlan,
   RemotePullResult,
   RemotePushResult,
+  RemoteResolveResult,
   RemoteStatusResult,
 } from '../remote/types.js'
 
@@ -39,7 +45,8 @@ export async function promptRepoUrl(
 
 export function isGithubShorthand(raw: string): boolean {
   const trimmed = raw.trim()
-  if (!trimmed || trimmed.startsWith('-') || trimmed.startsWith('.')) return false
+  if (!trimmed || trimmed.startsWith('-') || trimmed.startsWith('.'))
+    return false
   if (!SHORTHAND_REPO_RE.test(trimmed)) return false
   if (existsSync(trimmed)) return false
   return true
@@ -81,12 +88,31 @@ export function parseResolveFlags(
 }
 
 export function parseInterval(raw?: string): number | undefined {
-  if (!raw) return undefined
-  const parsed = Number.parseInt(raw, 10)
-  if (!Number.isFinite(parsed) || parsed < 15) {
-    throw new Error('轮询间隔 --interval 必须为不小于 15 的整数（秒）。')
+  if (raw === undefined) return undefined
+  const trimmed = raw.trim()
+  if (!/^\d+$/u.test(trimmed)) {
+    throw new Error(
+      `轮询间隔 --interval 必须为 ${MIN_POLL_INTERVAL_SEC} ~ ${MAX_POLL_INTERVAL_SEC} 之间的整数（秒），收到：${raw}`,
+    )
+  }
+  const parsed = Number.parseInt(trimmed, 10)
+  if (
+    !Number.isSafeInteger(parsed) ||
+    parsed < MIN_POLL_INTERVAL_SEC ||
+    parsed > MAX_POLL_INTERVAL_SEC
+  ) {
+    throw new Error(
+      `轮询间隔 --interval 必须为 ${MIN_POLL_INTERVAL_SEC} ~ ${MAX_POLL_INTERVAL_SEC} 之间的整数（秒），收到：${raw}`,
+    )
   }
   return parsed
+}
+
+export function printRemoteConfig(config: RemoteConfig, ctx: CliContext) {
+  ctx.print(`远程仓库  ${config.url}（分支：${config.branch}）`)
+  ctx.print(
+    `同步策略  自动推送:${config.autoPush ? '开' : '关'}  自动分发:${config.autoDistribute ? '开' : '关'}  同步删旧:${config.syncDeletes ? '开' : '关'}  轮询:${config.pollIntervalSec}s  桌面提醒:${config.notify ? '开' : '关'}`,
+  )
 }
 
 export async function promptConflictResolutions(
@@ -135,7 +161,12 @@ export async function promptConflictResolutions(
       .toLowerCase()
     if (answer === '1' || answer === 'l' || answer === 'local') {
       resolved[item.key] = 'local'
-    } else if (!answer || answer === '2' || answer === 'r' || answer === 'remote') {
+    } else if (
+      !answer ||
+      answer === '2' ||
+      answer === 'r' ||
+      answer === 'remote'
+    ) {
       resolved[item.key] = 'remote'
     } else {
       throw new Error(`无法识别的选择：${answer}（请输入 1 或 2）。`)
@@ -164,13 +195,18 @@ export function printJoinPlan(plan: RemoteJoinPlan, ctx: CliContext) {
     `比对  远端独有 ${plan.remoteOnly.length} 项 · 本机独有 ${plan.localOnly.length} 项 · 内容一致 ${plan.same.length} 项 · 冲突 ${plan.conflicts.length} 项`,
   )
   for (const item of plan.remoteOnly) ctx.print(`  + 远端拉入  ${item.key}`)
-  for (const item of plan.localOnly) ctx.print(`  ↑ 本机保留并推送  ${item.key}`)
+  for (const item of plan.localOnly)
+    ctx.print(`  ↑ 本机保留并推送  ${item.key}`)
   for (const conflict of plan.conflicts) {
     ctx.print(
       `  ${statusDot('warn')} 冲突  ${conflict.key}  本机：${conflict.localSummary}  |  远端：${conflict.remoteSummary}`,
     )
   }
-  if (plan.mode === 'fresh-pull' && plan.localExistingCount && plan.localExistingCount > 0) {
+  if (
+    plan.mode === 'fresh-pull' &&
+    plan.localExistingCount &&
+    plan.localExistingCount > 0
+  ) {
     const sample = (plan.localExistingKeys ?? []).slice(0, 4).join('、')
     ctx.print(
       `  ${statusDot('warn')} 注意  检测到本机 Agent 已有 ${plan.localExistingCount} 项非内置配置（如 ${sample}${plan.localExistingCount > 4 ? ' 等' : ''}），但中央 store/ 为空。继续拉取会用远端同名项覆盖本机且不会上传这些本地配置；如需与远端取并集，建议先运行 agentweave init 导入后再绑定。`,
@@ -189,15 +225,30 @@ export function printPullSummary(result: RemotePullResult, ctx: CliContext) {
       `${statusDot('warn')} ${result.message ?? '拉取发生冲突，请运行 agentweave remote resolve 处理。'}`,
     )
     for (const c of result.conflicts ?? []) {
-      ctx.print(`  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`)
+      ctx.print(
+        `  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`,
+      )
+    }
+    return
+  }
+  if (result.status === 'error') {
+    ctx.print(`${statusDot('warn')} ${result.message ?? '拉取远程更新失败。'}`)
+    for (const f of result.secretWarnings ?? []) {
+      ctx.print(
+        `  ${statusDot('warn')} ${f.path} (${f.location})  ${f.reason} [${f.preview}]`,
+      )
     }
     return
   }
   if (result.status === 'up-to-date') {
-    ctx.print(`${statusDot('ok')} 远端无新提交，本地中央仓库已是最新。`)
+    ctx.print(
+      `${statusDot('ok')} ${result.message ?? '远端无新提交，本地中央仓库已是最新。'}`,
+    )
     return
   }
-  ctx.print(`${statusDot('ok')} 已拉取最新提交 ${result.commit?.slice(0, 8) ?? ''}。`)
+  ctx.print(
+    `${statusDot('ok')} 已拉取最新提交 ${result.commit?.slice(0, 8) ?? ''}。`,
+  )
   if (result.removedResources.length) {
     ctx.print(
       `  远端已删除 ${result.removedResources.length} 项资源（${result.removedResources.join('、')}），已清理本机副本 ${result.prunedCount ?? 0} 处。`,
@@ -208,23 +259,62 @@ export function printPullSummary(result: RemotePullResult, ctx: CliContext) {
       `  已自动分发至 ${result.distributed.appliedTargets.join('、') || '本机平台'}（${result.distributed.changes} 项变更）。`,
     )
   }
+  for (const warning of result.distributed?.warnings ?? []) {
+    ctx.print(`  ${statusDot('warn')} 提示  ${warning}`)
+  }
+  for (const f of result.secretWarnings ?? []) {
+    ctx.print(
+      `  ${statusDot('warn')} ${f.path} (${f.location})  ${f.reason} [${f.preview}]`,
+    )
+  }
+}
+
+export function printResolveSummary(
+  result: RemoteResolveResult,
+  ctx: CliContext,
+) {
+  const headline = (result.message ?? '冲突已解决').replace(/。$/u, '')
+  const shortCommit = result.commit?.slice(0, 8) ?? '无'
+  const pushLabel = result.pushed ? '，已推送' : '，无需推送'
+  ctx.print(
+    `${statusDot('ok')} ${headline}（提交 ${shortCommit}${pushLabel}）。`,
+  )
+  if (result.distributed && !result.distributed.skipped) {
+    ctx.print(
+      `  已分发至 ${result.distributed.appliedTargets.join('、') || '本机平台'}（${result.distributed.changes} 项变更）。`,
+    )
+  }
+  for (const warning of result.distributed?.warnings ?? []) {
+    ctx.print(`  ${statusDot('warn')} 提示  ${warning}`)
+  }
 }
 
 export function printPushSummary(result: RemotePushResult, ctx: CliContext) {
   if (result.status === 'pushed') {
-    ctx.print(`${statusDot('ok')} 已推送至远程仓库（提交 ${result.commit?.slice(0, 8) ?? ''}）。`)
+    ctx.print(
+      `${statusDot('ok')} 已推送至远程仓库（提交 ${result.commit?.slice(0, 8) ?? ''}）。`,
+    )
+    for (const warning of result.crossOsWarnings ?? []) {
+      ctx.print(`  ${statusDot('warn')} 提示  ${warning}`)
+    }
     return
   }
   if (result.status === 'up-to-date') {
     ctx.print(`${statusDot('ok')} ${result.message ?? '当前无待推送变更。'}`)
     return
   }
-  ctx.print(`${statusDot('warn')} ${result.message ?? `推送状态：${result.status}`}`)
+  ctx.print(
+    `${statusDot('warn')} ${result.message ?? `推送状态：${result.status}`}`,
+  )
   for (const f of result.secretWarnings ?? []) {
-    ctx.print(`  ${statusDot('warn')} ${f.path} (${f.location})  ${f.reason} [${f.preview}]`)
+    ctx.print(
+      `  ${statusDot('warn')} ${f.path} (${f.location})  ${f.reason} [${f.preview}]`,
+    )
   }
   for (const c of result.conflicts ?? []) {
-    ctx.print(`  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`)
+    ctx.print(
+      `  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`,
+    )
   }
 }
 
@@ -252,8 +342,14 @@ export function printStatus(status: RemoteStatusResult, ctx: CliContext) {
   ctx.print(
     `后台守护  ${daemon.running ? `${statusDot('ok')} 运行中（PID ${daemon.pid}）` : `${statusDot('off')} 未运行`}  开机自启：${autostart.installed ? `${statusDot('ok')} 已开启` : `${statusDot('off')} 未开启（可选）`}`,
   )
-  if (runtime.lastError) ctx.print(`最近异常  ${statusDot('warn')} ${runtime.lastError}`)
+  if (runtime.lastError)
+    ctx.print(`最近异常  ${statusDot('warn')} ${runtime.lastError}`)
+  for (const warning of runtime.lastWarnings ?? []) {
+    ctx.print(`最近提示  ${statusDot('warn')} ${warning}`)
+  }
   for (const c of runtime.conflicts ?? []) {
-    ctx.print(`  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`)
+    ctx.print(
+      `  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`,
+    )
   }
 }

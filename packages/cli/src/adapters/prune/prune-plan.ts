@@ -16,6 +16,7 @@ import {
 import { hasRuntimePluginDriver } from '../external/external.js'
 import { actualPath, fingerprint } from '../files.js'
 import { isSharedPoolConsumer } from '../shared-paths.js'
+import { openComponentLedger } from '../sync/ledger/component-ledger.js'
 import { resolveTargets, targetFor, UNIVERSAL_SKILLS_REL } from '../targets.js'
 import type { NativeTarget } from '../types.js'
 import {
@@ -98,6 +99,14 @@ export async function buildPrunePlan(
   const warnings: string[] = []
   const actions: PruneAction[] = []
   const allSurvivingPluginSkills: SurvivingPluginSkill[] = []
+  const requestedPluginIds = new Set<string>(
+    keySet
+      ? [...keySet]
+          .filter((k) => k.startsWith('plugin:') && !k.includes('/'))
+          .map((k) => k.slice('plugin:'.length))
+      : [],
+  )
+  const unpackedSharedSkillKeys = new Set<string>()
 
   for (const target of selected) {
     const supportsNativePlugin = Boolean(
@@ -146,6 +155,73 @@ export async function buildPrunePlan(
         allSurvivingPluginSkills,
       })
 
+    const requestedRemovedPlugins = new Set(
+      [...requestedPluginIds].filter((id) => !allowedPluginIds.has(id)),
+    )
+    const unpackedKeysForTarget = new Set<string>()
+    let targetLedger:
+      | Awaited<ReturnType<typeof openComponentLedger>>
+      | undefined
+    const readLedger = async () =>
+      (targetLedger ??= await openComponentLedger(home, target.id))
+
+    if (
+      requestedRemovedPlugins.size &&
+      (!target.plugin || !supportsNativePlugin)
+    ) {
+      for (const p of allCentralPlugins) {
+        if (!requestedRemovedPlugins.has(p.id.toLowerCase())) continue
+        for (const c of p.components ?? []) {
+          if (c.kind === 'mcp' && !target.plugin) {
+            unpackedKeysForTarget.add(`mcp:${c.id.toLowerCase()}`)
+          } else if (c.kind === 'skill' && !supportsNativePlugin) {
+            const sk = `skill:${c.id.toLowerCase()}`
+            unpackedKeysForTarget.add(sk)
+            if (sharedConsumerIds.includes(target.id)) {
+              unpackedSharedSkillKeys.add(sk)
+            }
+          }
+        }
+      }
+      const ledger = await readLedger()
+      const ownerNames = new Set(requestedRemovedPlugins)
+      for (const [recKey, rec] of ledger.records) {
+        const lower = recKey.toLowerCase()
+        const pid = lower.startsWith('plugin:')
+          ? lower.slice('plugin:'.length)
+          : lower.startsWith('instructions:plugin:')
+            ? lower.slice('instructions:plugin:'.length)
+            : undefined
+        if (pid && requestedRemovedPlugins.has(pid)) {
+          for (const owner of rec.owners) ownerNames.add(owner.toLowerCase())
+        }
+      }
+      for (const [recKey, rec] of ledger.records) {
+        const lower = recKey.toLowerCase()
+        if (!rec.owners.some((o) => ownerNames.has(o.toLowerCase()))) continue
+        if (lower.startsWith('mcp:') && !target.plugin) {
+          unpackedKeysForTarget.add(lower)
+        } else if (lower.startsWith('skill:') && !supportsNativePlugin) {
+          unpackedKeysForTarget.add(lower)
+          if (sharedConsumerIds.includes(target.id)) {
+            unpackedSharedSkillKeys.add(lower)
+          }
+        }
+      }
+    }
+
+    const targetMatchesFilter = (
+      kind: ResourceKind,
+      key: string,
+      altKey?: string,
+    ) =>
+      matchesFilter(kind, key, altKey) ||
+      Boolean(
+        kindSet.has(kind) &&
+        keySet &&
+        unpackedKeysForTarget.has(key.toLowerCase()),
+      )
+
     if (kindSet.has('mcp')) {
       await planPruneTargetMcps({
         target,
@@ -154,7 +230,7 @@ export async function buildPrunePlan(
         centralPlugins: allowedPlugins,
         builtins,
         builtinPlugins,
-        matchesFilter,
+        matchesFilter: targetMatchesFilter,
         items,
         skipped,
         actions,
@@ -179,7 +255,7 @@ export async function buildPrunePlan(
         excludedSkillIds,
         splitSkillIds,
         survivingPluginSkills,
-        matchesFilter,
+        matchesFilter: targetMatchesFilter,
         items,
         actions,
         warnings,
@@ -187,11 +263,41 @@ export async function buildPrunePlan(
     }
 
     if (kindSet.has('instructions')) {
+      const effectivePrunedPluginIds = new Set(prunedPluginIds)
+      if (!target.plugin) {
+        for (const id of excludedPluginIds) {
+          if (
+            !builtinPlugins.has(id) &&
+            matchesFilter('plugin', `plugin:${id}`)
+          ) {
+            effectivePrunedPluginIds.add(id)
+          }
+        }
+        for (const id of requestedRemovedPlugins) {
+          if (!builtinPlugins.has(id)) effectivePrunedPluginIds.add(id)
+        }
+        if (!supportsNativePlugin && !keySet) {
+          const ledger = await readLedger()
+          for (const [recKey, rec] of ledger.records) {
+            if (
+              rec.detached &&
+              recKey.toLowerCase().startsWith('instructions:plugin:')
+            ) {
+              const id = recKey
+                .slice('instructions:plugin:'.length)
+                .toLowerCase()
+              if (!allowedPluginIds.has(id) && !builtinPlugins.has(id)) {
+                effectivePrunedPluginIds.add(id)
+              }
+            }
+          }
+        }
+      }
       await planPruneTargetInstructions({
         home,
         repositoryRoot: options.repositoryRoot,
         target,
-        prunedPluginIds,
+        prunedPluginIds: effectivePrunedPluginIds,
         instructionsAllowed,
         matchesFilter,
         items,
@@ -232,7 +338,13 @@ export async function buildPrunePlan(
       centralSkills: expectedSharedSkills,
       excludedSharedSkillIds,
       allSurvivingPluginSkills,
-      matchesFilter,
+      matchesFilter: (kind, key) =>
+        matchesFilter(kind, key) ||
+        Boolean(
+          kindSet.has(kind) &&
+          keySet &&
+          unpackedSharedSkillKeys.has(key.toLowerCase()),
+        ),
       items,
       skipped,
       actions,

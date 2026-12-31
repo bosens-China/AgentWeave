@@ -1,11 +1,7 @@
 import type { OperationProgressReporter } from '@agentweave/protocol'
 import { stdin, stdout } from 'node:process'
 import { UserCancelledError, type CliContext } from '../cli-io.js'
-import {
-  disableAutostart,
-  enableAutostart,
-  getAutostartStatus,
-} from '../remote/autostart.js'
+import { enableAutostart, getAutostartStatus } from '../remote/autostart.js'
 import { runRemoteWatchDaemon } from '../remote/daemon.js'
 import type { RemoteService } from '../remote/remote-service.js'
 import type { RemoteSyncResult } from '../remote/types.js'
@@ -18,10 +14,17 @@ import {
   printJoinPlan,
   printPullSummary,
   printPushSummary,
+  printResolveSummary,
   printStatus,
   promptConflictResolutions,
   promptRepoUrl,
 } from './remote-format.js'
+import {
+  assertRemoteArgs,
+  handleRemoteAutostartSubcommand,
+  handleRemoteConfigSubcommand,
+  parseRemoteToggleOptions,
+} from './remote-manage.js'
 
 export type RemoteCommandEnv = {
   home?: string
@@ -72,14 +75,39 @@ async function runRemoteCommand(
   const interactive = env.isTTY ?? Boolean(stdin.isTTY && stdout.isTTY)
 
   if (!sub || sub === 'status') {
+    if (sub) assertRemoteArgs('status', rest, 0, '该子命令不接受位置参数')
     const status = await env.remote.status()
     return values.json ? ctx.print(status) : printStatus(status, ctx)
   }
 
+  if (sub === 'config') {
+    assertRemoteArgs(
+      'config',
+      rest,
+      0,
+      '修改配置请使用选项，例如 agentweave remote config --interval 120 --no-notify',
+    )
+    return handleRemoteConfigSubcommand(ctx, env)
+  }
+
   if (sub === 'init') {
+    assertRemoteArgs(
+      'init',
+      rest,
+      1,
+      '最多接受 1 个仓库地址参数，其余请使用 -- 选项',
+    )
+    const existingStatus = await env.remote.status()
+    if (existingStatus.configured && existingStatus.config && !rest[0]) {
+      throw new Error(
+        `当前已绑定远程仓库（${existingStatus.config.url}），一次仅支持绑定一个仓库；如需更换请先运行 agentweave remote disconnect --yes，修改参数请用 agentweave remote config。`,
+      )
+    }
     let url = rest[0]
     let wizardMode = false
-    let shorthandInfo: { shorthand: string; protocol: 'https' | 'ssh' } | undefined
+    let shorthandInfo:
+      | { shorthand: string; protocol: 'https' | 'ssh' }
+      | undefined
 
     if (!url) {
       if (!interactive || values.json) {
@@ -91,7 +119,10 @@ async function runRemoteCommand(
       const picked = await promptRepoUrl(ctx)
       url = picked.url
       if (picked.shorthand && picked.protocol) {
-        shorthandInfo = { shorthand: picked.shorthand, protocol: picked.protocol }
+        shorthandInfo = {
+          shorthand: picked.shorthand,
+          protocol: picked.protocol,
+        }
       }
     } else if (isGithubShorthand(url)) {
       const protocol: 'https' | 'ssh' = 'https'
@@ -102,15 +133,13 @@ async function runRemoteCommand(
     const conflict = parseConflictChoice(values.conflict)
     let resolutions = parseResolveFlags(values.resolve)
     const intervalSec = parseInterval(values.interval)
+    const toggles = parseRemoteToggleOptions(values)
     const buildOpts = (targetUrl: string) => ({
       url: targetUrl,
       branch: values.branch,
       conflict,
       resolutions,
-      autoPush: values['no-auto-push'] ? false : undefined,
-      autoDistribute: values['no-sync'] ? false : undefined,
-      syncDeletes: values['no-sync-deletes'] ? false : undefined,
-      notify: values['no-notify'] ? false : undefined,
+      ...toggles,
       pollIntervalSec: intervalSec,
       allowSecrets: values['allow-secrets'] === true,
       autostart: values.autostart === true,
@@ -138,8 +167,10 @@ async function runRemoteCommand(
           if (retry) {
             shorthandInfo = { ...shorthandInfo, protocol: altProtocol }
             url = expandGithubShorthand(shorthandInfo.shorthand, altProtocol)
-            return withProgress(env, `正在改用 ${altProtocol.toUpperCase()} 连接远程仓库`, () =>
-              env.remote.init({ ...buildOpts(url), apply: false }),
+            return withProgress(
+              env,
+              `正在改用 ${altProtocol.toUpperCase()} 连接远程仓库`,
+              () => env.remote.init({ ...buildOpts(url), apply: false }),
             )
           }
         }
@@ -152,6 +183,12 @@ async function runRemoteCommand(
       const plan = await fetchPreview()
       if (values.json) return ctx.print(plan)
       printJoinPlan(plan, ctx)
+      if (plan.mode === 'already-linked') {
+        ctx.print(
+          '\n当前已绑定该远程仓库。如需修改轮询间隔或通知设置请用 agentweave remote config；如需更换仓库请先运行 agentweave remote disconnect --yes。',
+        )
+        return
+      }
       ctx.print(
         plan.conflicts.length
           ? '\n预览模式未改动本地文件。确认后请追加 --apply（可用 --conflict local|remote 或 --resolve KIND:ID=local|remote 指定冲突处理）。'
@@ -195,28 +232,35 @@ async function runRemoteCommand(
         `已分发至 ${result.distributed.appliedTargets.join('、') || '本机平台'}（${result.distributed.changes} 项变更）。`,
       )
     }
+    for (const w of result.distributed?.warnings ?? []) {
+      ctx.print(`提示  ${w}`)
+    }
     if (result.autostart?.message) {
       ctx.print(result.autostart.message)
-    } else if (interactive && !values.autostart) {
+      for (const w of result.autostart.warnings ?? []) ctx.print(`提示  ${w}`)
+    } else if (interactive && !values.autostart && !values.yes) {
       const autoStatus = await getAutostartStatus({
         home: env.home,
         repositoryRoot: env.repositoryRoot,
       })
       if (autoStatus.supported && !autoStatus.installed) {
-        const ans = (
-          await ctx.question('是否顺便开启开机自动同步与冲突桌面提醒？[Y/n] ')
-        )
-          .trim()
-          .toLowerCase()
-        if (!ans || ans === 'y' || ans === 'yes') {
+        const promptText =
+          toggles.notify === false
+            ? '是否顺便开启开机自动同步？[y/N] '
+            : '是否顺便开启开机自动同步与冲突桌面提醒？[y/N] '
+        const ans = (await ctx.question(promptText)).trim().toLowerCase()
+        if (ans === 'y' || ans === 'yes') {
           const enabled = await enableAutostart({
             home: env.home,
             repositoryRoot: env.repositoryRoot,
             pollIntervalSec: intervalSec ?? 60,
           })
           ctx.print(enabled.message ?? '已开启开机自启。')
+          for (const w of enabled.warnings ?? []) ctx.print(`提示  ${w}`)
         } else {
-          ctx.print('已跳过开机自启（后续可随时运行 agentweave remote autostart enable 开启）。')
+          ctx.print(
+            '已跳过开机自启（后续可随时运行 agentweave remote autostart enable 开启）。',
+          )
         }
       }
     }
@@ -224,6 +268,7 @@ async function runRemoteCommand(
   }
 
   if (sub === 'push') {
+    assertRemoteArgs('push', rest, 0, '该子命令不接受位置参数')
     const result = await withProgress(env, '正在推送中央仓库变更', () =>
       env.remote.push({ allowSecrets: values['allow-secrets'] === true }),
     )
@@ -234,10 +279,12 @@ async function runRemoteCommand(
   }
 
   if (sub === 'pull') {
+    assertRemoteArgs('pull', rest, 0, '该子命令不接受位置参数')
     const result = await withProgress(env, '正在拉取远程仓库更新', () =>
       env.remote.pull({
         autoDistribute: values['no-sync'] ? false : undefined,
         syncDeletes: values['no-sync-deletes'] ? false : undefined,
+        allowSecrets: values['allow-secrets'] === true,
       }),
     )
     if (result.status === 'conflict' || result.status === 'error') {
@@ -247,12 +294,16 @@ async function runRemoteCommand(
   }
 
   if (sub === 'sync') {
-    const result: RemoteSyncResult = await withProgress(env, '正在与远程仓库双向同步', () =>
-      env.remote.sync({
-        autoDistribute: values['no-sync'] ? false : undefined,
-        syncDeletes: values['no-sync-deletes'] ? false : undefined,
-        allowSecrets: values['allow-secrets'] === true,
-      }),
+    assertRemoteArgs('sync', rest, 0, '该子命令不接受位置参数')
+    const result: RemoteSyncResult = await withProgress(
+      env,
+      '正在与远程仓库双向同步',
+      () =>
+        env.remote.sync({
+          autoDistribute: values['no-sync'] ? false : undefined,
+          syncDeletes: values['no-sync-deletes'] ? false : undefined,
+          allowSecrets: values['allow-secrets'] === true,
+        }),
     )
     if (
       result.status === 'conflict' ||
@@ -268,6 +319,12 @@ async function runRemoteCommand(
   }
 
   if (sub === 'resolve') {
+    assertRemoteArgs(
+      'resolve',
+      rest,
+      0,
+      '该子命令不接受位置参数，请使用 --resolve 或 --conflict 选项',
+    )
     const conflict = parseConflictChoice(values.conflict)
     let resolutions = parseResolveFlags(values.resolve)
     const preview = await withProgress(env, '正在检查远程同步冲突', () =>
@@ -277,7 +334,9 @@ async function runRemoteCommand(
       if (values.json) return ctx.print(preview)
       ctx.print(preview.message ?? '')
       for (const c of preview.conflicts) {
-        ctx.print(`  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`)
+        ctx.print(
+          `  ! 冲突  ${c.key}  本机：${c.localSummary}  |  远端：${c.remoteSummary}`,
+        )
       }
       return
     }
@@ -307,11 +366,12 @@ async function runRemoteCommand(
       }),
     )
     if (values.json) return ctx.print(result)
-    ctx.print(result.message ?? '冲突已解决。')
+    printResolveSummary(result, ctx)
     return
   }
 
   if (sub === 'watch') {
+    assertRemoteArgs('watch', rest, 0, '该子命令不接受位置参数')
     const result = await runRemoteWatchDaemon({
       repositoryRoot: env.repositoryRoot,
       remote: env.remote,
@@ -325,41 +385,17 @@ async function runRemoteCommand(
   }
 
   if (sub === 'autostart') {
-    const action = rest[0] ?? 'status'
-    const status = await env.remote.status()
-    const intervalSec =
-      parseInterval(values.interval) ?? status.config?.pollIntervalSec ?? 60
-    const common = {
-      home: env.home,
-      repositoryRoot: env.repositoryRoot,
-      pollIntervalSec: intervalSec,
-      dryRun: values['dry-run'] === true,
-    }
-    if (action === 'status') {
-      const info = await getAutostartStatus(common)
-      return ctx.print(
-        values.json
-          ? info
-          : `开机自启（${info.method}）  ${info.installed ? '已开启' : '未开启'}${info.configPath ? `  ${info.configPath}` : info.taskName ? `  ${info.taskName}` : ''}`,
-      )
-    }
-    if (action === 'enable') {
-      if (!status.configured && !values['dry-run']) {
-        throw new Error(
-          '请先运行 agentweave remote init <仓库地址> --apply 绑定远程仓库后再开启开机自启。',
-        )
-      }
-      const info = await enableAutostart(common)
-      return ctx.print(values.json ? info : (info.message ?? '已开启开机自启。'))
-    }
-    if (action === 'disable') {
-      const info = await disableAutostart(common)
-      return ctx.print(values.json ? info : (info.message ?? '已关闭开机自启。'))
-    }
-    throw new Error(`未知的 autostart 子命令：${action}（可选：enable、disable、status）。`)
+    assertRemoteArgs(
+      'autostart',
+      rest,
+      1,
+      '仅支持 enable、disable 或 status，其余请使用 -- 选项',
+    )
+    return handleRemoteAutostartSubcommand(rest, ctx, env)
   }
 
   if (sub === 'disconnect') {
+    assertRemoteArgs('disconnect', rest, 0, '该子命令不接受位置参数')
     if (!values.yes) {
       const ok = await ctx.confirm(
         '确认解除远程 Git 同步绑定并关闭开机自启？（不会删除本地 store/ 文件）',
@@ -374,6 +410,6 @@ async function runRemoteCommand(
   }
 
   throw new Error(
-    `未知的 remote 子命令：${sub}（可选：init、status、push、pull、sync、resolve、watch、autostart、disconnect）。`,
+    `未知的 remote 子命令：${sub}（可选：init、status、config、push、pull、sync、resolve、watch、autostart、disconnect）。`,
   )
 }

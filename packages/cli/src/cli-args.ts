@@ -48,9 +48,13 @@ const CLI_OPTIONS = {
   conflict: { type: 'string' },
   resolve: { type: 'string', multiple: true },
   interval: { type: 'string' },
+  'auto-push': { type: 'boolean' },
   'no-auto-push': { type: 'boolean' },
+  'auto-sync': { type: 'boolean' },
   'no-sync': { type: 'boolean' },
+  'sync-deletes': { type: 'boolean' },
   'no-sync-deletes': { type: 'boolean' },
+  notify: { type: 'boolean' },
   'no-notify': { type: 'boolean' },
   'allow-secrets': { type: 'boolean' },
   autostart: { type: 'boolean' },
@@ -72,10 +76,13 @@ function normalizeDashOptionValues(rawArgs?: string[]): string[] {
       break
     }
     if (
-      token === '--text' &&
-      i + 1 < input.length &&
-      input[i + 1].startsWith('-') &&
-      !KNOWN_CLI_FLAGS.has(input[i + 1])
+      (token === '--text' &&
+        i + 1 < input.length &&
+        input[i + 1].startsWith('-') &&
+        !KNOWN_CLI_FLAGS.has(input[i + 1])) ||
+      (token === '--interval' &&
+        i + 1 < input.length &&
+        /^-\d/u.test(input[i + 1]))
     ) {
       out.push(`${token}=${input[i + 1]}`)
       i += 1

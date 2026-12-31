@@ -37,16 +37,18 @@ export const help = `AgentWeave — AI-First 多 Agent 全局配置管理工具
 
 跨设备 Git 同步与可选守护进程（默认关闭，按需启用）：
   agentweave remote init [URL] [--branch NAME] [--conflict local|remote] [--resolve KIND:ID=local|remote] [--interval SEC] [--no-auto-push] [--no-sync] [--no-sync-deletes] [--no-notify] [--allow-secrets] [--autostart] [--apply --yes] [--json]
-                                         交互引导、预览或绑定 Git 远程仓库（支持 owner/repo 简写、并集合并与冲突抉择）
+                                         交互引导、预览或绑定单个 Git 远程仓库（支持 owner/repo 简写、并集合并与冲突抉择）
   agentweave remote status [--json]      查看远程同步配置、Git 状态、守护进程与开机自启状态
+  agentweave remote config [--interval SEC] [--auto-push|--no-auto-push] [--auto-sync|--no-sync] [--sync-deletes|--no-sync-deletes] [--notify|--no-notify] [--json]
+                                         查看或持久化修改远程同步策略（轮询间隔 15~86400 秒、自动推送、通知等）
   agentweave remote push|pull|sync [--no-sync] [--no-sync-deletes] [--allow-secrets] [--json]
-                                         手动推送、拉取（自动精准清理远端已删项并分发）或双向同步
+                                         手动推送、拉取（自动精准清理远端已删/策略排除项并安全分发）或双向同步
   agentweave remote resolve [--conflict local|remote] [--resolve KIND:ID=local|remote] [--no-sync] [--allow-secrets] [--apply --yes] [--json]
                                          查看并解决跨设备内容冲突
   agentweave remote watch [--interval SEC] [--once] [--no-watch-fs] [--json]
-                                         运行轻量后台轮询守护进程（冲突时触发系统原生桌面通知）
+                                         运行轻量后台轮询守护进程（store/ 变更 1 分钟防抖自动推、网络阶梯退避、不可自愈停转提醒）
   agentweave remote autostart [enable|disable|status] [--interval SEC] [--dry-run] [--json]
-                                         可选开启或关闭系统原生开机自启（Windows 计划任务 / macOS launchd / Linux systemd）
+                                         可选开启或关闭系统原生开机自启（自动快照当前 PATH；Windows / macOS / Linux）
   agentweave remote disconnect [--yes] [--json]
                                          解除远程同步绑定并关闭开机自启（保留本地 store/）
 

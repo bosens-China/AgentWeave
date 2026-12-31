@@ -38,8 +38,10 @@ export type RemoteRuntimeState = {
   lastPushAt?: string
   state: 'idle' | 'syncing' | 'conflict' | 'error'
   lastError?: string
+  lastWarnings?: string[]
   conflicts?: RemoteConflictItem[]
   lastNotifiedKey?: string
+  lastWarningNotifyKey?: string
   daemonPid?: number
   daemonStartedAt?: string
 }
@@ -75,6 +77,7 @@ export type RemoteInitResult = RemoteJoinPlan & {
     appliedTargets: string[]
     changes: number
     skipped: boolean
+    warnings?: string[]
   }
   autostart?: AutostartStatus
 }
@@ -85,6 +88,7 @@ export type RemotePushResult = {
   message?: string
   conflicts?: RemoteConflictItem[]
   secretWarnings?: SecretFinding[]
+  crossOsWarnings?: string[]
 }
 
 export type RemotePullResult = {
@@ -98,8 +102,11 @@ export type RemotePullResult = {
     appliedTargets: string[]
     changes: number
     skipped: boolean
+    warnings?: string[]
   }
   conflicts?: RemoteConflictItem[]
+  secretWarnings?: SecretFinding[]
+  warnings?: string[]
   message?: string
 }
 
@@ -120,8 +127,24 @@ export type RemoteResolveResult = {
     appliedTargets: string[]
     changes: number
     skipped: boolean
+    warnings?: string[]
   }
+  warnings?: string[]
   message?: string
+}
+
+export type RemoteConfigPatch = Partial<
+  Pick<
+    RemoteConfig,
+    'pollIntervalSec' | 'autoPush' | 'autoDistribute' | 'syncDeletes' | 'notify'
+  >
+>
+
+export type RemoteConfigUpdateResult = {
+  config: RemoteConfig
+  changed: boolean
+  autostart?: AutostartStatus
+  message: string
 }
 
 export type AutostartStatus = {
@@ -134,6 +157,8 @@ export type AutostartStatus = {
   launcherPath?: string
   taskName?: string
   command?: string
+  envPath?: string
+  warnings?: string[]
   dryRun?: boolean
   message?: string
 }

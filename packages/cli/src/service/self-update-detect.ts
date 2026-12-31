@@ -55,8 +55,14 @@ export function detectInstallMethod(
   rawEntryPath: string = process.argv[1] ?? '',
   env: NodeJS.ProcessEnv = process.env,
 ): DetectedInstallMethod {
-  let entryPath = rawEntryPath ? resolve(rawEntryPath) : ''
-  if (entryPath) {
+  const isForeignWindowsPath =
+    process.platform !== 'win32' && /^[A-Za-z]:[\\/]/u.test(rawEntryPath)
+  let entryPath = rawEntryPath
+    ? isForeignWindowsPath
+      ? rawEntryPath
+      : resolve(rawEntryPath)
+    : ''
+  if (entryPath && !isForeignWindowsPath) {
     try {
       entryPath = realpathSync(entryPath)
     } catch {
@@ -73,7 +79,10 @@ export function detectInstallMethod(
       hint: '无法定位当前 CLI 入口路径，请手动使用你的包管理器升级 @agentweave/cli。',
     }
   }
-  if (lower.endsWith('.ts') || isLocalWorkspaceCheckout(entryPath)) {
+  if (
+    lower.endsWith('.ts') ||
+    (!isForeignWindowsPath && isLocalWorkspaceCheckout(entryPath))
+  ) {
     return {
       kind: 'local-dev',
       supported: false,
@@ -96,7 +105,10 @@ export function detectInstallMethod(
   }
 
   const voltaHome = env.VOLTA_HOME ? normalizeForMatch(env.VOLTA_HOME) : ''
-  if ((voltaHome && lower.startsWith(voltaHome)) || lower.includes('/.volta/')) {
+  if (
+    (voltaHome && lower.startsWith(voltaHome)) ||
+    lower.includes('/.volta/')
+  ) {
     return { kind: 'volta', supported: true, entryPath }
   }
 

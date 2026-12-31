@@ -1,6 +1,12 @@
 import { isDeepStrictEqual } from 'node:util'
+import { resourceKey } from '../central/resource.js'
+import {
+  EMPTY_SYNC_POLICY,
+  isResourceAllowedForTarget,
+  isSharedSkillSplit,
+  SYNC_POLICY_FILE,
+} from '../central/sync-policy.js'
 import { encode } from '../central/workspace-layout.js'
-import { SYNC_POLICY_FILE } from '../central/sync-policy.js'
 import type { ParsedStoreSnapshot } from './merge.js'
 import type {
   ConflictChoice,
@@ -112,5 +118,64 @@ export function applyMergedPolicy(
     files[SYNC_POLICY_FILE] = encode(
       choice === 'local' ? local.policyRaw! : remote.policyRaw!,
     )
+  }
+}
+
+export type PolicyExclusionDelta = {
+  targetExclusions: Array<{ targetId: string; key: string }>
+  sharedSkillSplits: string[]
+}
+
+export function diffPolicyNewlyExcluded(params: {
+  prev: ParsedStoreSnapshot
+  next: ParsedStoreSnapshot
+  targetIds: readonly string[]
+  sharedConsumerIds: readonly string[]
+}): PolicyExclusionDelta {
+  if (policyEqual(params.prev, params.next)) {
+    return { targetExclusions: [], sharedSkillSplits: [] }
+  }
+  const prevPolicy = params.prev.policy ?? EMPTY_SYNC_POLICY
+  const nextPolicy = params.next.policy ?? EMPTY_SYNC_POLICY
+  const targetExclusions: Array<{ targetId: string; key: string }> = []
+  const sharedSkillSplits: string[] = []
+
+  for (const resource of params.next.state.resources) {
+    const key = resourceKey(resource)
+    for (const targetId of params.targetIds) {
+      const wasAllowed = isResourceAllowedForTarget(
+        prevPolicy,
+        targetId,
+        resource,
+      )
+      const nowAllowed = isResourceAllowedForTarget(
+        nextPolicy,
+        targetId,
+        resource,
+      )
+      if (wasAllowed && !nowAllowed) {
+        targetExclusions.push({ targetId, key })
+      }
+    }
+    if (resource.kind === 'skill') {
+      const wasSplit = isSharedSkillSplit(
+        prevPolicy,
+        params.sharedConsumerIds,
+        resource.id,
+      )
+      const nowSplit = isSharedSkillSplit(
+        nextPolicy,
+        params.sharedConsumerIds,
+        resource.id,
+      )
+      if (!wasSplit && nowSplit) {
+        sharedSkillSplits.push(key)
+      }
+    }
+  }
+
+  return {
+    targetExclusions,
+    sharedSkillSplits: [...new Set(sharedSkillSplits)].sort(),
   }
 }

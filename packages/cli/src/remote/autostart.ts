@@ -4,10 +4,12 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { optional } from '../adapters/files.js'
 import {
+  buildAutostartPath,
   buildLinuxSystemdUnit,
   buildMacosLaunchdPlist,
   buildWatchArgs,
   buildWindowsVbsLauncher,
+  detectVolatileNodeHint,
   LINUX_SERVICE_NAME,
   MACOS_LABEL,
   WINDOWS_TASK_NAME,
@@ -16,10 +18,12 @@ import { stopDaemonGracefully } from './remote-status.js'
 import type { AutostartStatus } from './types.js'
 
 export {
+  buildAutostartPath,
   buildLinuxSystemdUnit,
   buildMacosLaunchdPlist,
   buildWatchArgs,
   buildWindowsVbsLauncher,
+  detectVolatileNodeHint,
 } from './autostart-templates.js'
 
 export type AutostartOptions = {
@@ -29,6 +33,8 @@ export type AutostartOptions = {
   nodePath?: string
   cliPath?: string
   platform?: NodeJS.Platform
+  envPath?: string
+  agentweaveHome?: string
   dryRun?: boolean
 }
 
@@ -60,7 +66,11 @@ function execTool(
     })
     child.on('close', (code) => {
       clearTimeout(timer)
-      resolvePromise({ code: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() })
+      resolvePromise({
+        code: code ?? 1,
+        stdout: stdout.trim(),
+        stderr: stderr.trim(),
+      })
     })
   })
 }
@@ -74,8 +84,26 @@ function resolvePaths(options: AutostartOptions) {
     options.repositoryRoot,
     options.pollIntervalSec ?? 60,
   )
+  const warnings: string[] = []
+  const envPath =
+    platform === 'darwin' || platform === 'linux'
+      ? buildAutostartPath({
+          currentPath: options.envPath ?? process.env.PATH,
+          home,
+          platform,
+          onWarning: (warning) => warnings.push(warning),
+        })
+      : undefined
+  const agentweaveHome = options.agentweaveHome ?? process.env.AGENTWEAVE_HOME
+  const volatileNodeHint = detectVolatileNodeHint(nodePath)
+  if (volatileNodeHint) warnings.push(volatileNodeHint)
   const logPath = join(options.repositoryRoot, 'remote.log')
-  const macosPlist = join(home, 'Library', 'LaunchAgents', `${MACOS_LABEL}.plist`)
+  const macosPlist = join(
+    home,
+    'Library',
+    'LaunchAgents',
+    `${MACOS_LABEL}.plist`,
+  )
   const linuxUnit = join(home, '.config', 'systemd', 'user', LINUX_SERVICE_NAME)
   const winLauncher = join(home, '.agentweave', 'remote-daemon.vbs')
   return {
@@ -84,6 +112,9 @@ function resolvePaths(options: AutostartOptions) {
     nodePath,
     cliPath,
     watchArgs,
+    envPath,
+    agentweaveHome,
+    warnings: warnings.length > 0 ? warnings : undefined,
     logPath,
     macosPlist,
     linuxUnit,
@@ -150,66 +181,72 @@ export async function enableAutostart(
 
   if (paths.platform === 'darwin') {
     const content = buildMacosLaunchdPlist(paths)
-    if (options.dryRun) {
-      return {
-        platform: paths.platform,
-        supported: true,
-        installed: false,
-        method: 'macos-launchd',
-        configPath: paths.macosPlist,
-        command,
-        dryRun: true,
-      }
+    const base: AutostartStatus = {
+      platform: paths.platform,
+      supported: true,
+      installed: false,
+      method: 'macos-launchd',
+      configPath: paths.macosPlist,
+      command,
+      envPath: paths.envPath,
+      ...(paths.warnings ? { warnings: paths.warnings } : {}),
     }
-    await mkdir(join(paths.home, 'Library', 'LaunchAgents'), { recursive: true })
+    if (options.dryRun) return { ...base, dryRun: true }
+    await mkdir(join(paths.home, 'Library', 'LaunchAgents'), {
+      recursive: true,
+    })
     await writeFile(paths.macosPlist, content, 'utf8')
     if (!skipOs) {
-      await stopDaemonGracefully(options.repositoryRoot)
-      await execTool('launchctl', ['unload', '-w', paths.macosPlist])
-      const loaded = await execTool('launchctl', ['load', '-w', paths.macosPlist])
-      if (loaded.code !== 0) {
+      const stopResult = await stopDaemonGracefully(options.repositoryRoot)
+      if (stopResult.wasRunning && !stopResult.stopped) {
         return {
-          platform: paths.platform,
-          supported: true,
+          ...base,
           installed: true,
           active: false,
-          method: 'macos-launchd',
-          configPath: paths.macosPlist,
-          command,
+          message:
+            '已写入 LaunchAgent，但旧的后台同步守护进程未能在超时内退出；请手动结束旧进程后重新运行 agentweave remote autostart enable。',
+        }
+      }
+      await execTool('launchctl', ['unload', '-w', paths.macosPlist])
+      const loaded = await execTool('launchctl', [
+        'load',
+        '-w',
+        paths.macosPlist,
+      ])
+      if (loaded.code !== 0) {
+        return {
+          ...base,
+          installed: true,
+          active: false,
           message: `已写入 LaunchAgent，但 launchctl load 返回提示：${loaded.stderr || '请重新登录生效'}`,
         }
       }
     }
     return {
-      platform: paths.platform,
-      supported: true,
+      ...base,
       installed: true,
       active: !skipOs,
-      method: 'macos-launchd',
-      configPath: paths.macosPlist,
-      command,
       message: '已启用 macOS 开机自启与后台同步守护进程。',
     }
   }
 
   if (paths.platform === 'win32') {
     const vbs = buildWindowsVbsLauncher(paths)
-    if (options.dryRun) {
-      return {
-        platform: paths.platform,
-        supported: true,
-        installed: false,
-        method: 'windows-task',
-        taskName: WINDOWS_TASK_NAME,
-        launcherPath: paths.winLauncher,
-        command,
-        dryRun: true,
-      }
+    const base: AutostartStatus = {
+      platform: paths.platform,
+      supported: true,
+      installed: false,
+      method: 'windows-task',
+      taskName: WINDOWS_TASK_NAME,
+      launcherPath: paths.winLauncher,
+      command,
+      ...(paths.warnings ? { warnings: paths.warnings } : {}),
     }
+    if (options.dryRun) return { ...base, dryRun: true }
     await mkdir(join(paths.home, '.agentweave'), { recursive: true })
-    await writeFile(paths.winLauncher, vbs, 'utf8')
+    await writeFile(paths.winLauncher, Buffer.from(`\uFEFF${vbs}`, 'utf16le'))
     if (!skipOs) {
-      await stopDaemonGracefully(options.repositoryRoot)
+      const stopResult = await stopDaemonGracefully(options.repositoryRoot)
       const tr = `wscript.exe "${paths.winLauncher}"`
       const created = await execTool('schtasks', [
         '/Create',
@@ -228,37 +265,53 @@ export async function enableAutostart(
           `注册 Windows 计划任务失败：${created.stderr || created.stdout || '权限不足或系统不支持'}`,
         )
       }
+      if (stopResult.wasRunning && !stopResult.stopped) {
+        return {
+          ...base,
+          installed: true,
+          active: false,
+          message:
+            '已更新 Windows 计划任务，但旧的后台同步守护进程未能在超时内退出；请手动结束旧进程后重新运行 agentweave remote autostart enable。',
+        }
+      }
       await execTool('schtasks', ['/Run', '/TN', WINDOWS_TASK_NAME])
     }
     return {
-      platform: paths.platform,
-      supported: true,
+      ...base,
       installed: true,
       active: !skipOs,
-      method: 'windows-task',
-      taskName: WINDOWS_TASK_NAME,
-      launcherPath: paths.winLauncher,
-      command,
       message: '已启用 Windows 计划任务开机无窗自启与后台同步守护进程。',
     }
   }
 
   if (paths.platform === 'linux') {
     const unit = buildLinuxSystemdUnit(paths)
-    if (options.dryRun) {
-      return {
-        platform: paths.platform,
-        supported: true,
-        installed: false,
-        method: 'linux-systemd',
-        configPath: paths.linuxUnit,
-        command,
-        dryRun: true,
-      }
+    const base: AutostartStatus = {
+      platform: paths.platform,
+      supported: true,
+      installed: false,
+      method: 'linux-systemd',
+      configPath: paths.linuxUnit,
+      command,
+      envPath: paths.envPath,
+      ...(paths.warnings ? { warnings: paths.warnings } : {}),
     }
-    await mkdir(join(paths.home, '.config', 'systemd', 'user'), { recursive: true })
+    if (options.dryRun) return { ...base, dryRun: true }
+    await mkdir(join(paths.home, '.config', 'systemd', 'user'), {
+      recursive: true,
+    })
     await writeFile(paths.linuxUnit, unit, 'utf8')
     if (!skipOs) {
+      const stopResult = await stopDaemonGracefully(options.repositoryRoot)
+      if (stopResult.wasRunning && !stopResult.stopped) {
+        return {
+          ...base,
+          installed: true,
+          active: false,
+          message:
+            '已写入 systemd 用户单元，但旧的后台同步守护进程未能在超时内退出；请手动结束旧进程后重新运行 agentweave remote autostart enable。',
+        }
+      }
       await execTool('systemctl', ['--user', 'daemon-reload'])
       const enabled = await execTool('systemctl', [
         '--user',
@@ -267,29 +320,25 @@ export async function enableAutostart(
       ])
       const restarted =
         enabled.code === 0
-          ? await execTool('systemctl', ['--user', 'restart', LINUX_SERVICE_NAME])
+          ? await execTool('systemctl', [
+              '--user',
+              'restart',
+              LINUX_SERVICE_NAME,
+            ])
           : enabled
       if (restarted.code !== 0) {
         return {
-          platform: paths.platform,
-          supported: true,
+          ...base,
           installed: true,
           active: false,
-          method: 'linux-systemd',
-          configPath: paths.linuxUnit,
-          command,
           message: `已写入 systemd 用户单元，但 systemctl --user 启动失败：${restarted.stderr || '请检查用户会话'}`,
         }
       }
     }
     return {
-      platform: paths.platform,
-      supported: true,
+      ...base,
       installed: true,
       active: !skipOs,
-      method: 'linux-systemd',
-      configPath: paths.linuxUnit,
-      command,
       message: '已启用 Linux systemd 用户开机自启与后台同步守护进程。',
     }
   }
@@ -305,7 +354,8 @@ export async function disableAutostart(
 
   if (paths.platform === 'darwin') {
     if (!options.dryRun) {
-      if (!skipOs) await execTool('launchctl', ['unload', '-w', paths.macosPlist])
+      if (!skipOs)
+        await execTool('launchctl', ['unload', '-w', paths.macosPlist])
       await rm(paths.macosPlist, { force: true })
     }
     return {
@@ -316,7 +366,9 @@ export async function disableAutostart(
       method: 'macos-launchd',
       configPath: paths.macosPlist,
       dryRun: options.dryRun,
-      message: options.dryRun ? '将移除 macOS LaunchAgent 自启项。' : '已关闭 macOS 开机自启。',
+      message: options.dryRun
+        ? '将移除 macOS LaunchAgent 自启项。'
+        : '已关闭 macOS 开机自启。',
     }
   }
 
@@ -338,14 +390,21 @@ export async function disableAutostart(
       taskName: WINDOWS_TASK_NAME,
       launcherPath: paths.winLauncher,
       dryRun: options.dryRun,
-      message: options.dryRun ? '将删除 Windows 计划任务与无窗启动脚本。' : '已关闭 Windows 开机自启。',
+      message: options.dryRun
+        ? '将删除 Windows 计划任务与无窗启动脚本。'
+        : '已关闭 Windows 开机自启。',
     }
   }
 
   if (paths.platform === 'linux') {
     if (!options.dryRun) {
       if (!skipOs) {
-        await execTool('systemctl', ['--user', 'disable', '--now', LINUX_SERVICE_NAME])
+        await execTool('systemctl', [
+          '--user',
+          'disable',
+          '--now',
+          LINUX_SERVICE_NAME,
+        ])
         await execTool('systemctl', ['--user', 'daemon-reload'])
       }
       await rm(paths.linuxUnit, { force: true })
@@ -358,7 +417,9 @@ export async function disableAutostart(
       method: 'linux-systemd',
       configPath: paths.linuxUnit,
       dryRun: options.dryRun,
-      message: options.dryRun ? '将移除 Linux systemd 用户自启单元。' : '已关闭 Linux 开机自启。',
+      message: options.dryRun
+        ? '将移除 Linux systemd 用户自启单元。'
+        : '已关闭 Linux 开机自启。',
     }
   }
 

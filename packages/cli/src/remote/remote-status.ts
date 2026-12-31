@@ -1,70 +1,39 @@
 import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { loadExternalAdapters } from '../adapters/external/external.js'
 import { errorCode } from '../errors.js'
 import type { Settings } from '../service/helpers.js'
-import { disableAutostart, getAutostartStatus } from './autostart.js'
+import {
+  disableAutostart,
+  enableAutostart,
+  getAutostartStatus,
+} from './autostart.js'
+import { clampPollIntervalSec } from './autostart-templates.js'
 import {
   getAheadBehind,
   getCurrentBranch,
   getHeadCommit,
-  getMergeBase,
   getOriginUrl,
   hasStoreChanges,
   isGitRepo,
-  readCommitStoreTree,
 } from './git-client.js'
-import { diffRemovedResourceKeys } from './merge.js'
-import { compareStoreTrees } from './merge.js'
-import type { Notifier } from './notify.js'
-import type { DistributeCallback } from './remote-init.js'
 import {
   clearDaemonStopRequest,
-  readLocalStoreTree,
   readRemoteRuntimeState,
   requestDaemonStop,
   updateRemoteRuntimeState,
 } from './remote-state.js'
-import type { RemoteConfig, RemotePullResult, RemoteStatusResult } from './types.js'
+import type {
+  RemoteConfig,
+  RemoteConfigPatch,
+  RemoteConfigUpdateResult,
+  RemoteStatusResult,
+} from './types.js'
 
-export async function applyCommitDelta(params: {
-  repositoryRoot: string
-  config: RemoteConfig
-  prevCommit: string | undefined
-  newCommit: string | undefined
-  distributeAll: DistributeCallback
-  pruneResources: (resources: string[]) => Promise<number>
-  autoDistribute?: boolean
-  syncDeletes?: boolean
-  forceDistribute?: boolean
-}) {
-  let removedResources: string[] = []
-  let prunedCount: number | undefined
-  const changed = Boolean(params.newCommit && params.newCommit !== params.prevCommit)
-  const shouldSyncDeletes = params.syncDeletes ?? params.config.syncDeletes
-  if (
-    shouldSyncDeletes &&
-    params.prevCommit &&
-    params.newCommit &&
-    params.prevCommit !== params.newCommit
-  ) {
-    const externalAdapters = await loadExternalAdapters(params.repositoryRoot)
-    const [prevTree, nextTree] = await Promise.all([
-      readCommitStoreTree(params.repositoryRoot, params.prevCommit),
-      readCommitStoreTree(params.repositoryRoot, params.newCommit),
-    ])
-    removedResources = diffRemovedResourceKeys(prevTree, nextTree, externalAdapters)
-    if (removedResources.length > 0) {
-      prunedCount = await params.pruneResources(removedResources)
-    }
-  }
-  let distributed: RemotePullResult['distributed']
-  const shouldDistribute = params.autoDistribute ?? params.config.autoDistribute
-  if (shouldDistribute && (changed || params.forceDistribute)) {
-    distributed = await params.distributeAll()
-  }
-  return { changed, removedResources, prunedCount, distributed }
-}
+export {
+  applyCommitDelta,
+  notifyOnce,
+  recordConflictState,
+} from './remote-delta.js'
 
 export function isPidRunning(pid?: number): boolean {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return false
@@ -124,7 +93,10 @@ export async function isAgentWeaveDaemonPid(pid?: number): Promise<boolean> {
   if (!pid || !isPidRunning(pid)) return false
   const cmdline = await readProcessCommandLine(pid)
   if (!cmdline) return false
-  return /remote\s+watch/iu.test(cmdline) && /agentweave|cli\.(?:m?js|ts)/iu.test(cmdline)
+  return (
+    /remote\s+watch/iu.test(cmdline) &&
+    /agentweave|cli\.(?:m?js|ts)/iu.test(cmdline)
+  )
 }
 
 export async function stopDaemonGracefully(
@@ -181,76 +153,6 @@ export async function stopDaemonGracefully(
   return { wasRunning: true, stopped: false }
 }
 
-export async function notifyOnce(params: {
-  repositoryRoot: string
-  notifyKey: string
-  title: string
-  message: string
-  enabled: boolean
-  notifier: Notifier
-}): Promise<void> {
-  if (!params.enabled) return
-  const runtime = await readRemoteRuntimeState(params.repositoryRoot)
-  if (runtime.lastNotifiedKey === params.notifyKey) return
-  await params.notifier({ title: params.title, message: params.message })
-  await updateRemoteRuntimeState(params.repositoryRoot, (cur) => ({
-    ...cur,
-    lastNotifiedKey: params.notifyKey,
-  }))
-}
-
-export async function recordConflictState(params: {
-  repositoryRoot: string
-  config: RemoteConfig
-  remoteCommit: string
-  notifier: Notifier
-}) {
-  const externalAdapters = await loadExternalAdapters(params.repositoryRoot)
-  const localTree = await readLocalStoreTree(params.repositoryRoot)
-  const remoteTree = await readCommitStoreTree(
-    params.repositoryRoot,
-    params.remoteCommit,
-  )
-  const mergeBase = await getMergeBase(
-    params.repositoryRoot,
-    'HEAD',
-    params.remoteCommit,
-  )
-  const baseTree = mergeBase
-    ? await readCommitStoreTree(params.repositoryRoot, mergeBase).catch(() => undefined)
-    : undefined
-  const { conflicts } = compareStoreTrees(
-    localTree,
-    remoteTree,
-    externalAdapters,
-    baseTree,
-  )
-  const now = new Date().toISOString()
-  const names = conflicts
-    .map((c) => c.key)
-    .slice(0, 3)
-    .join('、')
-  const message = conflicts.length
-    ? `同步冲突（${conflicts.length} 项：${names}${conflicts.length > 3 ? ' 等' : ''}），请运行 agentweave remote resolve 处理。`
-    : '同步发生 Git 合并冲突，请运行 agentweave remote resolve 处理。'
-  await updateRemoteRuntimeState(params.repositoryRoot, (cur) => ({
-    ...cur,
-    state: 'conflict',
-    lastCheckedAt: now,
-    lastError: message,
-    conflicts,
-  }))
-  await notifyOnce({
-    repositoryRoot: params.repositoryRoot,
-    notifyKey: `conflict:${params.remoteCommit}`,
-    title: 'AgentWeave 同步冲突',
-    message,
-    enabled: params.config.notify,
-    notifier: params.notifier,
-  })
-  return { conflicts, message }
-}
-
 export async function readRemoteStatus(params: {
   home: string
   repositoryRoot: string
@@ -301,6 +203,71 @@ export async function readRemoteStatus(params: {
   }
 }
 
+export async function updateRemoteConfig(params: {
+  home: string
+  repositoryRoot: string
+  readSettings: () => Promise<Settings>
+  saveSettings: (settings: Settings) => Promise<void>
+  patch: RemoteConfigPatch
+}): Promise<RemoteConfigUpdateResult> {
+  const settings = await params.readSettings()
+  const current = settings.remote
+  if (!current?.enabled) {
+    throw new Error(
+      '当前未启用远程 Git 同步，请先运行 agentweave remote init <仓库地址> --apply。',
+    )
+  }
+  const next: RemoteConfig = {
+    ...current,
+    ...(params.patch.pollIntervalSec !== undefined
+      ? { pollIntervalSec: clampPollIntervalSec(params.patch.pollIntervalSec) }
+      : {}),
+    ...(params.patch.autoPush !== undefined
+      ? { autoPush: params.patch.autoPush }
+      : {}),
+    ...(params.patch.autoDistribute !== undefined
+      ? { autoDistribute: params.patch.autoDistribute }
+      : {}),
+    ...(params.patch.syncDeletes !== undefined
+      ? { syncDeletes: params.patch.syncDeletes }
+      : {}),
+    ...(params.patch.notify !== undefined
+      ? { notify: params.patch.notify }
+      : {}),
+  }
+  const changed =
+    next.pollIntervalSec !== current.pollIntervalSec ||
+    next.autoPush !== current.autoPush ||
+    next.autoDistribute !== current.autoDistribute ||
+    next.syncDeletes !== current.syncDeletes ||
+    next.notify !== current.notify
+  if (changed) {
+    await params.saveSettings({ ...settings, remote: next })
+  }
+  return {
+    config: next,
+    changed,
+    message: changed ? '已更新远程同步配置。' : '远程同步配置无变化。',
+  }
+}
+
+export async function refreshAutostartIfNeeded(params: {
+  home: string
+  repositoryRoot: string
+  pollIntervalSec: number
+}) {
+  const status = await getAutostartStatus({
+    home: params.home,
+    repositoryRoot: params.repositoryRoot,
+  })
+  if (!status.installed) return undefined
+  return enableAutostart({
+    home: params.home,
+    repositoryRoot: params.repositoryRoot,
+    pollIntervalSec: params.pollIntervalSec,
+  })
+}
+
 export async function disconnectRemote(params: {
   home: string
   repositoryRoot: string
@@ -315,10 +282,13 @@ export async function disconnectRemote(params: {
   })
   const { remote: _removed, ...rest } = settings
   await params.saveSettings(rest)
-  await updateRemoteRuntimeState(params.repositoryRoot, () => ({ state: 'idle' }))
+  await updateRemoteRuntimeState(params.repositoryRoot, () => ({
+    state: 'idle',
+  }))
   return {
     disconnected: true,
     autostart,
-    message: '已解除远程 Git 同步绑定并关闭开机自启（本地 store/ 内容完整保留）。',
+    message:
+      '已解除远程 Git 同步绑定并关闭开机自启（本地 store/ 内容完整保留）。',
   }
 }

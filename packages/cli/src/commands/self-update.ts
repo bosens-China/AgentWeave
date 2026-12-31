@@ -44,7 +44,11 @@ async function runSelfUpdateCommand(
   })
   env.stopProgress?.()
 
-  if (preview.upToDate || dryRun || (!values.apply && (!interactive || values.json))) {
+  if (
+    preview.upToDate ||
+    dryRun ||
+    (!values.apply && (!interactive || values.json))
+  ) {
     if (values.json) return ctx.print(preview)
     ctx.print(preview.message)
     if (preview.commandDisplay && !preview.upToDate) {
@@ -54,15 +58,23 @@ async function runSelfUpdateCommand(
   }
 
   if (!preview.installMethod.supported) {
-    throw new Error(preview.installMethod.hint ?? '当前安装方式不支持自动原地升级。')
+    throw new Error(
+      preview.installMethod.hint ?? '当前安装方式不支持自动原地升级。',
+    )
   }
 
   if (!values.yes) {
     if (!values.json) {
-      ctx.print(`发现新版本  v${preview.currentVersion} → v${preview.latestVersion}`)
-      ctx.print(`安装方式  ${preview.installMethod.kind}（${preview.commandDisplay}）`)
+      ctx.print(
+        `发现新版本  v${preview.currentVersion} → v${preview.latestVersion}`,
+      )
+      ctx.print(
+        `安装方式  ${preview.installMethod.kind}（${preview.commandDisplay}）`,
+      )
       if (preview.daemon?.wasRunning) {
-        ctx.print('提示  升级前将平滑停止后台同步守护进程，升级后自动按原配置拉起。')
+        ctx.print(
+          '提示  升级前将平滑停止后台同步守护进程，升级后自动按原配置拉起。',
+        )
       }
     }
     const confirmed = await ctx.confirm(
@@ -87,5 +99,10 @@ async function runSelfUpdateCommand(
     ctx.print(`提示  ${result.daemon.error}；${result.daemon.hint ?? ''}`)
   } else if (result.daemon?.hint) {
     ctx.print(`提示  ${result.daemon.hint}`)
+  }
+  if (result.updated) {
+    ctx.print(
+      '提示  如需同步更新官方 Skills，可运行 agentweave github sync 或 npx @agentweave/install bosens-China/AgentWeave --all。',
+    )
   }
 }

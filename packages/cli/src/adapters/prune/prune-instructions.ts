@@ -40,12 +40,13 @@ export async function planPruneTargetInstructions({
         b.status === 'orphaned' ||
         prunedPluginIds.has(b.pluginName.toLowerCase()),
     )
-    const matchedBlocks = orphanBlocks.filter((b) =>
-      matchesFilter(
-        'instructions',
-        `instructions:${b.blockId}`,
-        `instructions:plugin:${b.pluginName}`,
-      ),
+    const matchedBlocks = orphanBlocks.filter(
+      (b) =>
+        matchesFilter(
+          'instructions',
+          `instructions:${b.blockId}`,
+          `instructions:plugin:${b.pluginName}`,
+        ) || matchesFilter('plugin', `plugin:${b.pluginName}`),
     )
     const prunePersonal =
       !instructionsAllowed &&

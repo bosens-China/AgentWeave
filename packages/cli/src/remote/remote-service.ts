@@ -9,11 +9,15 @@ import {
   hasStoreChanges,
   lsRemoteBranchCommit,
   pointBranchToCommit,
-  pushBranch,
   readCommitStoreTree,
   rebaseOnto,
 } from './git-client.js'
 import { sendNativeNotification, type Notifier } from './notify.js'
+import {
+  applyCommitDelta,
+  notifyOnce,
+  recordConflictState,
+} from './remote-delta.js'
 import {
   runRemoteInit,
   runRemoteResolve,
@@ -22,6 +26,7 @@ import {
   type RemoteResolveOptions,
   type ScanLocalExistingCallback,
 } from './remote-init.js'
+import { runRemotePush } from './remote-push.js'
 import {
   readLocalStoreTree,
   readRemoteRuntimeState,
@@ -29,21 +34,24 @@ import {
   updateRemoteRuntimeState,
 } from './remote-state.js'
 import {
-  applyCommitDelta,
   disconnectRemote,
-  notifyOnce,
   readRemoteStatus,
-  recordConflictState,
+  refreshAutostartIfNeeded,
+  updateRemoteConfig,
 } from './remote-status.js'
 import { scanTreeForSecrets } from './secrets.js'
 import type {
   RemoteConfig,
+  RemoteConfigPatch,
   RemotePullResult,
   RemotePushResult,
   RemoteSyncResult,
 } from './types.js'
 
-export type PruneResourcesCallback = (resources: string[]) => Promise<number>
+export type PruneResourcesCallback = (
+  resources: string[],
+  targetIds?: string[],
+) => Promise<number>
 
 export type RemoteServiceDeps = {
   home: string
@@ -53,6 +61,10 @@ export type RemoteServiceDeps = {
   mutate: <T>(fn: () => Promise<T>) => Promise<T>
   distributeAll: DistributeCallback
   pruneResources: PruneResourcesCallback
+  listDetectedTargetContext?: () => Promise<{
+    targetIds: string[]
+    sharedConsumerIds: string[]
+  }>
   scanLocalExisting?: ScanLocalExistingCallback
   notifier?: Notifier
 }
@@ -82,7 +94,11 @@ export function createRemoteService(deps: RemoteServiceDeps) {
     config: RemoteConfig,
     prevCommit: string | undefined,
     newCommit: string | undefined,
-    options: { autoDistribute?: boolean; syncDeletes?: boolean; forceDistribute?: boolean } = {},
+    options: {
+      autoDistribute?: boolean
+      syncDeletes?: boolean
+      forceDistribute?: boolean
+    } = {},
   ) =>
     applyCommitDelta({
       repositoryRoot: deps.repositoryRoot,
@@ -91,15 +107,19 @@ export function createRemoteService(deps: RemoteServiceDeps) {
       newCommit,
       distributeAll: deps.distributeAll,
       pruneResources: deps.pruneResources,
+      listDetectedTargetContext: deps.listDetectedTargetContext,
+      notifier: notify,
       ...options,
     })
 
-  async function pullInternal(options: {
-    autoDistribute?: boolean
-    syncDeletes?: boolean
-    forceFetch?: boolean
-    allowSecrets?: boolean
-  } = {}): Promise<RemotePullResult> {
+  async function pullInternal(
+    options: {
+      autoDistribute?: boolean
+      syncDeletes?: boolean
+      forceFetch?: boolean
+      allowSecrets?: boolean
+    } = {},
+  ): Promise<RemotePullResult> {
     const config = await requireConfig()
     const now = new Date().toISOString()
     const runtime = await readRemoteRuntimeState(deps.repositoryRoot)
@@ -147,23 +167,42 @@ export function createRemoteService(deps: RemoteServiceDeps) {
     if (dirty) {
       const allowSecrets = options.allowSecrets ?? config.allowSecrets ?? false
       if (!allowSecrets) {
-        const findings = scanTreeForSecrets(await readLocalStoreTree(deps.repositoryRoot))
+        const findings = scanTreeForSecrets(
+          await readLocalStoreTree(deps.repositoryRoot),
+        )
         if (findings.length > 0) {
+          const message = `拉取前检测到本地存在 ${findings.length} 处疑似明文密钥，已中止暂存提交（请改用 \${ENV_VAR} 或传 --allow-secrets）。`
+          await updateRemoteRuntimeState(deps.repositoryRoot, (cur) => ({
+            ...cur,
+            state: 'error',
+            lastCheckedAt: now,
+            lastError: message,
+          }))
           return {
             status: 'error',
             previousCommit: prevCommit,
             commit: head,
             changed: false,
             removedResources: [],
-            message: `拉取前检测到本地存在 ${findings.length} 处疑似明文密钥，已中止暂存提交（请改用 \${ENV_VAR} 或传 --allow-secrets）。`,
+            secretWarnings: findings,
+            message,
           }
         }
       }
-      await commitStore(deps.repositoryRoot, `sync(store): local changes from ${config.deviceId}`)
+      await commitStore(
+        deps.repositoryRoot,
+        `sync(store): local changes from ${config.deviceId}`,
+      )
     }
     const fetched = await fetchBranch(deps.repositoryRoot, config.branch)
     if (!fetched) {
-      return { status: 'up-to-date', previousCommit: prevCommit, commit: head, changed: false, removedResources: [] }
+      return {
+        status: 'up-to-date',
+        previousCommit: prevCommit,
+        commit: head,
+        changed: false,
+        removedResources: [],
+      }
     }
 
     const currentHead = await getHeadCommit(deps.repositoryRoot)
@@ -191,7 +230,7 @@ export function createRemoteService(deps: RemoteServiceDeps) {
     }
 
     const newCommit = await getHeadCommit(deps.repositoryRoot)
-    const { changed, removedResources, prunedCount, distributed } =
+    const { changed, removedResources, prunedCount, distributed, warnings } =
       await runDelta(config, prevCommit, newCommit, {
         autoDistribute: options.autoDistribute,
         syncDeletes: options.syncDeletes,
@@ -218,103 +257,33 @@ export function createRemoteService(deps: RemoteServiceDeps) {
       removedResources,
       prunedCount,
       distributed,
+      ...(warnings?.length ? { warnings } : {}),
     }
   }
 
-  async function pushInternal(options: {
-    allowSecrets?: boolean
-    message?: string
-  } = {}): Promise<RemotePushResult> {
+  async function pushInternal(
+    options: {
+      allowSecrets?: boolean
+      message?: string
+    } = {},
+  ): Promise<RemotePushResult> {
     const config = await requireConfig()
-    const allowSecrets = options.allowSecrets ?? config.allowSecrets ?? false
-    if (!allowSecrets) {
-      const localTree = await readLocalStoreTree(deps.repositoryRoot)
-      const findings = scanTreeForSecrets(localTree)
-      if (findings.length > 0) {
-        const message = `推送前检测到 ${findings.length} 处疑似明文密钥，已中止推送（请改用 \${ENV_VAR} 或传 --allow-secrets）。`
-        await notifyOnce({
-          repositoryRoot: deps.repositoryRoot,
-          notifyKey: `secrets:${findings.map((f) => `${f.path}:${f.location}`).join('|')}`,
-          title: 'AgentWeave 推送已拦截',
-          message,
-          enabled: config.notify,
-          notifier: notify,
-        })
-        return {
-          status: 'blocked-secrets',
-          secretWarnings: findings,
-          message,
-        }
-      }
-    }
-
-    const prevSynced = (await readRemoteRuntimeState(deps.repositoryRoot)).lastSyncedCommit
-    const { committed, commit } = await commitStore(
-      deps.repositoryRoot,
-      options.message ?? `sync(store): update from ${config.deviceId}`,
-    )
-    const head = commit ?? (await getHeadCommit(deps.repositoryRoot))
-    if (!head) {
-      return { status: 'up-to-date', message: '中央仓库暂无可提交内容。' }
-    }
-
-    const remoteCommit = await lsRemoteBranchCommit(
-      deps.repositoryRoot,
-      config.url,
-      config.branch,
-    )
-    if (!committed && remoteCommit === head) {
-      return { status: 'up-to-date', commit: head }
-    }
-
-    let pushRes = await pushBranch(deps.repositoryRoot, config.branch)
-    let rebasedRemote = false
-    if (!pushRes.ok) {
-      const nonFastForward = /non-fast-forward|fetch first|rejected/iu.test(
-        pushRes.stderr,
-      )
-      if (nonFastForward) {
-        const fetched = await fetchBranch(deps.repositoryRoot, config.branch)
-        if (fetched) {
-          const rebased = await rebaseOnto(deps.repositoryRoot, fetched)
-          if (!rebased.ok) {
-            const { conflicts, message } = await recordConflict(config, fetched)
-            return { status: 'conflict', conflicts, message }
-          }
-          rebasedRemote = true
-          pushRes = await pushBranch(deps.repositoryRoot, config.branch)
-        }
-      }
-    }
-    if (!pushRes.ok) {
-      throw new Error(`推送到远程仓库失败：${pushRes.stderr || '请检查网络与权限'}`)
-    }
-
-    const finalCommit = await getHeadCommit(deps.repositoryRoot)
-    if (rebasedRemote) {
-      await runDelta(config, prevSynced ?? head, finalCommit)
-    }
-
-    const now = new Date().toISOString()
-    await updateRemoteRuntimeState(deps.repositoryRoot, (cur) => ({
-      ...cur,
-      state: 'idle',
-      lastSyncedCommit: finalCommit,
-      lastCheckedAt: now,
-      lastPushAt: now,
-      ...(rebasedRemote ? { lastSyncedAt: now } : {}),
-      conflicts: undefined,
-      lastError: undefined,
-      lastNotifiedKey: undefined,
-    }))
-
-    return { status: 'pushed', commit: finalCommit }
+    return runRemotePush({
+      repositoryRoot: deps.repositoryRoot,
+      config,
+      notifier: notify,
+      recordConflict,
+      runDelta,
+      ...options,
+    })
   }
+
+  const initDeps = { ...deps, notifier: notify }
 
   return {
     init: async (options: RemoteInitOptions) => {
-      if (!options.apply) return runRemoteInit(deps, options)
-      const result = await deps.mutate(() => runRemoteInit(deps, options))
+      if (!options.apply) return runRemoteInit(initDeps, options)
+      const result = await deps.mutate(() => runRemoteInit(initDeps, options))
       // Enable autostart AFTER .operation.lock is released so startup tick never hits ELOCKED.
       if (options.autostart) {
         const settings = await deps.readSettings()
@@ -328,10 +297,13 @@ export function createRemoteService(deps: RemoteServiceDeps) {
     },
     resolve: (options: RemoteResolveOptions) =>
       options.apply
-        ? deps.mutate(() => runRemoteResolve(deps, options))
-        : runRemoteResolve(deps, options),
-    pull: (options?: { autoDistribute?: boolean; syncDeletes?: boolean }) =>
-      deps.mutate(() => pullInternal(options)),
+        ? deps.mutate(() => runRemoteResolve(initDeps, options))
+        : runRemoteResolve(initDeps, options),
+    pull: (options?: {
+      autoDistribute?: boolean
+      syncDeletes?: boolean
+      allowSecrets?: boolean
+    }) => deps.mutate(() => pullInternal(options)),
     push: (options?: { allowSecrets?: boolean; message?: string }) =>
       deps.mutate(() => pushInternal(options)),
     sync: (options?: {
@@ -341,23 +313,84 @@ export function createRemoteService(deps: RemoteServiceDeps) {
     }): Promise<RemoteSyncResult> =>
       deps.mutate(async () => {
         const pulled = await pullInternal(options)
-        if (pulled.status === 'conflict') return { status: 'conflict', pulled, message: pulled.message }
-        const pushed = await pushInternal({ allowSecrets: options?.allowSecrets })
-        if (pushed.status === 'blocked-secrets' || pushed.status === 'conflict') {
-          return { status: pushed.status, pulled, pushed, message: pushed.message }
+        if (pulled.status === 'conflict' || pulled.status === 'error') {
+          return { status: pulled.status, pulled, message: pulled.message }
+        }
+        const pushed = await pushInternal({
+          allowSecrets: options?.allowSecrets,
+        })
+        if (
+          pushed.status === 'blocked-secrets' ||
+          pushed.status === 'conflict'
+        ) {
+          return {
+            status: pushed.status,
+            pulled,
+            pushed,
+            message: pushed.message,
+          }
         }
         return {
-          status: pulled.changed || pushed.status === 'pushed' ? 'synced' : 'up-to-date',
+          status:
+            pulled.changed || pushed.status === 'pushed'
+              ? 'synced'
+              : 'up-to-date',
           pulled,
           pushed,
         }
       }),
-    async triggerAutoPush(reason: string): Promise<RemotePushResult | undefined> {
+    updateConfig: async (
+      patch: RemoteConfigPatch,
+      options: { refreshAutostart?: boolean } = {},
+    ) => {
+      const res = await deps.mutate(() =>
+        updateRemoteConfig({
+          home: deps.home,
+          repositoryRoot: deps.repositoryRoot,
+          readSettings: deps.readSettings,
+          saveSettings: deps.saveSettings,
+          patch,
+        }),
+      )
+      if (
+        options.refreshAutostart !== false &&
+        patch.pollIntervalSec !== undefined &&
+        res.changed
+      ) {
+        res.autostart = await refreshAutostartIfNeeded({
+          home: deps.home,
+          repositoryRoot: deps.repositoryRoot,
+          pollIntervalSec: res.config.pollIntervalSec,
+        })
+      }
+      return res
+    },
+    notifyFailure: async (
+      notifyKey: string,
+      title: string,
+      message: string,
+    ) => {
       const settings = await deps.readSettings()
-      if (!settings.remote?.enabled || !settings.remote.autoPush) return undefined
+      await notifyOnce({
+        repositoryRoot: deps.repositoryRoot,
+        notifyKey,
+        title,
+        message,
+        enabled: settings.remote?.notify ?? true,
+        notifier: notify,
+      })
+    },
+    async triggerAutoPush(
+      reason: string,
+    ): Promise<RemotePushResult | undefined> {
+      const settings = await deps.readSettings()
+      if (!settings.remote?.enabled || !settings.remote.autoPush)
+        return undefined
       try {
         return await deps.mutate(() =>
-          pushInternal({ message: `sync(store): ${reason} (${settings.remote!.deviceId})` }),
+          pushInternal({
+            message: `sync(store): ${reason} (${settings.remote!.deviceId})`,
+          }),
         )
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
@@ -368,7 +401,10 @@ export function createRemoteService(deps: RemoteServiceDeps) {
             lastError: `自动推送失败：${message}`,
           }))
         }
-        return { status: 'skipped', message: `自动推送失败（下次同步将重试）：${message}` }
+        return {
+          status: 'skipped',
+          message: `自动推送失败（下次同步将重试）：${message}`,
+        }
       }
     },
     status: () =>

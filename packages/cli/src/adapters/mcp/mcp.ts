@@ -16,6 +16,7 @@ import {
 } from '../files.js'
 
 import { syncHash } from '../sync/ledger/sync-baseline.js'
+import { detectCrossOsMcpPath } from './mcp-compat.js'
 import { decodeServer, encodeServer } from './mcp-format.js'
 
 export async function readMcp(target: NativeTarget, location = target.mcp) {
@@ -116,6 +117,12 @@ export function planMcp(
   const skipped: Record<string, string> = {}
   const patches = new Map<string, Record<string, unknown> | undefined>()
   for (const resource of desired.values()) {
+    const crossOsIssue = detectCrossOsMcpPath(resource)
+    if (crossOsIssue) {
+      warnings.push(crossOsIssue.reason)
+      skipped[keyOf(resource)] = crossOsIssue.reason
+      continue
+    }
     const previous = Object.hasOwn(section, resource.id)
       ? section[resource.id]
       : undefined

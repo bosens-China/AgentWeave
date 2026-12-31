@@ -64,7 +64,7 @@ export function createCliProgressRenderer(
   }
 
   const isDumb = process.env.TERM === 'dumb'
-  const isTTY = !isDumb && (options.isTTY ?? Boolean(process.stderr.isTTY))
+  const isTTY = options.isTTY ?? (!isDumb && Boolean(process.stderr.isTTY))
   const writeStderr =
     options.writeStderr ?? ((chunk: string) => void process.stderr.write(chunk))
   const intervalMs = options.intervalMs ?? SPINNER_INTERVAL_MS
