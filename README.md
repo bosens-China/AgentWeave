@@ -100,6 +100,7 @@ agentweave rules inspect --json                   # 全景盘点各平台常驻�
 agentweave rules sync                             # 预览全局规则区块同步（保留文件其余内容）
 agentweave github add bosens-China/AgentWeave     # 从 GitHub 导入插件至中央仓库
 agentweave remote init git@github.com:you/cfg.git # 可选：预览或绑定自有 Git 仓库做跨设备同步（交互终端支持无参引导）
+agentweave remote config --interval 120           # 可选：持久化调整轮询间隔、自动推送或通知开关
 agentweave remote autostart enable                # 可选：开启系统原生开机自启与后台轮询守护
 agentweave self-update                            # 检查并通过当前包管理器升级 @agentweave/cli
 ```
