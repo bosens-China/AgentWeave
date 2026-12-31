@@ -3,7 +3,9 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
+  symlink,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -22,6 +24,7 @@ import {
   buildWatchArgs,
   buildWindowsVbsLauncher,
   detectVolatileNodeHint,
+  resolveAutostartPaths,
 } from '../remote/autostart-templates.js'
 import {
   createDaemonBackoff,
@@ -125,16 +128,14 @@ async function exists(path: string) {
 
 afterEach(async () => {
   await Promise.all(
-    tempDirs
-      .splice(0)
-      .map((dir) =>
-        rm(dir, {
-          recursive: true,
-          force: true,
-          maxRetries: 5,
-          retryDelay: 100,
-        }),
-      ),
+    tempDirs.splice(0).map((dir) =>
+      rm(dir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      }),
+    ),
   )
 })
 
@@ -1037,5 +1038,66 @@ describe('remote sync hardening', () => {
     // Trailing backslash before closing quote must be doubled for Win32 CommandLineToArgvW
     expect(vbs).toContain('""C:\\Users\\Alice\\Dir\\\\""')
     expect(vbs).not.toMatch(/AW\r?\n"/u)
+  })
+
+  test('resolveAutostartPaths resolves fnm_multishells symlinks to persistent bin/cli paths and separates launchd log', async () => {
+    if (process.platform === 'win32') return
+    const sandbox = await makeTempDir('agentweave-fnm-symlink-')
+    const persistentInstall = join(
+      sandbox,
+      'fnm',
+      'node-versions',
+      'v24.0.0',
+      'installation',
+    )
+    const persistentBin = join(persistentInstall, 'bin')
+    const persistentCli = join(
+      persistentInstall,
+      'lib',
+      'node_modules',
+      '@agentweave',
+      'cli',
+      'dist',
+      'cli.mjs',
+    )
+    await mkdir(persistentBin, { recursive: true })
+    await mkdir(
+      join(
+        persistentInstall,
+        'lib',
+        'node_modules',
+        '@agentweave',
+        'cli',
+        'dist',
+      ),
+      {
+        recursive: true,
+      },
+    )
+    await writeFile(join(persistentBin, 'node'), '#!/bin/sh\n', 'utf8')
+    await writeFile(persistentCli, '// cli\n', 'utf8')
+    await symlink(persistentCli, join(persistentBin, 'agentweave'))
+
+    const multishellDir = join(sandbox, 'fnm_multishells', '4691_1798594994178')
+    await mkdir(join(sandbox, 'fnm_multishells'), { recursive: true })
+    await symlink(persistentInstall, multishellDir)
+
+    const resolvedPaths = resolveAutostartPaths({
+      home: sandbox,
+      repositoryRoot: join(sandbox, 'AgentWeave'),
+      platform: 'darwin',
+      nodePath: join(multishellDir, 'bin', 'node'),
+      cliPath: join(multishellDir, 'bin', 'agentweave'),
+      envPath: `${join(multishellDir, 'bin')}:/opt/homebrew/bin`,
+    })
+
+    const realPersistentCli = await realpath(persistentCli)
+    const realPersistentBin = await realpath(persistentBin)
+    expect(resolvedPaths.cliPath).toBe(realPersistentCli)
+    expect(resolvedPaths.cliPath).not.toContain('fnm_multishells')
+    expect(resolvedPaths.nodePath).toBe(join(realPersistentBin, 'node'))
+    expect(resolvedPaths.envPath).not.toContain('fnm_multishells')
+    expect(resolvedPaths.envPath).toContain(realPersistentBin)
+    expect(resolvedPaths.logPath.endsWith('remote-launchd.log')).toBe(true)
   })
 })

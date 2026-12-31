@@ -1,10 +1,23 @@
-import { join, resolve } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 
 export const WINDOWS_TASK_NAME = 'AgentWeaveRemoteSync'
 export const MACOS_LABEL = 'dev.agentweave.remote-sync'
 export const LINUX_SERVICE_NAME = 'agentweave-remote-sync.service'
 export const MIN_POLL_INTERVAL_SEC = 15
 export const MAX_POLL_INTERVAL_SEC = 86_400
+
+const FNM_MULTISHELL_RE = /fnm_multishells(?:\/|$)/iu
+
+export function resolveStableExecutablePath(rawPath: string): string {
+  const resolved = resolve(rawPath)
+  try {
+    return realpathSync(resolved)
+  } catch {
+    return resolved
+  }
+}
 
 function stripIllegalXmlChars(value: string): string {
   let out = ''
@@ -71,6 +84,7 @@ export function buildAutostartPath(params: {
   currentPath?: string
   home: string
   platform: NodeJS.Platform
+  nodeBinDir?: string
   onWarning?: (warning: string) => void
 }): string {
   const sep = params.platform === 'win32' ? ';' : ':'
@@ -100,29 +114,104 @@ export function buildAutostartPath(params: {
         : []
   const rawEntries = [
     ...(params.currentPath ? params.currentPath.split(sep) : []),
+    ...(params.nodeBinDir ? [params.nodeBinDir] : []),
     ...fallbacks,
   ]
   const seen = new Set<string>()
   const result: string[] = []
   let warnedFnmMultishell = false
   for (const entry of rawEntries) {
-    const trimmed = entry.trim()
-    if (!trimmed) continue
-    if (/fnm_multishells(?:\/|$)/iu.test(trimmed.replaceAll('\\', '/'))) {
+    let candidate = entry.trim()
+    if (!candidate) continue
+    if (FNM_MULTISHELL_RE.test(candidate.replaceAll('\\', '/'))) {
+      let resolvedPersistent: string | undefined
+      try {
+        const real = realpathSync(candidate)
+        if (!FNM_MULTISHELL_RE.test(real.replaceAll('\\', '/'))) {
+          resolvedPersistent = real
+        }
+      } catch {
+        // Ephemeral session path cannot be resolved; drop it.
+      }
       if (!warnedFnmMultishell) {
         warnedFnmMultishell = true
         params.onWarning?.(
-          '已自动从自启 PATH 中跳过临时 fnm_multishells 会话目录；请确保所选 Node 路径为持久路径，或在切换 Node 版本后重新运行 agentweave remote autostart enable。',
+          resolvedPersistent
+            ? `已将临时 fnm_multishells 会话目录解析为持久路径（${resolvedPersistent}）；切换 Node 版本后请重新运行 agentweave remote autostart enable。`
+            : '已自动从自启 PATH 中跳过临时 fnm_multishells 会话目录；请确保所选 Node 路径为持久路径，或在切换 Node 版本后重新运行 agentweave remote autostart enable。',
         )
       }
-      continue
+      if (!resolvedPersistent) continue
+      candidate = resolvedPersistent
     }
-    const key = params.platform === 'win32' ? trimmed.toLowerCase() : trimmed
+    const key =
+      params.platform === 'win32' ? candidate.toLowerCase() : candidate
     if (seen.has(key)) continue
     seen.add(key)
-    result.push(trimmed)
+    result.push(candidate)
   }
   return result.join(sep)
+}
+
+export function resolveAutostartPaths(options: {
+  home?: string
+  repositoryRoot: string
+  pollIntervalSec?: number
+  nodePath?: string
+  cliPath?: string
+  platform?: NodeJS.Platform
+  envPath?: string
+  agentweaveHome?: string
+}) {
+  const home = options.home ?? homedir()
+  const platform = options.platform ?? process.platform
+  const rawNodePath = options.nodePath ?? process.execPath
+  const nodePath = resolveStableExecutablePath(rawNodePath)
+  const rawCliPath = options.cliPath ?? process.argv[1] ?? ''
+  const cliPath = rawCliPath ? resolveStableExecutablePath(rawCliPath) : ''
+  const watchArgs = buildWatchArgs(
+    options.repositoryRoot,
+    options.pollIntervalSec ?? 60,
+  )
+  const warnings: string[] = []
+  const nodeBinDir = dirname(nodePath)
+  const envPath =
+    platform === 'darwin' || platform === 'linux'
+      ? buildAutostartPath({
+          currentPath: options.envPath ?? process.env.PATH,
+          home,
+          platform,
+          nodeBinDir,
+          onWarning: (warning) => warnings.push(warning),
+        })
+      : undefined
+  const agentweaveHome = options.agentweaveHome ?? process.env.AGENTWEAVE_HOME
+  const volatileNodeHint = detectVolatileNodeHint(nodePath)
+  if (volatileNodeHint) warnings.push(volatileNodeHint)
+  // Separate launchd stdout/stderr log from daemon's own remote.log to avoid duplicate lines and truncate races.
+  const logPath = join(options.repositoryRoot, 'remote-launchd.log')
+  const macosPlist = join(
+    home,
+    'Library',
+    'LaunchAgents',
+    `${MACOS_LABEL}.plist`,
+  )
+  const linuxUnit = join(home, '.config', 'systemd', 'user', LINUX_SERVICE_NAME)
+  const winLauncher = join(home, '.agentweave', 'remote-daemon.vbs')
+  return {
+    home,
+    platform,
+    nodePath,
+    cliPath,
+    watchArgs,
+    envPath,
+    agentweaveHome,
+    warnings: warnings.length > 0 ? warnings : undefined,
+    logPath,
+    macosPlist,
+    linuxUnit,
+    winLauncher,
+  }
 }
 
 export function detectVolatileNodeHint(nodePath: string): string | undefined {

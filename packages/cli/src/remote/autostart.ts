@@ -1,17 +1,13 @@
 import { spawn } from 'node:child_process'
 import { lstat, mkdir, rm, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { optional } from '../adapters/files.js'
 import {
-  buildAutostartPath,
   buildLinuxSystemdUnit,
   buildMacosLaunchdPlist,
-  buildWatchArgs,
   buildWindowsVbsLauncher,
-  detectVolatileNodeHint,
   LINUX_SERVICE_NAME,
-  MACOS_LABEL,
+  resolveAutostartPaths,
   WINDOWS_TASK_NAME,
 } from './autostart-templates.js'
 import { stopDaemonGracefully } from './remote-status.js'
@@ -24,6 +20,8 @@ export {
   buildWatchArgs,
   buildWindowsVbsLauncher,
   detectVolatileNodeHint,
+  resolveAutostartPaths,
+  resolveStableExecutablePath,
 } from './autostart-templates.js'
 
 export type AutostartOptions = {
@@ -75,57 +73,10 @@ function execTool(
   })
 }
 
-function resolvePaths(options: AutostartOptions) {
-  const home = options.home ?? homedir()
-  const platform = options.platform ?? process.platform
-  const nodePath = options.nodePath ?? process.execPath
-  const cliPath = resolve(options.cliPath ?? process.argv[1] ?? '')
-  const watchArgs = buildWatchArgs(
-    options.repositoryRoot,
-    options.pollIntervalSec ?? 60,
-  )
-  const warnings: string[] = []
-  const envPath =
-    platform === 'darwin' || platform === 'linux'
-      ? buildAutostartPath({
-          currentPath: options.envPath ?? process.env.PATH,
-          home,
-          platform,
-          onWarning: (warning) => warnings.push(warning),
-        })
-      : undefined
-  const agentweaveHome = options.agentweaveHome ?? process.env.AGENTWEAVE_HOME
-  const volatileNodeHint = detectVolatileNodeHint(nodePath)
-  if (volatileNodeHint) warnings.push(volatileNodeHint)
-  const logPath = join(options.repositoryRoot, 'remote.log')
-  const macosPlist = join(
-    home,
-    'Library',
-    'LaunchAgents',
-    `${MACOS_LABEL}.plist`,
-  )
-  const linuxUnit = join(home, '.config', 'systemd', 'user', LINUX_SERVICE_NAME)
-  const winLauncher = join(home, '.agentweave', 'remote-daemon.vbs')
-  return {
-    home,
-    platform,
-    nodePath,
-    cliPath,
-    watchArgs,
-    envPath,
-    agentweaveHome,
-    warnings: warnings.length > 0 ? warnings : undefined,
-    logPath,
-    macosPlist,
-    linuxUnit,
-    winLauncher,
-  }
-}
-
 export async function getAutostartStatus(
   options: AutostartOptions,
 ): Promise<AutostartStatus> {
-  const paths = resolvePaths(options)
+  const paths = resolveAutostartPaths(options)
   if (paths.platform === 'darwin') {
     const installed = Boolean(await optional(lstat, paths.macosPlist))
     return {
@@ -175,7 +126,7 @@ export async function getAutostartStatus(
 export async function enableAutostart(
   options: AutostartOptions,
 ): Promise<AutostartStatus> {
-  const paths = resolvePaths(options)
+  const paths = resolveAutostartPaths(options)
   const skipOs = process.env.AGENTWEAVE_SKIP_OS_AUTOSTART === '1'
   const command = [paths.nodePath, paths.cliPath, ...paths.watchArgs].join(' ')
 
@@ -349,7 +300,7 @@ export async function enableAutostart(
 export async function disableAutostart(
   options: AutostartOptions,
 ): Promise<AutostartStatus> {
-  const paths = resolvePaths(options)
+  const paths = resolveAutostartPaths(options)
   const skipOs = process.env.AGENTWEAVE_SKIP_OS_AUTOSTART === '1'
 
   if (paths.platform === 'darwin') {
