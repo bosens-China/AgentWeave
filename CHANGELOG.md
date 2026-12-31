@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.0](https://github.com/bosens-China/AgentWeave/compare/cli-v2.1.1...cli-v2.2.0) (2026-12-31)
+
+
+### Features
+
+* **cli:** remote config 支持 allow-secrets 持久化并加固单测超时 ([2be9703](https://github.com/bosens-China/AgentWeave/commit/2be970373a8a6f599f08a447c4a44f4ce58e7d44))
+
 ## [2.1.1](https://github.com/bosens-China/AgentWeave/compare/cli-v2.1.0...cli-v2.1.1) (2026-12-31)
 
 
