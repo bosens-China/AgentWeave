@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/bosens-China/AgentWeave/compare/cli-v2.1.0...cli-v2.1.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **cli:** 修复 fnm 临时软链接写入开机自启与 launchd 日志双写 ([2cc21dd](https://github.com/bosens-China/AgentWeave/commit/2cc21dda85c98a9eb553024cb04faa4ea8d2f271))
+
 ## [2.1.0](https://github.com/bosens-China/AgentWeave/compare/cli-v2.0.0...cli-v2.1.0) (2026-12-31)
 
 
