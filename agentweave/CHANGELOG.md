@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.4.0...plugin-v1.5.0) (2026-12-31)
+
+
+### Features
+
+* **plugin:** 补充跨设备 Git 同步首次引导、冲突解决与自更新技能配方 ([f6d40fe](https://github.com/bosens-China/AgentWeave/commit/f6d40fed3baf702785bbda3f05447c295a34c316))
+* **plugin:** 补充跨设备同步 remote config、新机落地检查与自更新联动配方 ([47fd054](https://github.com/bosens-China/AgentWeave/commit/47fd054e7cb7cc92a0906ce09cfe2debfef03ba5))
+
 ## [1.4.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.3.1...plugin-v1.4.0) (2026-12-29)
 
 

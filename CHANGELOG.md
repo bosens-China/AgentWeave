@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.1.0](https://github.com/bosens-China/AgentWeave/compare/cli-v2.0.0...cli-v2.1.0) (2026-12-31)
+
+
+### Features
+
+* **cli:** 加固跨设备同步守护、开机自启 PATH、跨系统 MCP 保险分发与 remote config ([d9fd73e](https://github.com/bosens-China/AgentWeave/commit/d9fd73e0b48c0d694a2f553ed007051e259ef623))
+* **cli:** 新增可选跨设备 Git 同步、后台轮询守护、原生通知与 self-update 自更新 ([985434e](https://github.com/bosens-China/AgentWeave/commit/985434ee49ccfd8a993a26c7103963b2ed33cd50))
+
 ## [2.0.0](https://github.com/bosens-China/AgentWeave/compare/cli-v1.2.1...cli-v2.0.0) (2026-12-29)
 
 
