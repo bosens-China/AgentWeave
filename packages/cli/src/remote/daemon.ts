@@ -1,14 +1,18 @@
 import { watch, type FSWatcher } from 'node:fs'
-import { appendFile, lstat, mkdir, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { optional } from '../adapters/files.js'
-import { errorCode } from '../errors.js'
 import { clampPollIntervalSec } from './autostart-templates.js'
 import {
+  createAdaptivePollSchedule,
   createDaemonBackoff,
   DEFAULT_NETWORK_RETRY_DELAYS_MS,
-  isTransientNetworkError,
 } from './daemon-backoff.js'
+import {
+  appendDaemonLog,
+  handleDaemonTickError,
+  noopDaemonResult,
+  safeNotifyDaemonFailure,
+} from './daemon-runtime.js'
 import type { RemoteService } from './remote-service.js'
 import {
   clearDaemonStopRequest,
@@ -17,20 +21,13 @@ import {
   updateRemoteRuntimeState,
 } from './remote-state.js'
 import { isAgentWeaveDaemonPid } from './remote-status.js'
+import { isScreenLocked } from './screen-lock.js'
 import type { RemoteSyncResult } from './types.js'
 
-const MAX_LOG_BYTES = 256 * 1024
 export const FS_DEBOUNCE_MS = 60_000
+const DEFAULT_HEARTBEAT_MS = 30_000
 const PULL_COOLDOWN_MS = 1_500
 const STOP_CHECK_MS = 500
-
-function noopResult(message: string): RemoteSyncResult {
-  return {
-    status: 'up-to-date',
-    pulled: { status: 'up-to-date', changed: false, removedResources: [] },
-    message,
-  }
-}
 
 export type WatchDaemonOptions = {
   repositoryRoot: string
@@ -39,22 +36,12 @@ export type WatchDaemonOptions = {
   once?: boolean
   watchFs?: boolean
   fsDebounceMs?: number
+  heartbeatMs?: number
+  wakeGapMs?: number
   networkRetryDelaysMs?: readonly number[]
+  checkScreenLocked?: () => Promise<boolean>
   now?: () => number
   onLog?: (line: string) => void
-}
-
-async function appendLog(logPath: string, message: string): Promise<void> {
-  try {
-    const info = await optional(lstat, logPath)
-    if (info && info.size > MAX_LOG_BYTES) {
-      await writeFile(logPath, '', 'utf8')
-    }
-    const line = `[${new Date().toISOString()}] ${message}\n`
-    await appendFile(logPath, line, 'utf8')
-  } catch {
-    // Logging must never crash the daemon.
-  }
 }
 
 export async function runRemoteWatchDaemon(
@@ -69,7 +56,7 @@ export async function runRemoteWatchDaemon(
 
   const logPath = join(options.repositoryRoot, 'remote.log')
   const emit = async (msg: string) => {
-    await appendLog(logPath, msg)
+    await appendDaemonLog(logPath, msg)
     options.onLog?.(msg)
   }
 
@@ -88,13 +75,25 @@ export async function runRemoteWatchDaemon(
     options.intervalSec ?? status.config.pollIntervalSec ?? 60,
   )
   const fsDebounceMs = Math.max(0, options.fsDebounceMs ?? FS_DEBOUNCE_MS)
+  const heartbeatMs = Math.max(
+    10,
+    options.heartbeatMs ?? Math.min(DEFAULT_HEARTBEAT_MS, intervalSec * 1000),
+  )
+  const wakeGapMs = options.wakeGapMs ?? Math.max(heartbeatMs * 2.5, 75_000)
   const nowFn = options.now ?? (() => Date.now())
+  const checkLocked = options.checkScreenLocked ?? (() => isScreenLocked())
   const backoff = createDaemonBackoff(
     options.networkRetryDelaysMs ?? DEFAULT_NETWORK_RETRY_DELAYS_MS,
+  )
+  const adaptive = createAdaptivePollSchedule(
+    { baseIntervalMs: intervalSec * 1000 },
+    nowFn(),
   )
 
   let inFlight = false
   let dirtyPending = false
+  let dirtyWhileLocked = false
+  let screenLocked = false
   let suppressFsUntil = 0
   let fsTimer: NodeJS.Timeout | undefined
   let fsEventSeq = 0
@@ -113,35 +112,23 @@ export async function runRemoteWatchDaemon(
     fsTimer = setTimeout(() => {
       fsTimer = undefined
       if (stopping) return
+      if (screenLocked) {
+        dirtyWhileLocked = true
+        return
+      }
       void runTick(trigger)
     }, fsDebounceMs)
   }
 
-  async function safeNotifyFailure(
-    trigger: string,
-    notifyKey: string,
-    title: string,
-    body: string,
-  ): Promise<void> {
-    try {
-      await options.remote.notifyFailure(notifyKey, title, body)
-    } catch (notifyError) {
-      const msg =
-        notifyError instanceof Error ? notifyError.message : String(notifyError)
-      await emit(`[${trigger}] 发送失败通知异常：${msg}`)
-    }
-  }
-
   async function runTick(trigger: string): Promise<RemoteSyncResult> {
-    if (stopping) return noopResult('守护进程正在退出，已跳过本次触发。')
+    if (stopping) return noopDaemonResult('守护进程正在退出，已跳过本次触发。')
     if (inFlight) {
-      if (trigger === 'fs-change' || trigger === 'fs-pending') {
+      if (trigger === 'fs-change' || trigger === 'fs-pending')
         dirtyPending = true
-      }
-      return noopResult('上一轮同步尚未结束，已跳过本次触发。')
+      return noopDaemonResult('上一轮同步尚未结束，已跳过本次触发。')
     }
     if (trigger === 'poll' && (fsTimer !== undefined || dirtyPending)) {
-      return noopResult('本地文件防抖等待中，已跳过本轮定时轮询。')
+      return noopDaemonResult('本地文件防抖等待中，已跳过本轮定时轮询。')
     }
 
     inFlight = true
@@ -150,10 +137,9 @@ export async function runRemoteWatchDaemon(
     try {
       let autoPush: boolean | undefined
       if (trigger === 'fs-change' || trigger === 'fs-pending') {
-        const latestStatus = await options.remote.status()
-        autoPush = latestStatus.config?.autoPush ?? true
+        autoPush = (await options.remote.status()).config?.autoPush ?? true
         if (!autoPush) {
-          return noopResult('autoPush 已关闭，跳过本地变动自动推送。')
+          return noopDaemonResult('autoPush 已关闭，跳过本地变动自动推送。')
         }
       }
 
@@ -165,20 +151,21 @@ export async function runRemoteWatchDaemon(
           !runtime.conflicts?.length
         ) {
           backoff.reset()
+          adaptive.markActivity(nowFn())
           await emit('[poll] 检测到状态已恢复正常，重新开启自动轮询。')
         }
       }
 
       const guard = backoff.check(trigger, nowFn())
       if (guard.skip) {
-        return noopResult(
+        if (trigger === 'poll') adaptive.markIdleTick(nowFn())
+        return noopDaemonResult(
           `当前处于退避或暂停状态（${guard.mode}），已跳过本轮触发。`,
         )
       }
 
       if (autoPush === undefined) {
-        const latestStatus = await options.remote.status()
-        autoPush = latestStatus.config?.autoPush ?? true
+        autoPush = (await options.remote.status()).config?.autoPush ?? true
       }
 
       didSyncIo = true
@@ -200,12 +187,30 @@ export async function runRemoteWatchDaemon(
         dirtyPending = false
       }
 
+      const tickNow = nowFn()
       if (result.status === 'synced' || result.status === 'up-to-date') {
         backoff.reset()
-        if (result.status === 'synced') {
-          await emit(
-            `[${trigger}] 同步完成：pulled=${result.pulled.changed} pushed=${result.pushed?.status === 'pushed'} removed=${result.pulled.removedResources.length}`,
-          )
+        if (
+          result.status === 'synced' ||
+          trigger === 'wake' ||
+          trigger === 'unlock' ||
+          trigger === 'startup' ||
+          trigger === 'fs-change' ||
+          trigger === 'fs-pending'
+        ) {
+          adaptive.markActivity(tickNow)
+          if (result.status === 'synced') {
+            await emit(
+              `[${trigger}] 同步完成：pulled=${result.pulled.changed} pushed=${result.pushed?.status === 'pushed'} removed=${result.pulled.removedResources.length}`,
+            )
+          }
+        } else {
+          const step = adaptive.markIdleTick(tickNow)
+          if (step.tierChanged) {
+            await emit(
+              `[poll] 长时间无变更，自适应轮询已放缓至 ${Math.round(step.intervalMs / 60_000)} 分钟。`,
+            )
+          }
         }
       } else if (
         result.status === 'conflict' ||
@@ -220,111 +225,51 @@ export async function runRemoteWatchDaemon(
         const { shouldNotify } = backoff.recordNonRetryable(`error:${msg}`)
         await emit(`[${trigger}] 同步受阻，已暂停自动重试：${msg}`)
         if (shouldNotify) {
-          await safeNotifyFailure(
+          await safeNotifyDaemonFailure({
+            remote: options.remote,
             trigger,
-            `daemon-error:${msg.slice(0, 80)}`,
-            'AgentWeave 同步失败',
-            `${msg}（已暂停自动重试；修复认证或冲突后，请运行 agentweave remote sync 或 agentweave remote resolve 恢复同步）`,
-          )
+            notifyKey: `daemon-error:${msg.slice(0, 80)}`,
+            title: 'AgentWeave 同步失败',
+            body: `${msg}（已暂停自动重试；修复认证或冲突后，请运行 agentweave remote sync 或 agentweave remote resolve 恢复同步）`,
+            emit,
+          })
         }
       }
       return result
     } catch (error) {
-      const code = errorCode(error)
-      const message = error instanceof Error ? error.message : String(error)
-      if (
-        code === 'ELOCKED' ||
-        /Lock file is already being held/iu.test(message)
-      ) {
-        await emit(
-          `[${trigger}] 另一条 AgentWeave 命令正在执行，本轮已自动让路。`,
-        )
-        return noopResult('锁被其他命令占用，已跳过本轮。')
-      }
-      try {
-        await updateRemoteRuntimeState(options.repositoryRoot, (cur) => ({
-          ...cur,
-          state: 'error',
-          lastCheckedAt: new Date().toISOString(),
-          lastError: message,
-        }))
-      } catch (stateError) {
-        const stateMsg =
-          stateError instanceof Error ? stateError.message : String(stateError)
-        await emit(`[${trigger}] 更新运行状态失败：${stateMsg}`)
-      }
-      if (isTransientNetworkError(message)) {
-        const decision = backoff.recordNetworkError(nowFn())
-        if (decision.action === 'retry') {
-          const mins = Math.round(decision.delayMs / 60_000)
-          await emit(
-            `[${trigger}] 网络异常，将于约 ${mins || 1} 分钟后进行第 ${decision.attempt} 次重试：${message}`,
-          )
-        } else {
-          await emit(
-            `[${trigger}] 网络重试均失败，已暂停定时轮询（休眠唤醒、重启或本地修改后自动恢复）：${message}`,
-          )
-          if (decision.shouldNotify) {
-            await safeNotifyFailure(
-              trigger,
-              'daemon-network-suspended',
-              'AgentWeave 网络同步暂停',
-              '连续多次连接远程仓库失败，已暂停后台轮询，将在电脑唤醒或重启后重试。',
-            )
-          }
-        }
-      } else {
-        const { shouldNotify } = backoff.recordNonRetryable(`fatal:${message}`)
-        await emit(
-          `[${trigger}] 同步失败（不再自动重试，等待处理）：${message}`,
-        )
-        if (shouldNotify) {
-          await safeNotifyFailure(
-            trigger,
-            `daemon-fatal:${message.slice(0, 80)}`,
-            'AgentWeave 同步失败',
-            `${message}（已暂停自动重试；修复认证或冲突后，请运行 agentweave remote sync 或 agentweave remote resolve 恢复同步）`,
-          )
-        }
-      }
-      return {
-        status: 'error',
-        pulled: {
-          status: 'error',
-          changed: false,
-          removedResources: [],
-          message,
-        },
-        message,
-      }
+      return handleDaemonTickError({
+        error,
+        trigger,
+        repositoryRoot: options.repositoryRoot,
+        remote: options.remote,
+        backoff,
+        now: nowFn(),
+        emit,
+      })
     } finally {
-      if (didSyncIo) {
-        suppressFsUntil = nowFn() + PULL_COOLDOWN_MS
-      }
+      if (didSyncIo) suppressFsUntil = nowFn() + PULL_COOLDOWN_MS
       inFlight = false
       if (dirtyPending) {
         dirtyPending = false
         if (!stopping) {
-          scheduleFsSync('fs-pending')
+          if (screenLocked) dirtyWhileLocked = true
+          else scheduleFsSync('fs-pending')
         }
       }
     }
   }
 
-  if (options.once) {
-    return runTick('once')
-  }
+  if (options.once) return runTick('once')
 
   await mkdir(options.repositoryRoot, { recursive: true, mode: 0o700 })
   await clearDaemonStopRequest(options.repositoryRoot)
-  const startedAt = new Date().toISOString()
   await updateRemoteRuntimeState(options.repositoryRoot, (cur) => ({
     ...cur,
     daemonPid: process.pid,
-    daemonStartedAt: startedAt,
+    daemonStartedAt: new Date().toISOString(),
   }))
   await emit(
-    `守护进程已启动（PID ${process.pid}，轮询间隔 ${intervalSec}s，文件防抖 ${Math.round(fsDebounceMs / 1000)}s）`,
+    `守护进程已启动（PID ${process.pid}，自适应轮询基线 ${intervalSec}s，文件防抖 ${Math.round(fsDebounceMs / 1000)}s，锁屏自动暂停）`,
   )
 
   await runTick('startup')
@@ -332,8 +277,7 @@ export async function runRemoteWatchDaemon(
   // Watch repositoryRoot (not store/ directly) so atomic rename swaps on store/
   // neither orphan the watcher inode on macOS/Linux nor trigger EPERM/EBUSY on Windows.
   let fsWatcher: FSWatcher | undefined
-  const watchFs = options.watchFs ?? true
-  if (watchFs) {
+  if (options.watchFs ?? true) {
     try {
       fsWatcher = watch(
         options.repositoryRoot,
@@ -344,6 +288,10 @@ export async function runRemoteWatchDaemon(
           if (normalized !== 'store' && !normalized.startsWith('store/')) return
           if (inFlight || nowFn() < suppressFsUntil) return
           fsEventSeq += 1
+          if (screenLocked) {
+            dirtyWhileLocked = true
+            return
+          }
           scheduleFsSync('fs-change')
         },
       )
@@ -356,14 +304,57 @@ export async function runRemoteWatchDaemon(
     }
   }
 
-  let lastLoopAt = nowFn()
-  const intervalMs = intervalSec * 1000
-  const pollTimer = setInterval(() => {
-    const now = nowFn()
-    const woke = now - lastLoopAt > intervalMs * 2
-    lastLoopAt = now
-    void runTick(woke ? 'wake' : 'poll')
-  }, intervalMs)
+  let lastHeartbeatAt = nowFn()
+  let heartbeatBusy = false
+  const heartbeatTimer = setInterval(() => {
+    if (stopping || heartbeatBusy) return
+    heartbeatBusy = true
+    void (async () => {
+      try {
+        const now = nowFn()
+        const woke = now - lastHeartbeatAt > wakeGapMs
+        lastHeartbeatAt = now
+        const locked = await checkLocked().catch(() => false)
+        if (stopping) return
+        if (locked) {
+          if (!screenLocked) {
+            screenLocked = true
+            if (fsTimer !== undefined || dirtyPending) {
+              clearFsTimer()
+              dirtyPending = false
+              dirtyWhileLocked = true
+            }
+            await emit('[lock] 检测到屏幕已锁定，暂停后台网络同步。')
+          }
+          return
+        }
+        if (screenLocked) {
+          screenLocked = false
+          const hadLocal = dirtyWhileLocked
+          dirtyWhileLocked = false
+          adaptive.markActivity(now)
+          await emit(
+            `[unlock] 检测到屏幕已解锁${hadLocal ? '（含锁屏期间本地变更）' : ''}，立即执行同步。`,
+          )
+          await runTick('unlock')
+          return
+        }
+        if (woke) {
+          adaptive.markActivity(now)
+          await emit('[wake] 检测到系统从休眠唤醒，立即执行同步。')
+          await runTick('wake')
+          return
+        }
+        const retryDue =
+          backoff.mode === 'network-backoff' && !backoff.check('poll', now).skip
+        if (retryDue || adaptive.isDue(now)) {
+          await runTick('poll')
+        }
+      } finally {
+        heartbeatBusy = false
+      }
+    })()
+  }, heartbeatMs)
 
   return new Promise<RemoteSyncResult>((resolvePromise) => {
     const onSigint = () => void shutdown('SIGINT')
@@ -372,10 +363,11 @@ export async function runRemoteWatchDaemon(
     const shutdown = async (signal: string) => {
       if (stopping) return
       stopping = true
-      clearInterval(pollTimer)
+      clearInterval(heartbeatTimer)
       clearInterval(stopCheckTimer)
       clearFsTimer()
       dirtyPending = false
+      dirtyWhileLocked = false
       fsWatcher?.close()
       process.off('SIGINT', onSigint)
       process.off('SIGTERM', onSigterm)
@@ -390,7 +382,7 @@ export async function runRemoteWatchDaemon(
       } catch {
         // Ignore shutdown state cleanup errors so the daemon exits cleanly.
       }
-      resolvePromise(noopResult('守护进程已退出。'))
+      resolvePromise(noopDaemonResult('守护进程已退出。'))
     }
 
     const stopCheckTimer = setInterval(() => {

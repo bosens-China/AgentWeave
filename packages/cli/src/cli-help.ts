@@ -46,7 +46,7 @@ export const help = `AgentWeave — AI-First 多 Agent 全局配置管理工具
   agentweave remote resolve [--conflict local|remote] [--resolve KIND:ID=local|remote] [--no-sync] [--allow-secrets] [--apply --yes] [--json]
                                          查看并解决跨设备内容冲突
   agentweave remote watch [--interval SEC] [--once] [--no-watch-fs] [--json]
-                                         运行轻量后台轮询守护进程（store/ 变更 1 分钟防抖自动推、网络阶梯退避、不可自愈停转提醒）
+                                         运行轻量后台守护进程（1m→5m→15m 自适应轮询、锁屏/休眠暂停、解锁/唤醒秒拉、store/ 变更 1 分钟防抖）
   agentweave remote autostart [enable|disable|status] [--interval SEC] [--dry-run] [--json]
                                          可选开启或关闭系统原生开机自启（自动快照当前 PATH；Windows / macOS / Linux）
   agentweave remote disconnect [--yes] [--json]

@@ -4,6 +4,11 @@ export const DEFAULT_NETWORK_RETRY_DELAYS_MS = [
   60 * 60_000,
 ] as const
 
+export const ADAPTIVE_LIGHT_IDLE_AFTER_MS = 10 * 60_000
+export const ADAPTIVE_DEEP_IDLE_AFTER_MS = 40 * 60_000
+export const ADAPTIVE_LIGHT_INTERVAL_MS = 5 * 60_000
+export const ADAPTIVE_DEEP_INTERVAL_MS = 15 * 60_000
+
 const NON_RETRYABLE_AUTH_RE =
   /Authentication failed|Permission denied|Repository not found|could not read Username|invalid username or password|access denied|HTTP\s+40[134]\b|returned error:\s*40[134]\b/iu
 
@@ -42,11 +47,14 @@ export function createDaemonBackoff(
   }
 
   function check(trigger: string, now: number): BackoffCheckResult {
-    if (
-      trigger === 'wake' ||
-      trigger === 'fs-change' ||
-      trigger === 'fs-pending'
-    ) {
+    if (trigger === 'fs-change' || trigger === 'fs-pending') {
+      if (mode !== 'normal') reset()
+      return { skip: false }
+    }
+    if (trigger === 'wake' || trigger === 'unlock') {
+      if (mode === 'paused-nonretryable') {
+        return { skip: true, mode }
+      }
       if (mode !== 'normal') reset()
       return { skip: false }
     }
@@ -107,5 +115,93 @@ export function createDaemonBackoff(
     reset,
     recordNonRetryable,
     recordNetworkError,
+  }
+}
+
+export type AdaptivePollOptions = {
+  baseIntervalMs: number
+  lightIdleAfterMs?: number
+  deepIdleAfterMs?: number
+  lightIntervalMs?: number
+  deepIntervalMs?: number
+}
+
+export function createAdaptivePollSchedule(
+  options: AdaptivePollOptions,
+  initialNow: number,
+) {
+  const baseMs = Math.max(1_000, options.baseIntervalMs)
+  const lightAfterMs = options.lightIdleAfterMs ?? ADAPTIVE_LIGHT_IDLE_AFTER_MS
+  const deepAfterMs = options.deepIdleAfterMs ?? ADAPTIVE_DEEP_IDLE_AFTER_MS
+  const lightMs = Math.max(
+    baseMs,
+    options.lightIntervalMs ?? ADAPTIVE_LIGHT_INTERVAL_MS,
+  )
+  const deepMs = Math.max(
+    lightMs,
+    options.deepIntervalMs ?? ADAPTIVE_DEEP_INTERVAL_MS,
+  )
+
+  let idleSince = initialNow
+  let lastIntervalMs = baseMs
+  let nextPollAt = initialNow + baseMs
+
+  function intervalForIdle(idleMs: number): number {
+    if (idleMs >= deepAfterMs) return deepMs
+    if (idleMs >= lightAfterMs) return lightMs
+    return baseMs
+  }
+
+  function currentIntervalMs(now: number): number {
+    return intervalForIdle(Math.max(0, now - idleSince))
+  }
+
+  function isDue(now: number): boolean {
+    const interval = currentIntervalMs(now)
+    // Guard against NTP backward clock jumps stranding nextPollAt far in the future.
+    if (nextPollAt - now > interval * 2) {
+      nextPollAt = now + interval
+    }
+    return now >= nextPollAt
+  }
+
+  function markActivity(now: number): {
+    intervalMs: number
+    tierChanged: boolean
+  } {
+    const tierChanged = lastIntervalMs !== baseMs
+    idleSince = now
+    lastIntervalMs = baseMs
+    nextPollAt = now + baseMs
+    return { intervalMs: baseMs, tierChanged }
+  }
+
+  function markIdleTick(now: number): {
+    intervalMs: number
+    previousMs: number
+    tierChanged: boolean
+  } {
+    const previousMs = lastIntervalMs
+    const intervalMs = currentIntervalMs(now)
+    lastIntervalMs = intervalMs
+    nextPollAt = now + intervalMs
+    return {
+      intervalMs,
+      previousMs,
+      tierChanged: intervalMs !== previousMs,
+    }
+  }
+
+  return {
+    get nextPollAt() {
+      return nextPollAt
+    },
+    get currentMs() {
+      return lastIntervalMs
+    },
+    currentIntervalMs,
+    isDue,
+    markActivity,
+    markIdleTick,
   }
 }

@@ -27,6 +27,7 @@ import {
   resolveAutostartPaths,
 } from '../remote/autostart-templates.js'
 import {
+  createAdaptivePollSchedule,
   createDaemonBackoff,
   DEFAULT_NETWORK_RETRY_DELAYS_MS,
   isTransientNetworkError,
@@ -35,6 +36,12 @@ import { FS_DEBOUNCE_MS, runRemoteWatchDaemon } from '../remote/daemon.js'
 import { runGit } from '../remote/git-client.js'
 import { canonicalRemoteUrl, runRemoteInit } from '../remote/remote-init.js'
 import type { RemoteService } from '../remote/remote-service.js'
+import {
+  isScreenLocked,
+  parseLinuxLockOutput,
+  parseMacosLockOutput,
+  parseWindowsLockOutput,
+} from '../remote/screen-lock.js'
 import {
   readRemoteRuntimeState,
   requestDaemonStop,
@@ -1119,4 +1126,146 @@ describe('remote sync hardening', () => {
     expect(resolvedPaths.envPath).toContain(realPersistentBin)
     expect(resolvedPaths.logPath.endsWith('remote-launchd.log')).toBe(true)
   })
+
+  test('parses screen-lock output across macOS/Windows/Linux and runs adaptive 1m->5m->15m schedule with unlock resume', async () => {
+    // 1) Cross-platform lock output parsers
+    expect(parseMacosLockOutput('  "CGSSessionScreenIsLocked" = Yes')).toBe(
+      true,
+    )
+    expect(parseMacosLockOutput('  "kCGSSessionOnConsoleKey" = Yes')).toBe(
+      false,
+    )
+    expect(
+      parseWindowsLockOutput('LogonUI.exe                   1234 Console'),
+    ).toBe(true)
+    expect(parseWindowsLockOutput('INFO: No tasks are running')).toBe(false)
+    expect(parseLinuxLockOutput('yes\n')).toBe(true)
+    expect(parseLinuxLockOutput('no\n')).toBe(false)
+    expect(
+      await isScreenLocked('darwin', { AGENTWEAVE_DISABLE_LOCK_DETECT: '1' }),
+    ).toBe(false)
+    expect(await isScreenLocked('linux', {})).toBe(false)
+
+    // 2) Adaptive poll schedule: 1m -> 5m (at 10m idle) -> 15m (at 40m idle), resets on activity, guards clock jump
+    const sched = createAdaptivePollSchedule({ baseIntervalMs: 60_000 }, 0)
+    expect(sched.currentIntervalMs(0)).toBe(60_000)
+    expect(sched.isDue(59_999)).toBe(false)
+    expect(sched.isDue(60_000)).toBe(true)
+    expect(sched.markIdleTick(60_000)).toMatchObject({
+      intervalMs: 60_000,
+      tierChanged: false,
+    })
+    // 10m idle -> 5m tier
+    expect(sched.markIdleTick(10 * 60_000)).toMatchObject({
+      intervalMs: 5 * 60_000,
+      tierChanged: true,
+    })
+    // 40m idle -> 15m tier
+    expect(sched.markIdleTick(40 * 60_000)).toMatchObject({
+      intervalMs: 15 * 60_000,
+      tierChanged: true,
+    })
+    // Activity resets immediately to 1m
+    expect(sched.markActivity(45 * 60_000)).toEqual({
+      intervalMs: 60_000,
+      tierChanged: true,
+    })
+    // Custom base > 15m is respected without speeding up
+    const slowSched = createAdaptivePollSchedule(
+      { baseIntervalMs: 30 * 60_000 },
+      0,
+    )
+    expect(slowSched.currentIntervalMs(60 * 60_000)).toBe(30 * 60_000)
+
+    // 3) Backoff: unlock/wake resets network-suspended but does NOT reset paused-nonretryable
+    const backoff = createDaemonBackoff([1_000])
+    backoff.recordNetworkError(0)
+    backoff.recordNetworkError(2_000)
+    expect(backoff.mode).toBe('network-suspended')
+    expect(backoff.check('unlock', 5_000)).toEqual({ skip: false })
+    expect(backoff.mode).toBe('normal')
+
+    backoff.recordNonRetryable('conflict:x')
+    expect(backoff.check('unlock', 6_000)).toMatchObject({
+      skip: true,
+      mode: 'paused-nonretryable',
+    })
+    expect(backoff.check('wake', 7_000)).toMatchObject({
+      skip: true,
+      mode: 'paused-nonretryable',
+    })
+
+    // 4) Live daemon pauses network sync while locked and syncs immediately upon unlock
+    const root = await makeTempDir('agentweave-lock-daemon-')
+    let locked = true
+    let syncCalls = 0
+    const logs: string[] = []
+    const mockRemote = {
+      status: async () => ({
+        configured: true,
+        config: {
+          enabled: true,
+          url: 'https://example.com/store.git',
+          branch: 'main',
+          autoPush: true,
+          autoDistribute: true,
+          syncDeletes: true,
+          pollIntervalSec: 15,
+          notify: false,
+          deviceId: 'lock-test',
+        },
+        runtime: { state: 'idle' as const },
+        git: { initialized: true, dirty: false },
+        daemon: { running: false },
+        autostart: {
+          platform: process.platform,
+          supported: true,
+          installed: false,
+          method: 'unsupported' as const,
+        },
+      }),
+      sync: async () => {
+        syncCalls += 1
+        return {
+          status: 'up-to-date' as const,
+          pulled: {
+            status: 'up-to-date' as const,
+            changed: false,
+            removedResources: [],
+          },
+        }
+      },
+      pull: async () => ({
+        status: 'up-to-date' as const,
+        changed: false,
+        removedResources: [],
+      }),
+      notifyFailure: async () => {},
+    } as unknown as RemoteService
+
+    const daemonPromise = runRemoteWatchDaemon({
+      repositoryRoot: root,
+      remote: mockRemote,
+      intervalSec: 15,
+      watchFs: false,
+      heartbeatMs: 30,
+      wakeGapMs: 5_000,
+      checkScreenLocked: async () => locked,
+      onLog: (line) => logs.push(line),
+    })
+
+    // Wait for startup + locked heartbeat ticks: only startup sync (1) should have run
+    await new Promise((r) => setTimeout(r, 140))
+    expect(syncCalls).toBe(1)
+    expect(logs.some((l) => l.includes('[lock]'))).toBe(true)
+
+    // Unlock -> next heartbeat immediately triggers unlock sync
+    locked = false
+    await new Promise((r) => setTimeout(r, 120))
+    expect(syncCalls).toBe(2)
+    expect(logs.some((l) => l.includes('[unlock]'))).toBe(true)
+
+    await requestDaemonStop(root)
+    await daemonPromise
+  }, 15_000)
 })
