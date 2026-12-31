@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.6.0...plugin-v1.7.0) (2026-12-31)
+
+
+### Features
+
+* **plugin:** 同步自适应轮询与锁屏休眠暂停机制至 CLI 技能手册 ([55a4fff](https://github.com/bosens-China/AgentWeave/commit/55a4fff83097b676a48e0d3d69330b00aa73a58a))
+
 ## [1.6.0](https://github.com/bosens-China/AgentWeave/compare/plugin-v1.5.0...plugin-v1.6.0) (2026-12-31)
 
 

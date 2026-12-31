@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/bosens-China/AgentWeave/compare/cli-v2.2.0...cli-v2.3.0) (2026-12-31)
+
+
+### Features
+
+* **cli:** 后台守护升级为自适应轮询与锁屏休眠自动暂停 ([53ee2f7](https://github.com/bosens-China/AgentWeave/commit/53ee2f7716e1065e0588e78301c7d2a582ed715a))
+
 ## [2.2.0](https://github.com/bosens-China/AgentWeave/compare/cli-v2.1.1...cli-v2.2.0) (2026-12-31)
 
 

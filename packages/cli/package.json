@@ -1,6 +1,6 @@
 {
   "name": "@agentweave/cli",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "AgentWeave management CLI for global coding agent resources",
   "author": "yliu",
   "license": "MIT",
